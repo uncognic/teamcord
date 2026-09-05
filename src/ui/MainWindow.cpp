@@ -1,0 +1,300 @@
+#include "ui/MainWindow.h"
+
+#include "ui/Avatars.h"
+#include "ui/ChannelPane.h"
+#include "ui/Icons.h"
+#include "ui/NavTree.h"
+#include "ui/Theme.h"
+
+#include <QApplication>
+#include <QComboBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QPainter>
+#include <QSplitter>
+#include <QStatusBar>
+#include <QTabBar>
+#include <QToolBar>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+namespace tc {
+
+namespace {
+
+QIcon dotIcon(const QColor &color)
+{
+    QPixmap pm(12, 12);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(color);
+    p.drawEllipse(QRectF(2, 2, 8, 8));
+    return QIcon(pm);
+}
+
+} // namespace
+
+MainWindow::MainWindow(Store *store, QWidget *parent)
+    : QMainWindow(parent), store(store)
+{
+    setWindowTitle(QStringLiteral("Teamcord"));
+
+    split = new QSplitter(Qt::Horizontal, this);
+    split->setHandleWidth(1);
+    split->setChildrenCollapsible(false);
+
+    nav = new NavTree(store, split);
+    nav->setMinimumWidth(140);
+    nav->rebuild();
+
+    auto *right = new QWidget(split);
+    auto *rl = new QVBoxLayout(right);
+    rl->setContentsMargins(0, 0, 0, 0);
+    rl->setSpacing(0);
+
+    tabs = new QTabBar(right);
+    tabs->setDocumentMode(true);
+    tabs->setExpanding(false);
+    tabs->setMovable(true);
+    tabs->setUsesScrollButtons(true);
+    tabs->setDrawBase(false);
+    tabs->setElideMode(Qt::ElideRight);
+    tabs->setIconSize(QSize(14, 14));
+    auto *tabStrip = new QWidget(right);
+    tabStrip->setObjectName(QStringLiteral("tabStrip"));
+    tabStrip->setStyleSheet(QStringLiteral("#tabStrip { background: %1; border-bottom: 1px solid %2; }")
+                                .arg(theme::colors().window.name(), theme::colors().border.name()));
+    auto *tl = new QHBoxLayout(tabStrip);
+    tl->setContentsMargins(0, 2, 0, 0);
+    tl->setSpacing(0);
+    tl->addWidget(tabs, 1);
+    tabStrip->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    // an empty QTabBar reports 0 height, so size the strip from the font
+    const int tabH = QFontMetrics(theme::uiFont()).height() + 9;
+    tabs->setFixedHeight(tabH);
+    tabStrip->setFixedHeight(tabH + 2);
+    rl->addWidget(tabStrip);
+
+    pane = new ChannelPane(store, right);
+    rl->addWidget(pane, 1);
+
+    split->addWidget(nav);
+    split->addWidget(right);
+    split->setStretchFactor(0, 0);
+    split->setStretchFactor(1, 1);
+    split->setSizes({ 210, 1000 });
+    setCentralWidget(split);
+
+    setupMenus();
+    setupToolBar();
+    setupStatusBar();
+
+    connect(nav, &NavTree::channelActivated, this, &MainWindow::openChannel);
+    connect(tabs, &QTabBar::currentChanged, this, [this](int i) {
+        if (i < 0)
+            return;
+        const Snowflake id = tabs->tabData(i).toULongLong();
+        pane->showChannel(id);
+        nav->selectChannel(id);
+        const Channel *c = this->store->channel(id);
+        const QString where = c && c->guildId ? this->store->guilds.value(c->guildId).name : tr("Direct Messages");
+        setWindowTitle(QStringLiteral("%1 - %2 - Teamcord").arg(this->store->channelTitle(id), where));
+    });
+    connect(pane, &ChannelPane::memberListToggled, this, [this](bool on) {
+        if (memberListAct)
+            memberListAct->setChecked(on);
+    });
+}
+
+void MainWindow::setupMenus()
+{
+    QMenuBar *mb = menuBar();
+
+    QMenu *file = mb->addMenu(tr("&File"));
+    file->addAction(icons::get(QStringLiteral("accounts")), tr("&Accounts..."));
+    file->addSeparator();
+    file->addAction(tr("&Quit"), QKeySequence::Quit, qApp, &QApplication::quit);
+
+    QMenu *view = mb->addMenu(tr("&View"));
+    channelListAct = view->addAction(tr("&Channel List"));
+    channelListAct->setCheckable(true);
+    channelListAct->setChecked(true);
+    channelListAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_B));
+    connect(channelListAct, &QAction::toggled, nav, &QWidget::setVisible);
+    memberListAct = view->addAction(tr("&Member List"));
+    memberListAct->setCheckable(true);
+    memberListAct->setChecked(true);
+    memberListAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_U));
+    connect(memberListAct, &QAction::toggled, pane, &ChannelPane::setMemberListVisible);
+    view->addSeparator();
+    view->addAction(tr("Zoom &In"), QKeySequence::ZoomIn);
+    view->addAction(tr("Zoom &Out"), QKeySequence::ZoomOut);
+    view->addAction(tr("&Reset Zoom"), QKeySequence(Qt::CTRL | Qt::Key_0));
+
+    QMenu *server = mb->addMenu(tr("&Server"));
+    server->addAction(tr("Mark as &Read"));
+    server->addAction(tr("&Mute Server"));
+    server->addAction(tr("&Notification Settings..."));
+    server->addSeparator();
+    server->addAction(tr("&Invite People..."));
+    server->addAction(tr("&Leave Server"));
+
+    QMenu *channel = mb->addMenu(tr("&Channel"));
+    channel->addAction(tr("Mark as &Read"), QKeySequence(Qt::Key_Escape));
+    channel->addAction(icons::get(QStringLiteral("pin")), tr("&Pinned Messages"));
+    channel->addAction(icons::get(QStringLiteral("thread")), tr("&Threads"));
+    channel->addSeparator();
+    channel->addAction(tr("&Close Tab"), QKeySequence(Qt::CTRL | Qt::Key_W), this, [this] { closeTab(tabs->currentIndex()); });
+
+    QMenu *tools = mb->addMenu(tr("&Tools"));
+    tools->addAction(icons::get(QStringLiteral("gear")), tr("&Settings..."), QKeySequence::Preferences);
+    tools->addAction(tr("&Voice Settings..."));
+
+    QMenu *help = mb->addMenu(tr("&Help"));
+    help->addAction(tr("&About Teamcord"), this, [this] {
+        QMessageBox::about(this, tr("About Teamcord"),
+                           tr("<b>Teamcord</b> 0.1<br>A small desktop chat client.<br>Licensed under the GPL v3."));
+    });
+    help->addAction(tr("About &Qt"), qApp, &QApplication::aboutQt);
+}
+
+void MainWindow::setupToolBar()
+{
+    const auto &c = theme::colors();
+    QToolBar *tb = addToolBar(tr("Main"));
+    tb->setMovable(false);
+    tb->setIconSize(QSize(16, 16));
+    tb->setToolButtonStyle(Qt::ToolButtonIconOnly);
+
+    tb->addAction(icons::get(QStringLiteral("accounts")), tr("Accounts"));
+    tb->addAction(icons::get(QStringLiteral("gear")), tr("Settings"));
+    tb->addSeparator();
+
+    QAction *mute = tb->addAction(icons::get(QStringLiteral("mic")), tr("Mute microphone"));
+    mute->setCheckable(true);
+    connect(mute, &QAction::toggled, this, [mute](bool on) {
+        mute->setIcon(on ? icons::get(QStringLiteral("mic-off"), theme::colors().dnd) : icons::get(QStringLiteral("mic")));
+    });
+    QAction *deafen = tb->addAction(icons::get(QStringLiteral("headphones")), tr("Deafen"));
+    deafen->setCheckable(true);
+    connect(deafen, &QAction::toggled, this, [deafen](bool on) {
+        deafen->setIcon(on ? icons::get(QStringLiteral("headphones-off"), theme::colors().dnd)
+                           : icons::get(QStringLiteral("headphones")));
+    });
+    tb->addSeparator();
+    tb->addAction(icons::get(QStringLiteral("at")), tr("Recent mentions"));
+    tb->addAction(icons::get(QStringLiteral("inbox")), tr("Inbox"));
+    tb->addSeparator();
+
+    auto *status = new QComboBox(tb);
+    status->addItem(dotIcon(c.online), tr("Online"));
+    status->addItem(dotIcon(c.idle), tr("Idle"));
+    status->addItem(dotIcon(c.dnd), tr("Do Not Disturb"));
+    status->addItem(dotIcon(c.offline), tr("Invisible"));
+    status->setToolTip(tr("Status"));
+    tb->addWidget(status);
+
+    auto *spacer = new QWidget(tb);
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    tb->addWidget(spacer);
+
+    // voice connection, teamspeak style: where you are + hang up
+    for (const Channel &ch : std::as_const(store->channels)) {
+        if (ch.kind == ChannelKind::Voice && ch.voiceUsers.contains(store->selfId)) {
+            auto *voice = new QLabel(tb);
+            voice->setText(tr("<span style='color:%1'>●</span> Voice: <b>%2</b> / %3")
+                               .arg(c.online.name(), ch.name.toHtmlEscaped(),
+                                    store->guilds.value(ch.guildId).name.toHtmlEscaped()));
+            voice->setContentsMargins(0, 0, 4, 0);
+            tb->addWidget(voice);
+            tb->addAction(icons::get(QStringLiteral("hangup"), c.dnd), tr("Disconnect from voice"));
+            break;
+        }
+    }
+}
+
+void MainWindow::setupStatusBar()
+{
+    statusLeft = new QLabel(this);
+    statusRight = new QLabel(this);
+    statusLeft->setText(tr("Not connected"));
+    statusBar()->addWidget(statusLeft, 1);
+    statusBar()->addPermanentWidget(statusRight);
+    statusBar()->setSizeGripEnabled(false);
+}
+
+int MainWindow::tabFor(Snowflake channelId) const
+{
+    for (int i = 0; i < tabs->count(); ++i)
+        if (tabs->tabData(i).toULongLong() == channelId)
+            return i;
+    return -1;
+}
+
+void MainWindow::setTab(int index, Snowflake channelId)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c)
+        return;
+    tabs->setTabData(index, QVariant::fromValue<qulonglong>(channelId));
+    tabs->setTabText(index, store->channelTitle(channelId));
+    const bool dm = c->kind == ChannelKind::Dm || c->kind == ChannelKind::GroupDm;
+    if (dm && c->kind == ChannelKind::Dm && !c->recipients.isEmpty())
+        tabs->setTabIcon(index, QIcon(avatars::get(c->recipients.first(), store->channelTitle(channelId), 14)));
+    else if (dm)
+        tabs->setTabIcon(index, icons::get(QStringLiteral("users"), theme::colors().textDim));
+    else
+        tabs->setTabIcon(index, QIcon(avatars::get(c->guildId, store->guilds.value(c->guildId).name, 14)));
+    tabs->setTabToolTip(index, c->guildId ? store->guilds.value(c->guildId).name : tr("Direct Messages"));
+}
+
+void MainWindow::openChannel(Snowflake channelId, bool newTab)
+{
+    const int existing = tabFor(channelId);
+    if (existing >= 0) {
+        tabs->setCurrentIndex(existing);
+        return;
+    }
+
+    if (newTab || tabs->count() == 0) {
+        const int i = tabs->addTab(QString());
+        setTab(i, channelId);
+
+        auto *close = new QToolButton(tabs);
+        close->setIcon(icons::get(QStringLiteral("close"), theme::colors().textDim));
+        close->setIconSize(QSize(10, 10));
+        close->setAutoRaise(true);
+        close->setFixedSize(16, 16);
+        close->setToolTip(tr("Close tab"));
+        tabs->setTabButton(i, QTabBar::RightSide, close);
+        connect(close, &QToolButton::clicked, this, [this, close] {
+            for (int t = 0; t < tabs->count(); ++t)
+                if (tabs->tabButton(t, QTabBar::RightSide) == close) {
+                    closeTab(t);
+                    return;
+                }
+        });
+        tabs->setCurrentIndex(i);
+        if (i == 0)
+            pane->showChannel(channelId); // currentChanged doesn't fire for the first tab
+        return;
+    }
+
+    const int cur = tabs->currentIndex();
+    setTab(cur, channelId);
+    pane->showChannel(channelId);
+    nav->selectChannel(channelId);
+}
+
+void MainWindow::closeTab(int index)
+{
+    if (index < 0 || tabs->count() <= 1)
+        return;
+    tabs->removeTab(index);
+}
+
+} // namespace tc

@@ -1,0 +1,59 @@
+#pragma once
+
+#include "model/Store.h"
+
+#include <QStyledItemDelegate>
+#include <QTreeWidget>
+
+namespace tc {
+
+// left side tree: dms, then servers > categories > channels (voice users nested teamspeak style)
+class NavTree : public QTreeWidget
+{
+    Q_OBJECT
+public:
+    enum Kind { Section, Server, Category, TextChannel, VoiceChannel, VoiceUser, Dm };
+    enum Roles {
+        KindRole = Qt::UserRole + 1,
+        IdRole,
+        UnreadRole,
+        MentionRole,
+        MutedRole,
+        SubKindRole, // ChannelKind for channels
+        PresenceRole,
+    };
+
+    explicit NavTree(const Store *store, QWidget *parent = nullptr);
+
+    void rebuild();
+    void selectChannel(Snowflake channelId);
+
+signals:
+    void channelActivated(Snowflake channelId, bool newTab);
+
+protected:
+    void drawRow(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
+    void mousePressEvent(QMouseEvent *e) override;
+
+private:
+    QTreeWidgetItem *addChannel(QTreeWidgetItem *parent, const Channel &c);
+
+    const Store *store;
+};
+
+class NavDelegate : public QStyledItemDelegate
+{
+    Q_OBJECT
+public:
+    NavDelegate(const Store *store, QObject *parent);
+    void paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override;
+
+private:
+    const Store *store;
+};
+
+// draws "3" in a small square box, red for mentions. returns its width
+int paintBadge(QPainter *p, const QRect &row, int count, bool mention);
+
+} // namespace tc

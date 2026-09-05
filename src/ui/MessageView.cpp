@@ -1,0 +1,457 @@
+#include "ui/MessageView.h"
+
+#include "ui/Avatars.h"
+#include "ui/Markdown.h"
+#include "ui/Theme.h"
+
+#include <QAbstractTextDocumentLayout>
+#include <QPainter>
+#include <QScrollBar>
+#include <QTextDocument>
+#include <QtMath>
+
+namespace tc {
+
+namespace {
+
+// all spacing lives here so a density setting can drive it later
+constexpr int Pad = 6;          // left/right edge
+constexpr int Avatar = 28;
+constexpr int AvatarGap = 6;
+constexpr int GroupTop = 5;     // gap above a new author run
+constexpr int ContTop = 1;      // gap above a continued message
+constexpr int Bottom = 1;
+constexpr int EmbedMax = 440;
+constexpr int EmbedPad = 5;
+constexpr int GroupMinutes = 7; // runs break after this long
+
+int textLeft() { return Pad + Avatar + AvatarGap; }
+
+QString timeText(const QDateTime &ts)
+{
+    // the day dividers already carry the date
+    return ts.toLocalTime().toString(QStringLiteral("HH:mm"));
+}
+
+QString dayText(const QDate &d)
+{
+    if (d == QDate::currentDate())
+        return QStringLiteral("Today");
+    if (d == QDate::currentDate().addDays(-1))
+        return QStringLiteral("Yesterday");
+    return d.toString(QStringLiteral("dddd, d MMMM yyyy"));
+}
+
+} // namespace
+
+// ---- model ----
+
+MessageModel::MessageModel(const Store *store, QObject *parent)
+    : QAbstractListModel(parent), st(store)
+{
+}
+
+void MessageModel::setChannel(Snowflake channelId)
+{
+    channel = channelId;
+    reload();
+}
+
+void MessageModel::reload()
+{
+    beginResetModel();
+    msgs = st->messages.value(channel);
+    endResetModel();
+}
+
+int MessageModel::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : int(msgs.size());
+}
+
+QVariant MessageModel::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || role != Qt::DisplayRole)
+        return {};
+    return msgs.at(index.row()).content;
+}
+
+bool MessageModel::startsGroup(int row) const
+{
+    if (row == 0)
+        return true;
+    const Message &cur = msgs.at(row);
+    const Message &prev = msgs.at(row - 1);
+    return cur.authorId != prev.authorId || cur.replyTo != 0 || startsDay(row)
+           || prev.timestamp.secsTo(cur.timestamp) > GroupMinutes * 60;
+}
+
+bool MessageModel::startsDay(int row) const
+{
+    if (row == 0)
+        return true;
+    return msgs.at(row).timestamp.toLocalTime().date() != msgs.at(row - 1).timestamp.toLocalTime().date();
+}
+
+// ---- delegate ----
+
+MessageDelegate::MessageDelegate(MessageModel *model, QAbstractItemView *view)
+    : QStyledItemDelegate(view), model(model), view(view)
+{
+}
+
+MessageDelegate::~MessageDelegate()
+{
+    clearCache();
+}
+
+void MessageDelegate::clearCache()
+{
+    qDeleteAll(docs);
+    docs.clear();
+    qDeleteAll(embedDocs);
+    embedDocs.clear();
+}
+
+int MessageDelegate::viewWidth() const
+{
+    return view->viewport()->width();
+}
+
+static QTextDocument *makeDoc(const QString &html, const QFont &font, int width)
+{
+    auto *doc = new QTextDocument;
+    doc->setDefaultFont(font);
+    doc->setDocumentMargin(0);
+    doc->setDefaultStyleSheet(markdown::documentCss());
+    doc->setHtml(html);
+    doc->setTextWidth(width);
+    return doc;
+}
+
+QTextDocument *MessageDelegate::bodyDoc(const Message &m, Snowflake guildId, int width) const
+{
+    if (m.content.isEmpty())
+        return nullptr;
+    if (QTextDocument *doc = docs.value(m.id)) {
+        if (doc->textWidth() != width)
+            doc->setTextWidth(width);
+        return doc;
+    }
+
+    const Store *st = model->store();
+    QString html = markdown::toHtml(m.content, [st, guildId](Snowflake id) { return st->nameIn(guildId, id); });
+    if (m.edited)
+        html += QStringLiteral(" <span style=\"color:%1;font-size:8pt\">(edited)</span>").arg(theme::colors().textMuted.name());
+
+    QTextDocument *doc = makeDoc(QStringLiteral("<span style=\"color:%1\">%2</span>").arg(theme::colors().text.name(), html),
+                                 theme::chatFont(), width);
+    docs.insert(m.id, doc);
+    return doc;
+}
+
+QTextDocument *MessageDelegate::embedDoc(Snowflake msgId, int idx, const Embed &e, int width) const
+{
+    if (e.description.isEmpty())
+        return nullptr;
+    const QString key = QStringLiteral("%1/%2").arg(msgId).arg(idx);
+    if (QTextDocument *doc = embedDocs.value(key)) {
+        if (doc->textWidth() != width)
+            doc->setTextWidth(width);
+        return doc;
+    }
+    QTextDocument *doc = makeDoc(QStringLiteral("<span style=\"color:%1\">%2</span>")
+                                     .arg(theme::colors().text.name(), markdown::toHtml(e.description, {})),
+                                 theme::chatFont(), width);
+    embedDocs.insert(key, doc);
+    return doc;
+}
+
+MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width) const
+{
+    const Message &m = model->at(row);
+    const Channel *ch = model->store()->channel(m.channelId);
+    const Snowflake guildId = ch ? ch->guildId : 0;
+
+    const QFontMetrics fm(theme::chatFont());
+    const QFontMetrics sfm(theme::smallFont());
+    const int textX = textLeft();
+    const int textW = qMax(80, width - textX - Pad);
+
+    Layout L;
+    L.group = model->startsGroup(row);
+    L.day = model->startsDay(row);
+    int y = 0;
+
+    if (L.day) {
+        y += 4;
+        L.dayRect = QRect(0, y, width, sfm.height());
+        y += sfm.height() + 2;
+    }
+
+    if (L.group) {
+        y += GroupTop;
+        if (m.replyTo) {
+            L.replyRect = QRect(textX, y, textW, sfm.height());
+            y += sfm.height() + 1;
+        }
+        L.avatarRect = QRect(Pad, y, Avatar, Avatar);
+        L.headerRect = QRect(textX, y, textW, fm.height());
+        y += fm.height();
+    } else {
+        y += ContTop;
+    }
+
+    if ((L.body = bodyDoc(m, guildId, textW))) {
+        const int h = qCeil(L.body->size().height());
+        L.bodyRect = QRect(textX, y, textW, h);
+        y += h;
+    }
+
+    for (int i = 0; i < m.embeds.size(); ++i) {
+        const Embed &e = m.embeds.at(i);
+        const int ew = qMin(EmbedMax, textW);
+        const int innerW = ew - 3 - EmbedPad * 2;
+        EmbedLayout el;
+        el.desc = embedDoc(m.id, i, e, innerW);
+        int h = EmbedPad;
+        if (!e.provider.isEmpty())
+            h += sfm.height() + 1;
+        if (!e.title.isEmpty())
+            h += fm.height() + 1;
+        if (el.desc)
+            h += qCeil(el.desc->size().height());
+        h += EmbedPad;
+        y += 3;
+        el.rect = QRect(textX, y, ew, h);
+        y += h;
+        L.embeds << el;
+    }
+
+    if (!m.reactions.isEmpty()) {
+        y += 3;
+        const int rh = fm.height() + 2;
+        int x = textX;
+        for (const Reaction &r : m.reactions) {
+            const int w = fm.horizontalAdvance(r.emoji + QLatin1Char(' ') + QString::number(r.count)) + 10;
+            if (x + w > textX + textW && x > textX) {
+                x = textX;
+                y += rh + 2;
+            }
+            L.reactions << QRect(x, y, w, rh);
+            x += w + 3;
+        }
+        y += rh;
+    }
+
+    if (L.group)
+        y = qMax(y, L.avatarRect.bottom() + 1);
+    y += Bottom;
+    L.height = y;
+    return L;
+}
+
+QSize MessageDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const
+{
+    return QSize(viewWidth(), layoutFor(index.row(), viewWidth()).height);
+}
+
+void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const
+{
+    const auto &c = theme::colors();
+    const Store *st = model->store();
+    const Message &m = model->at(index.row());
+    const Channel *ch = st->channel(m.channelId);
+    const Snowflake guildId = ch ? ch->guildId : 0;
+    const Layout L = layoutFor(index.row(), option.rect.width());
+    const QRect r = option.rect;
+    const QPoint o = r.topLeft();
+
+    const bool hover = option.state & QStyle::State_MouseOver;
+    const bool mentionsMe = m.content.contains(QStringLiteral("<@%1>").arg(st->selfId));
+
+    p->save();
+    p->setClipRect(r);
+    p->fillRect(r, c.chatBg);
+
+    // day divider: thin rule with the date in the middle
+    if (L.day) {
+        const QRect dr = L.dayRect.translated(o);
+        p->setFont(theme::smallFont());
+        const QString label = dayText(m.timestamp.toLocalTime().date());
+        const int tw = QFontMetrics(theme::smallFont()).horizontalAdvance(label) + 12;
+        const int mid = dr.center().y();
+        p->setPen(c.sectionBg);
+        p->drawLine(dr.left() + Pad, mid, dr.center().x() - tw / 2, mid);
+        p->drawLine(dr.center().x() + tw / 2, mid, dr.right() - Pad, mid);
+        p->setPen(c.textDim);
+        p->drawText(dr, Qt::AlignCenter, label);
+    }
+
+    // highlight only the message itself, not the day divider above it
+    const int contentTop = L.day ? L.dayRect.bottom() + 3 : 0;
+    const QRect msgRect(r.left(), r.top() + contentTop, r.width(), r.height() - contentTop);
+    if (mentionsMe) {
+        p->fillRect(msgRect, c.mentionRowBg);
+        p->fillRect(QRect(msgRect.left(), msgRect.top(), 2, msgRect.height()), c.mentionBar);
+    } else if (hover) {
+        p->fillRect(msgRect, c.chatHover);
+    }
+
+    const QFont font = theme::chatFont();
+    QFont bold = font;
+    bold.setBold(true);
+    const QFontMetrics fm(font);
+
+    if (L.group) {
+        if (!L.replyRect.isNull()) {
+            const QRect rr = L.replyRect.translated(o);
+            const Message *orig = st->message(m.channelId, m.replyTo);
+            const QString who = orig ? st->nameIn(guildId, orig->authorId) : QStringLiteral("unknown");
+            QString preview = orig ? orig->content : QStringLiteral("original message was deleted");
+            preview.replace(QLatin1Char('\n'), QLatin1Char(' '));
+
+            p->setFont(theme::smallFont());
+            const QFontMetrics sfm(theme::smallFont());
+            p->setPen(c.textMuted);
+            const QString arrow = QStringLiteral("↳ ");
+            p->drawText(rr, Qt::AlignLeft | Qt::AlignVCenter, arrow);
+            int x = rr.left() + sfm.horizontalAdvance(arrow);
+            QFont sb = theme::smallFont();
+            sb.setBold(true);
+            p->setFont(sb);
+            const QColor oc = orig ? st->colorIn(guildId, orig->authorId) : QColor();
+            p->setPen(oc.isValid() ? oc : c.textDim);
+            p->drawText(QRect(x, rr.top(), rr.right() - x, rr.height()), Qt::AlignLeft | Qt::AlignVCenter, who);
+            x += QFontMetrics(sb).horizontalAdvance(who) + 5;
+            p->setFont(theme::smallFont());
+            p->setPen(c.textDim);
+            p->drawText(QRect(x, rr.top(), rr.right() - x, rr.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                        sfm.elidedText(preview, Qt::ElideRight, rr.right() - x));
+        }
+
+        const QRect ar = L.avatarRect.translated(o);
+        p->drawPixmap(ar, avatars::get(m.authorId, st->nameIn(guildId, m.authorId), Avatar));
+
+        const QRect hr = L.headerRect.translated(o);
+        const QString name = st->nameIn(guildId, m.authorId);
+        const QColor nc = st->colorIn(guildId, m.authorId);
+        p->setFont(bold);
+        p->setPen(nc.isValid() ? nc : c.textBright);
+        p->drawText(hr, Qt::AlignLeft | Qt::AlignVCenter, name);
+
+        p->setFont(theme::smallFont());
+        p->setPen(c.textMuted);
+        p->drawText(hr, Qt::AlignRight | Qt::AlignVCenter, timeText(m.timestamp));
+    } else if (hover) {
+        // continued lines show their time in the gutter on hover, irc style
+        p->setFont(theme::smallFont());
+        p->setPen(c.textMuted);
+        const QRect gutter(r.left(), L.bodyRect.translated(o).top(), textLeft() - 4, fm.height());
+        p->drawText(gutter, Qt::AlignRight | Qt::AlignVCenter,
+                    m.timestamp.toLocalTime().toString(QStringLiteral("HH:mm")));
+    }
+
+    if (L.body) {
+        const QRect br = L.bodyRect.translated(o);
+        p->save();
+        p->translate(br.topLeft());
+        QAbstractTextDocumentLayout::PaintContext ctx;
+        ctx.palette.setColor(QPalette::Text, c.text);
+        L.body->documentLayout()->draw(p, ctx);
+        p->restore();
+    }
+
+    for (int i = 0; i < L.embeds.size(); ++i) {
+        const Embed &e = m.embeds.at(i);
+        const EmbedLayout &el = L.embeds.at(i);
+        const QRect er = el.rect.translated(o);
+        p->fillRect(er, c.embedBg);
+        p->fillRect(QRect(er.left(), er.top(), 3, er.height()), e.color.isValid() ? e.color : c.sectionBg);
+
+        int x = er.left() + 3 + EmbedPad;
+        int y = er.top() + EmbedPad;
+        const int w = er.width() - 3 - EmbedPad * 2;
+        if (!e.provider.isEmpty()) {
+            const QFontMetrics sfm(theme::smallFont());
+            p->setFont(theme::smallFont());
+            p->setPen(c.textDim);
+            p->drawText(QRect(x, y, w, sfm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                        sfm.elidedText(e.provider, Qt::ElideRight, w));
+            y += sfm.height() + 1;
+        }
+        if (!e.title.isEmpty()) {
+            p->setFont(bold);
+            p->setPen(e.url.isEmpty() ? c.textBright : c.link);
+            p->drawText(QRect(x, y, w, fm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                        QFontMetrics(bold).elidedText(e.title, Qt::ElideRight, w));
+            y += fm.height() + 1;
+        }
+        if (el.desc) {
+            p->save();
+            p->translate(x, y);
+            QAbstractTextDocumentLayout::PaintContext ctx;
+            el.desc->documentLayout()->draw(p, ctx);
+            p->restore();
+        }
+    }
+
+    p->setFont(font);
+    for (int i = 0; i < L.reactions.size(); ++i) {
+        const Reaction &rc = m.reactions.at(i);
+        const QRect rr = L.reactions.at(i).translated(o);
+        p->fillRect(rr, rc.me ? c.mentionBg : c.embedBg);
+        p->setPen(rc.me ? c.link : c.sectionBg);
+        p->drawRect(rr.adjusted(0, 0, -1, -1));
+        p->setPen(c.text);
+        p->drawText(rr, Qt::AlignCenter, rc.emoji + QLatin1Char(' ') + QString::number(rc.count));
+    }
+
+    p->restore();
+}
+
+// ---- view ----
+
+MessageView::MessageView(const Store *store, QWidget *parent)
+    : QListView(parent)
+{
+    model = new MessageModel(store, this);
+    delegate = new MessageDelegate(model, this);
+    setModel(model);
+    setItemDelegate(delegate);
+
+    setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    verticalScrollBar()->setSingleStep(16);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setSelectionMode(QAbstractItemView::NoSelection);
+    setResizeMode(QListView::Adjust);
+    setUniformItemSizes(false);
+    setMouseTracking(true);
+    setFrameShape(QFrame::NoFrame);
+    viewport()->setAttribute(Qt::WA_Hover);
+    setStyleSheet(QStringLiteral("QListView { background: %1; }").arg(theme::colors().chatBg.name()));
+}
+
+void MessageView::setChannel(Snowflake channelId)
+{
+    delegate->clearCache();
+    model->setChannel(channelId);
+    scrollToBottom();
+}
+
+void MessageView::reload()
+{
+    delegate->clearCache();
+    model->reload();
+    scrollToBottom();
+}
+
+void MessageView::resizeEvent(QResizeEvent *e)
+{
+    const bool atBottom = verticalScrollBar()->value() >= verticalScrollBar()->maximum() - 4;
+    QListView::resizeEvent(e);
+    if (atBottom)
+        scrollToBottom();
+}
+
+} // namespace tc
