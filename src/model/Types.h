@@ -16,13 +16,22 @@ struct User {
     Snowflake id = 0;
     QString name;        // username
     QString displayName; // global display name, may be empty
+    QString avatar;      // cdn hash, empty for the default avatar
+    bool bot = false;
     Presence presence = Presence::Offline;
     QString activity;    // custom status or game
 
     QString shownName() const { return displayName.isEmpty() ? name : displayName; }
 };
 
-enum class ChannelKind { Text, Voice, Category, Announcement, Forum, Dm, GroupDm };
+struct Overwrite {
+    Snowflake id = 0;
+    int type = 0; // 0 role, 1 member
+    quint64 allow = 0;
+    quint64 deny = 0;
+};
+
+enum class ChannelKind { Text, Voice, Category, Announcement, Forum, Dm, GroupDm, Stage, Thread, Other };
 
 struct Channel {
     Snowflake id = 0;
@@ -31,13 +40,26 @@ struct Channel {
     ChannelKind kind = ChannelKind::Text;
     QString name;
     QString topic;
+    QString icon;           // group dm icon hash
     int position = 0;
-    int unread = 0;
+    Snowflake lastMessageId = 0;
+    Snowflake lastReadId = 0;
+    int unread = 0;          // messages seen arriving since last read, 0 when only the ids say unread
     int mentions = 0;
     bool muted = false;
+    bool hidden = false;     // no view permission
     int slowmode = 0;
     QList<Snowflake> recipients; // dms
     QList<Snowflake> voiceUsers; // users sitting in a voice channel
+    QList<Overwrite> overwrites;
+
+    bool isDm() const { return kind == ChannelKind::Dm || kind == ChannelKind::GroupDm; }
+    bool isText() const
+    {
+        return kind == ChannelKind::Text || kind == ChannelKind::Announcement || kind == ChannelKind::Dm
+               || kind == ChannelKind::GroupDm || kind == ChannelKind::Thread;
+    }
+    bool hasUnread() const { return lastMessageId > lastReadId; }
 };
 
 struct Role {
@@ -46,14 +68,18 @@ struct Role {
     QColor color;
     int position = 0;
     bool hoist = false;
+    quint64 permissions = 0;
 };
 
 struct Guild {
     Snowflake id = 0;
     QString name;
+    QString icon;
+    Snowflake ownerId = 0;
     QList<Snowflake> channels; // display order, categories included
     QList<Role> roles;
     int memberCount = 0;
+    bool muted = false;
 };
 
 struct Member {
@@ -63,7 +89,8 @@ struct Member {
 };
 
 struct Reaction {
-    QString emoji;
+    QString emoji;    // unicode emoji or custom emoji name
+    Snowflake emojiId = 0;
     int count = 0;
     bool me = false;
 };
@@ -76,15 +103,32 @@ struct Embed {
     QColor color;
 };
 
+struct Attachment {
+    Snowflake id = 0;
+    QString filename;
+    QString url;
+    QString contentType;
+    qint64 size = 0;
+    int width = 0;
+    int height = 0;
+};
+
 struct Message {
     Snowflake id = 0;
     Snowflake channelId = 0;
     Snowflake authorId = 0;
+    int type = 0;
     QDateTime timestamp;
     QString content;
     bool edited = false;
+    bool pending = false;         // sent by us, not confirmed yet
+    QString nonce;
+    bool mentionsMe = false;
     Snowflake replyTo = 0;
+    Snowflake replyAuthorId = 0;  // from referenced_message, so replies render without the original loaded
+    QString replyContent;
     QList<Embed> embeds;
+    QList<Attachment> attachments;
     QList<Reaction> reactions;
 };
 

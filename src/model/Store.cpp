@@ -1,6 +1,24 @@
 #include "model/Store.h"
 
+#include <QDateTime>
+
 namespace tc {
+
+void Store::clear()
+{
+    selfId = 0;
+    users.clear();
+    guilds.clear();
+    guildOrder.clear();
+    channels.clear();
+    dmOrder.clear();
+    messages.clear();
+    historyLoaded.clear();
+    historyComplete.clear();
+    members.clear();
+    memberLists.clear();
+    typing.clear();
+}
 
 const User *Store::user(Snowflake id) const
 {
@@ -25,6 +43,17 @@ const Message *Store::message(Snowflake channelId, Snowflake id) const
     return nullptr;
 }
 
+Message *Store::messageMut(Snowflake channelId, Snowflake id)
+{
+    auto it = messages.find(channelId);
+    if (it == messages.end())
+        return nullptr;
+    for (Message &m : it.value())
+        if (m.id == id)
+            return &m;
+    return nullptr;
+}
+
 QString Store::nameIn(Snowflake guildId, Snowflake userId) const
 {
     if (guildId) {
@@ -37,6 +66,17 @@ QString Store::nameIn(Snowflake guildId, Snowflake userId) const
     }
     const User *u = user(userId);
     return u ? u->shownName() : QStringLiteral("unknown");
+}
+
+const Role *Store::role(Snowflake guildId, Snowflake roleId) const
+{
+    auto g = guilds.constFind(guildId);
+    if (g == guilds.constEnd())
+        return nullptr;
+    for (const Role &r : g->roles)
+        if (r.id == roleId)
+            return &r;
+    return nullptr;
 }
 
 static const Role *findRole(const Guild &g, Snowflake id)
@@ -102,6 +142,19 @@ QString Store::channelTitle(Snowflake channelId) const
     if (c->kind == ChannelKind::Voice)
         return c->name;
     return QLatin1Char('#') + c->name;
+}
+
+QStringList Store::typingNames(Snowflake channelId) const
+{
+    QStringList names;
+    const Channel *c = channel(channelId);
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const auto t = typing.value(channelId);
+    for (auto it = t.constBegin(); it != t.constEnd(); ++it)
+        if (it.key() != selfId && it.value() > now)
+            names << nameIn(c ? c->guildId : 0, it.key());
+    names.sort(Qt::CaseInsensitive);
+    return names;
 }
 
 } // namespace tc

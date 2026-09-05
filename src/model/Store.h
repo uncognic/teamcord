@@ -4,8 +4,17 @@
 
 #include <QHash>
 #include <QObject>
+#include <QSet>
 
 namespace tc {
+
+// one row of a guild's sidebar member list, as the gateway sends it
+struct MemberListRow {
+    bool group = false;
+    QString groupId; // "online", "offline" or a role id
+    int count = 0;   // group rows only
+    Snowflake userId = 0;
+};
 
 // everything the client knows about, filled by the gateway
 class Store : public QObject
@@ -21,11 +30,18 @@ public:
     QHash<Snowflake, Channel> channels;
     QList<Snowflake> dmOrder;
     QHash<Snowflake, QList<Message>> messages;           // per channel, oldest first
+    QSet<Snowflake> historyLoaded;                       // channels whose recent history was fetched
+    QSet<Snowflake> historyComplete;                     // channels scrolled back to the very first message
     QHash<Snowflake, QHash<Snowflake, Member>> members;  // per guild
+    QHash<Snowflake, QList<MemberListRow>> memberLists;  // per guild, the list for the viewed channel
+    QHash<Snowflake, QHash<Snowflake, qint64>> typing;   // channel -> user -> expiry (ms since epoch)
+
+    void clear();
 
     const User *user(Snowflake id) const;
     const Channel *channel(Snowflake id) const;
     const Message *message(Snowflake channelId, Snowflake id) const;
+    Message *messageMut(Snowflake channelId, Snowflake id);
 
     // nick if the guild has one, else display name
     QString nameIn(Snowflake guildId, Snowflake userId) const;
@@ -33,12 +49,11 @@ public:
     QColor colorIn(Snowflake guildId, Snowflake userId) const;
     // highest hoisted role, nullptr if none
     const Role *hoistedRole(Snowflake guildId, Snowflake userId) const;
+    const Role *role(Snowflake guildId, Snowflake roleId) const;
 
     // "#general" or the dm partner names
     QString channelTitle(Snowflake channelId) const;
-
-signals:
-    void changed();
+    QStringList typingNames(Snowflake channelId) const;
 };
 
 } // namespace tc
