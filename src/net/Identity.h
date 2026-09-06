@@ -18,7 +18,9 @@ public:
     static Identity &instance();
 
     QString userAgent() const;
+    QByteArray secChUa() const;
     QString locale() const;
+    QString acceptLanguage() const;
     QString timezone() const;
     int buildNumber() const { return build; }
 

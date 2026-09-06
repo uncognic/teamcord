@@ -1,9 +1,10 @@
 #include "net/Rest.h"
 
+#include "net/Http.h"
 #include "net/Identity.h"
 
 #include <QJsonObject>
-#include <QNetworkReply>
+#include <QPointer>
 #include <QTimer>
 
 namespace tc {
@@ -13,10 +14,18 @@ namespace {
 const char *ApiBase = "https://discord.com/api/v9";
 constexpr int MaxAttempts = 3;
 
+// where chromium puts each of these in a same-origin fetch(), measured, not guessed
+const char *FetchHeaderOrder =
+    "host,connection,content-length,sec-ch-ua-platform,authorization,x-debug-options,sec-ch-ua,"
+    "sec-ch-ua-mobile,x-discord-timezone,x-super-properties,x-discord-locale,user-agent,content-type,"
+    "accept,origin,sec-fetch-site,sec-fetch-mode,sec-fetch-dest,referer,accept-encoding,"
+    "accept-language,priority,cookie";
+
 } // namespace
 
-Rest::Rest(QObject *parent)
-    : QObject(parent)
+Rest::Rest(Http *http, QObject *parent)
+    : QObject(parent),
+      net(http)
 {
 }
 
@@ -43,43 +52,61 @@ void Rest::del(const QString &path, Callback cb)
 void Rest::send(const QByteArray &verb, const QString &path, const QByteArray &body, Callback cb, int attempt)
 {
     const Identity &id = Identity::instance();
-    QNetworkRequest req(QUrl(QString::fromLatin1(ApiBase) + path));
-    req.setHeader(QNetworkRequest::UserAgentHeader, id.userAgent());
-    req.setRawHeader("Accept", "*/*");
-    req.setRawHeader("Accept-Language", id.locale().toUtf8() + ",en;q=0.9");
-    if (!tok.isEmpty())
-        req.setRawHeader("Authorization", tok.toUtf8());
-    req.setRawHeader("X-Super-Properties", id.superProperties());
-    req.setRawHeader("X-Discord-Locale", id.locale().toUtf8());
-    req.setRawHeader("X-Discord-Timezone", id.timezone().toUtf8());
-    req.setRawHeader("X-Debug-Options", "bugReporterEnabled");
-    req.setRawHeader("Referer", "https://discord.com/channels/@me");
-    if (verb != "GET") {
-        req.setRawHeader("Origin", "https://discord.com");
-        if (!body.isEmpty())
-            req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    }
+    const bool cors = verb != "GET"; // anything but a plain get carries an origin
 
-    QNetworkReply *reply = nam.sendCustomRequest(req, verb, body);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, verb, path, body, cb, attempt] {
-        reply->deleteLater();
+    HttpRequest req;
+    req.method = verb;
+    req.url = ApiBase + path.toUtf8();
+    req.body = body;
+    req.headerOrder = FetchHeaderOrder;
+    req.headers = {
+        "sec-ch-ua-platform: \"Windows\"",
+    };
+    if (!tok.isEmpty())
+        req.headers += "Authorization: " + tok;
+    req.headers += {
+        "X-Debug-Options: bugReporterEnabled",
+        "sec-ch-ua: " + id.secChUa(),
+        "sec-ch-ua-mobile: ?0",
+        "X-Discord-Timezone: " + id.timezone().toUtf8(),
+        "X-Super-Properties: " + id.superProperties(),
+        "X-Discord-Locale: " + id.locale().toUtf8(),
+        "User-Agent: " + id.userAgent().toUtf8(),
+    };
+    if (!body.isEmpty())
+        req.headers += "Content-Type: application/json";
+    req.headers += "Accept: */*";
+    if (cors)
+        req.headers += "Origin: https://discord.com";
+    req.headers += {
+        "Sec-Fetch-Site: same-origin",
+        "Sec-Fetch-Mode: cors",
+        "Sec-Fetch-Dest: empty",
+        "Referer: https://discord.com/channels/@me",
+        "Accept-Encoding: gzip, deflate, br, zstd",
+        "Accept-Language: " + id.acceptLanguage().toUtf8(),
+        "priority: u=1, i",
+    };
+
+    net->send(std::move(req), [self = QPointer(this), verb, path, body, cb, attempt](const HttpResponse &resp) {
+        if (!self)
+            return;
         RestReply r;
-        r.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const QByteArray data = reply->readAll();
-        r.json = QJsonDocument::fromJson(data);
+        r.status = resp.status;
+        r.json = QJsonDocument::fromJson(resp.body);
 
         // rate limited: wait as long as told and try again
         if (r.status == 429 && attempt < MaxAttempts) {
             const double wait = r.json.object().value(QStringLiteral("retry_after")).toDouble(1.0);
-            QTimer::singleShot(int(wait * 1000) + 50, this, [this, verb, path, body, cb, attempt] {
-                send(verb, path, body, cb, attempt + 1);
+            QTimer::singleShot(int(wait * 1000) + 50, self.data(), [self, verb, path, body, cb, attempt] {
+                self->send(verb, path, body, cb, attempt + 1);
             });
             return;
         }
 
-        if (reply->error() != QNetworkReply::NoError || r.status >= 400) {
+        if (!resp.error.isEmpty() || r.status >= 400) {
             const QString msg = r.json.object().value(QStringLiteral("message")).toString();
-            r.error = !msg.isEmpty() ? msg : reply->errorString();
+            r.error = !msg.isEmpty() ? msg : resp.error;
             if (r.error.isEmpty())
                 r.error = QStringLiteral("HTTP %1").arg(r.status);
         }

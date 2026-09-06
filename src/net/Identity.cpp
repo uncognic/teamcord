@@ -14,7 +14,9 @@ namespace {
 constexpr int FallbackBuild = 600539;
 constexpr int FetchTimeoutMs = 8000;
 
-const char *ChromeVersion = "142.0.0.0";
+// matches the tls fingerprint Http impersonates, bump them together
+const char *ChromeVersion = "152.0.0.0";
+const char *ChromeMajor = "152";
 
 QString randomLaunchSignature()
 {
@@ -49,12 +51,28 @@ QString Identity::userAgent() const
         .arg(QLatin1String(ChromeVersion));
 }
 
+QByteArray Identity::secChUa() const
+{
+    return QByteArray("\"Chromium\";v=\"") + ChromeMajor + "\", \"Not?A_Brand\";v=\"24\", \"Google Chrome\";v=\""
+           + ChromeMajor + "\"";
+}
+
 QString Identity::locale() const
 {
     QString name = QLocale::system().name();
     if (name.isEmpty() || name == QLatin1String("C"))
         return QStringLiteral("en-US");
     return name.replace(QLatin1Char('_'), QLatin1Char('-'));
+}
+
+QString Identity::acceptLanguage() const
+{
+    // chrome's default: the ui locale, then its bare language
+    const QString loc = locale();
+    const QString lang = loc.section(QLatin1Char('-'), 0, 0);
+    if (lang == loc)
+        return loc;
+    return loc + QLatin1Char(',') + lang + QLatin1String(";q=0.9");
 }
 
 QString Identity::timezone() const
