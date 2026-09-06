@@ -22,6 +22,35 @@ if(MSVC)
     target_compile_options(teamcord PRIVATE /utf-8 /W3 /permissive-)
 endif()
 
+# libcurl-impersonate: all network traffic goes through it so the tls and http/2
+# fingerprint match chrome. prebuilt release, pinned and hash checked
+set(CURL_IMPERSONATE_VERSION v2.3.2)
+if(WIN32)
+    set(_ci_asset "libcurl-impersonate-${CURL_IMPERSONATE_VERSION}.x86_64-win32.tar.gz")
+    set(_ci_sha256 4c416b5e50716199c4f6541b660fdada9a049cd0bdb72e92bdee4d4da27d39db)
+    set(_ci_dir "${CMAKE_BINARY_DIR}/_deps/curl-impersonate-${CURL_IMPERSONATE_VERSION}")
+    if(NOT EXISTS "${_ci_dir}/lib/libcurl-impersonate_imp.lib")
+        file(DOWNLOAD
+            "https://github.com/lexiforest/curl-impersonate/releases/download/${CURL_IMPERSONATE_VERSION}/${_ci_asset}"
+            "${CMAKE_BINARY_DIR}/_deps/${_ci_asset}"
+            EXPECTED_HASH SHA256=${_ci_sha256}
+            TLS_VERIFY ON)
+        file(ARCHIVE_EXTRACT INPUT "${CMAKE_BINARY_DIR}/_deps/${_ci_asset}" DESTINATION "${_ci_dir}")
+    endif()
+
+    add_library(curl_impersonate SHARED IMPORTED)
+    set_target_properties(curl_impersonate PROPERTIES
+        IMPORTED_LOCATION "${_ci_dir}/lib/libcurl-impersonate.dll"
+        IMPORTED_IMPLIB "${_ci_dir}/lib/libcurl-impersonate_imp.lib"
+        INTERFACE_INCLUDE_DIRECTORIES "${_ci_dir}/include")
+    target_link_libraries(teamcord PRIVATE curl_impersonate)
+    add_custom_command(TARGET teamcord POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_ci_dir}/lib/libcurl-impersonate.dll" "$<TARGET_FILE_DIR:teamcord>"
+        VERBATIM)
+else()
+    message(FATAL_ERROR "only windows builds are set up so far")
+endif()
+
 # copy the qt dlls and plugins next to the exe so it runs without qt on PATH
 if(WIN32)
     get_target_property(_qmake Qt6::qmake IMPORTED_LOCATION)
