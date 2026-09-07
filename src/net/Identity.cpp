@@ -1,8 +1,8 @@
 #include "net/Identity.h"
 
+#include "net/Http.h"
+
 #include <QLocale>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
 #include <QRegularExpression>
 #include <QTimeZone>
 #include <QUuid>
@@ -17,6 +17,16 @@ constexpr int FetchTimeoutMs = 8000;
 // matches the tls fingerprint Http impersonates, bump them together
 const char *ChromeVersion = "152.0.0.0";
 const char *ChromeMajor = "152";
+
+// header order chromium uses loading the app page and its scripts, measured from edge's net log.
+// edge's dnt is left out, chrome doesn't send it
+const char *NavigateOrder =
+    "host,connection,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform,upgrade-insecure-requests,user-agent,"
+    "accept,sec-fetch-site,sec-fetch-mode,sec-fetch-user,sec-fetch-dest,accept-encoding,accept-language,"
+    "cookie,priority";
+const char *ScriptOrder =
+    "host,connection,sec-ch-ua-platform,user-agent,sec-ch-ua,sec-ch-ua-mobile,accept,sec-fetch-site,"
+    "sec-fetch-mode,sec-fetch-dest,referer,accept-encoding,accept-language,cookie,priority";
 
 QString randomLaunchSignature()
 {
@@ -82,44 +92,31 @@ QString Identity::timezone() const
 
 json::Raw Identity::properties(bool forGateway) const
 {
-    using json::Raw;
-    const Raw base[] = {
-        "Windows",                      // os
-        "Chrome",                       // browser
-        "",                             // device
-        locale(),                       // system_locale
-        false,                          // has_client_mods
-        userAgent(),                    // browser_user_agent
-        ChromeVersion,                  // browser_version
-        "10",                           // os_version
-        "", "", "", "",                 // referrers
-        "stable",                       // release_channel
-        build,                          // client_build_number
-        nullptr,                        // client_event_source
-        launchId,                       // client_launch_id
-        launchSignature,                // launch_signature
-        "focused",                      // client_app_state
+    // same fields in the same order as the web client
+    QList<json::Field> f = {
+        { "os", "Windows" },
+        { "browser", "Chrome" },
+        { "device", "" },
+        { "device_model_name", "" },
+        { "system_locale", locale() },
+        { "has_client_mods", false },
+        { "browser_user_agent", userAgent() },
+        { "browser_version", ChromeVersion },
+        { "os_version", "10" },
+        { "referrer", "" },
+        { "referring_domain", "" },
+        { "referrer_current", "" },
+        { "referring_domain_current", "" },
+        { "release_channel", "stable" },
+        { "client_build_number", build },
+        { "client_event_source", nullptr },
+        { "client_launch_id", launchId },
+        { "launch_signature", launchSignature },
+        { "client_app_state", "focused" },
     };
-    if (!forGateway)
-        return json::object({
-            { "os", base[0] }, { "browser", base[1] }, { "device", base[2] }, { "system_locale", base[3] },
-            { "has_client_mods", base[4] }, { "browser_user_agent", base[5] }, { "browser_version", base[6] },
-            { "os_version", base[7] }, { "referrer", base[8] }, { "referring_domain", base[9] },
-            { "referrer_current", base[10] }, { "referring_domain_current", base[11] },
-            { "release_channel", base[12] }, { "client_build_number", base[13] },
-            { "client_event_source", base[14] }, { "client_launch_id", base[15] },
-            { "launch_signature", base[16] }, { "client_app_state", base[17] },
-        });
-    return json::object({
-        { "os", base[0] }, { "browser", base[1] }, { "device", base[2] }, { "system_locale", base[3] },
-        { "has_client_mods", base[4] }, { "browser_user_agent", base[5] }, { "browser_version", base[6] },
-        { "os_version", base[7] }, { "referrer", base[8] }, { "referring_domain", base[9] },
-        { "referrer_current", base[10] }, { "referring_domain_current", base[11] },
-        { "release_channel", base[12] }, { "client_build_number", base[13] },
-        { "client_event_source", base[14] }, { "client_launch_id", base[15] },
-        { "launch_signature", base[16] }, { "client_app_state", base[17] },
-        { "is_fast_connect", false }, { "gateway_connect_reasons", "AppSkeleton" },
-    });
+    if (forGateway)
+        f += { { "is_fast_connect", false }, { "gateway_connect_reasons", "AppSkeleton" } };
+    return json::object(f);
 }
 
 QByteArray Identity::superProperties() const
@@ -127,37 +124,66 @@ QByteArray Identity::superProperties() const
     return properties(false).text.toBase64();
 }
 
-void Identity::ensureBuildNumber(QNetworkAccessManager *nam, std::function<void()> done)
+void Identity::ensureBuildNumber(Http *http, std::function<void()> done)
 {
     if (buildFetched) {
         done();
         return;
     }
 
-    // the build number lives in the sentry bundle the app page links to
-    QNetworkRequest req(QUrl(QStringLiteral("https://discord.com/app")));
-    req.setHeader(QNetworkRequest::UserAgentHeader, userAgent());
-    req.setTransferTimeout(FetchTimeoutMs);
-    QNetworkReply *page = nam->get(req);
-    QObject::connect(page, &QNetworkReply::finished, page, [this, nam, page, done] {
-        page->deleteLater();
+    // the build number lives in the sentry bundle the app page links to. fetched the way the
+    // browser loads them, which also picks up discord's cookies for the api calls after
+    HttpRequest page;
+    page.url = "https://discord.com/app";
+    page.timeoutMs = FetchTimeoutMs;
+    page.headerOrder = NavigateOrder;
+    page.headers = {
+        "sec-ch-ua: " + secChUa(),
+        "sec-ch-ua-mobile: ?0",
+        "sec-ch-ua-platform: \"Windows\"",
+        "Upgrade-Insecure-Requests: 1",
+        "User-Agent: " + userAgent().toUtf8(),
+        "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,"
+        "application/signed-exchange;v=b3;q=0.7",
+        "Sec-Fetch-Site: none",
+        "Sec-Fetch-Mode: navigate",
+        "Sec-Fetch-User: ?1",
+        "Sec-Fetch-Dest: document",
+        "Accept-Encoding: gzip, deflate, br, zstd",
+        "Accept-Language: " + acceptLanguage().toUtf8(),
+        "priority: u=0, i",
+    };
+    http->send(std::move(page), [this, http, done](const HttpResponse &r) {
         static const QRegularExpression sentryRe(QStringLiteral("/assets/sentry[^\"']*?\\.js"));
-        const auto m = sentryRe.match(QString::fromUtf8(page->readAll()));
-        if (page->error() != QNetworkReply::NoError || !m.hasMatch()) {
+        const auto m = sentryRe.match(QString::fromUtf8(r.body));
+        if (!r.error.isEmpty() || r.status != 200 || !m.hasMatch()) {
             buildFetched = true;
             done();
             return;
         }
 
-        QNetworkRequest jsReq(QUrl(QStringLiteral("https://discord.com") + m.captured(0)));
-        jsReq.setHeader(QNetworkRequest::UserAgentHeader, userAgent());
-        jsReq.setTransferTimeout(FetchTimeoutMs);
-        QNetworkReply *js = nam->get(jsReq);
-        QObject::connect(js, &QNetworkReply::finished, js, [this, js, done] {
-            js->deleteLater();
+        HttpRequest js;
+        js.url = "https://discord.com" + m.captured(0).toUtf8();
+        js.timeoutMs = FetchTimeoutMs;
+        js.headerOrder = ScriptOrder;
+        js.headers = {
+            "sec-ch-ua-platform: \"Windows\"",
+            "User-Agent: " + userAgent().toUtf8(),
+            "sec-ch-ua: " + secChUa(),
+            "sec-ch-ua-mobile: ?0",
+            "Accept: */*",
+            "Sec-Fetch-Site: same-origin",
+            "Sec-Fetch-Mode: no-cors",
+            "Sec-Fetch-Dest: script",
+            "Referer: https://discord.com/app",
+            "Accept-Encoding: gzip, deflate, br, zstd",
+            "Accept-Language: " + acceptLanguage().toUtf8(),
+            "priority: u=1",
+        };
+        http->send(std::move(js), [this, done](const HttpResponse &r) {
             static const QRegularExpression buildRe(QStringLiteral("buildNumber\",\"(\\d+)"));
-            const auto bm = buildRe.match(QString::fromUtf8(js->readAll()));
-            if (js->error() == QNetworkReply::NoError && bm.hasMatch())
+            const auto bm = buildRe.match(QString::fromUtf8(r.body));
+            if (r.error.isEmpty() && r.status == 200 && bm.hasMatch())
                 build = bm.captured(1).toInt();
             buildFetched = true;
             done();

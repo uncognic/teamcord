@@ -14,12 +14,12 @@ namespace {
 const char *ApiBase = "https://discord.com/api/v9";
 constexpr int MaxAttempts = 3;
 
-// where chromium puts each of these in a same-origin fetch(), measured, not guessed
+// where chromium puts each of these in a same-origin fetch(), measured from edge
 const char *FetchHeaderOrder =
     "host,connection,content-length,sec-ch-ua-platform,authorization,x-debug-options,sec-ch-ua,"
     "sec-ch-ua-mobile,x-discord-timezone,x-super-properties,x-discord-locale,user-agent,content-type,"
     "accept,origin,sec-fetch-site,sec-fetch-mode,sec-fetch-dest,referer,accept-encoding,"
-    "accept-language,priority,cookie";
+    "accept-language,cookie,priority";
 
 } // namespace
 

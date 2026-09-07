@@ -92,7 +92,7 @@ Raw::Raw(const QJsonValue &v)
     text = s.mid(1, s.size() - 2);
 }
 
-Raw object(std::initializer_list<std::pair<const char *, Raw>> fields)
+Raw object(const QList<Field> &fields)
 {
     QByteArray out("{");
     bool first = true;

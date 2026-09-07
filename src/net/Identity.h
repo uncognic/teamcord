@@ -6,9 +6,9 @@
 
 #include <functional>
 
-class QNetworkAccessManager;
-
 namespace tc {
+
+class Http;
 
 // what the client says it is. mirrors the web client running in chrome on windows,
 // since that's the profile discord expects for a user account
@@ -29,7 +29,7 @@ public:
     QByteArray superProperties() const;
 
     // scrape the current build number from the web app, falls back to a known one
-    void ensureBuildNumber(QNetworkAccessManager *nam, std::function<void()> done);
+    void ensureBuildNumber(Http *http, std::function<void()> done);
 
 private:
     Identity();

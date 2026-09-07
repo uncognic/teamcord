@@ -31,7 +31,9 @@ struct Raw {
     }
 };
 
-Raw object(std::initializer_list<std::pair<const char *, Raw>> fields);
+using Field = std::pair<const char *, Raw>;
+Raw object(const QList<Field> &fields);
+inline Raw object(std::initializer_list<Field> fields) { return object(QList<Field>(fields)); }
 Raw array(const QList<Raw> &items);
 
 // ids arrive as strings (or occasionally numbers)
