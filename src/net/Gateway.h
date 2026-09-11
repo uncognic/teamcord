@@ -1,0 +1,60 @@
+#pragma once
+
+#include <QElapsedTimer>
+#include <QJsonObject>
+#include <QObject>
+#include <QTimer>
+#include <QWebSocket>
+
+namespace tc {
+
+// the realtime websocket connection: heartbeats, identify/resume, reconnects
+class Gateway : public QObject
+{
+    Q_OBJECT
+public:
+    enum class State { Offline, Connecting, Identifying, Resuming, Connected, Reconnecting };
+    Q_ENUM(State)
+
+    explicit Gateway(QObject *parent = nullptr);
+
+    void start(const QString &token);
+    void stop();
+    State state() const { return st; }
+
+    void updatePresence(const QString &status);
+
+signals:
+    void dispatch(const QString &type, const QJsonObject &data);
+    void stateChanged(State state);
+    void latency(int ms);
+    // the token was rejected or the session can't continue, don't retry
+    void fatal(int code, const QString &reason);
+
+private:
+    void open(bool resume);
+    void onText(const QString &text);
+    void onClosed();
+    void sendOp(int op, const QByteArray &data);
+    void heartbeat();
+    void identify();
+    void resume();
+    void setState(State s);
+    void scheduleReconnect();
+
+    QWebSocket ws;
+    QTimer heartbeatTimer;
+    QTimer reconnectTimer;
+    QElapsedTimer heartbeatClock;
+    QString token;
+    QString sessionId;
+    QString resumeUrl;
+    qint64 seq = -1;
+    bool acked = true;
+    bool stopping = false;
+    bool resumeNext = false;
+    int failures = 0;
+    State st = State::Offline;
+};
+
+} // namespace tc

@@ -1,0 +1,274 @@
+#include "net/Gateway.h"
+
+#include "net/Identity.h"
+#include "net/Json.h"
+
+#include <QJsonDocument>
+#include <QNetworkRequest>
+#include <QRandomGenerator>
+
+namespace tc {
+
+namespace {
+
+const char *GatewayUrl = "wss://gateway.discord.gg/?encoding=json&v=9";
+
+// what a user client advertises, it changes the READY shape (deduped users, lazy guilds etc)
+constexpr int Capabilities = (1 << 0) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8)
+                             | (1 << 9) | (1 << 10) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 17) | (1 << 19)
+                             | (1 << 20);
+
+// READY for a big account is several megabytes
+constexpr qint64 MaxMessageSize = 256 * 1024 * 1024;
+
+enum Op {
+    Dispatch = 0,
+    Heartbeat = 1,
+    Identify = 2,
+    PresenceUpdate = 3,
+    Resume = 6,
+    Reconnect = 7,
+    InvalidSession = 9,
+    Hello = 10,
+    HeartbeatAck = 11,
+};
+
+// close codes after which retrying is pointless
+bool isFatal(int code)
+{
+    return code == 4004 || code == 4010 || code == 4011 || code == 4012 || code == 4013 || code == 4014;
+}
+
+QString fatalReason(int code)
+{
+    switch (code) {
+    case 4004: return QStringLiteral("Authentication failed. The token is invalid or expired.");
+    case 4010: return QStringLiteral("Invalid shard.");
+    case 4011: return QStringLiteral("Sharding required.");
+    case 4012: return QStringLiteral("Invalid API version.");
+    case 4013:
+    case 4014: return QStringLiteral("Invalid intents.");
+    default: return QStringLiteral("Disconnected (%1).").arg(code);
+    }
+}
+
+json::Raw presence(const QString &status)
+{
+    return json::object({ { "status", status },
+                          { "since", 0 },
+                          { "activities", json::array({}) },
+                          { "afk", false } });
+}
+
+} // namespace
+
+Gateway::Gateway(QObject *parent)
+    : QObject(parent),
+      ws(QStringLiteral("https://discord.com"), QWebSocketProtocol::VersionLatest, this)
+{
+    ws.setMaxAllowedIncomingMessageSize(MaxMessageSize);
+    ws.setMaxAllowedIncomingFrameSize(MaxMessageSize);
+
+    connect(&ws, &QWebSocket::textMessageReceived, this, &Gateway::onText);
+    connect(&ws, &QWebSocket::disconnected, this, &Gateway::onClosed);
+    connect(&heartbeatTimer, &QTimer::timeout, this, &Gateway::heartbeat);
+    reconnectTimer.setSingleShot(true);
+    connect(&reconnectTimer, &QTimer::timeout, this, [this] { open(resumeNext); });
+}
+
+void Gateway::setState(State s)
+{
+    if (st == s)
+        return;
+    st = s;
+    emit stateChanged(s);
+}
+
+void Gateway::start(const QString &tok)
+{
+    token = tok;
+    stopping = false;
+    sessionId.clear();
+    resumeUrl.clear();
+    seq = -1;
+    failures = 0;
+    open(false);
+}
+
+void Gateway::stop()
+{
+    stopping = true;
+    heartbeatTimer.stop();
+    reconnectTimer.stop();
+    ws.close(QWebSocketProtocol::CloseCodeNormal);
+    setState(State::Offline);
+}
+
+void Gateway::open(bool resume)
+{
+    heartbeatTimer.stop();
+    resumeNext = resume;
+    QUrl url(QString::fromLatin1(GatewayUrl));
+    if (resume && !resumeUrl.isEmpty()) {
+        // resume_gateway_url is a bare host, keep our query
+        QUrl r(resumeUrl);
+        r.setQuery(url.query());
+        url = r;
+    }
+
+    QNetworkRequest req(url);
+    req.setHeader(QNetworkRequest::UserAgentHeader, Identity::instance().userAgent());
+    req.setRawHeader("Accept-Language", Identity::instance().acceptLanguage().toUtf8());
+    setState(State::Connecting);
+    ws.open(req);
+}
+
+void Gateway::onClosed()
+{
+    heartbeatTimer.stop();
+    if (stopping)
+        return;
+
+    const int code = ws.closeCode();
+    if (isFatal(code)) {
+        setState(State::Offline);
+        emit fatal(code, fatalReason(code));
+        return;
+    }
+    // invalid seq or session timed out: start over instead of resuming
+    if (code == 4007 || code == 4009) {
+        sessionId.clear();
+        seq = -1;
+    }
+    scheduleReconnect();
+}
+
+void Gateway::scheduleReconnect()
+{
+    setState(State::Reconnecting);
+    resumeNext = !sessionId.isEmpty();
+    // 1s, 2s, 4s ... capped at 30s, with some jitter so clients don't stampede
+    const int base = qMin(30000, 1000 << qMin(failures, 5));
+    ++failures;
+    reconnectTimer.start(base + QRandomGenerator::global()->bounded(500));
+}
+
+void Gateway::sendOp(int op, const QByteArray &data)
+{
+    if (ws.state() != QAbstractSocket::ConnectedState)
+        return;
+    const QByteArray payload = "{\"op\":" + QByteArray::number(op) + ",\"d\":" + data + "}";
+    ws.sendTextMessage(QString::fromUtf8(payload));
+}
+
+void Gateway::onText(const QString &text)
+{
+    const QJsonObject msg = QJsonDocument::fromJson(text.toUtf8()).object();
+    const int op = msg.value(QStringLiteral("op")).toInt(-1);
+    const QJsonValue d = msg.value(QStringLiteral("d"));
+    const QJsonValue s = msg.value(QStringLiteral("s"));
+    if (s.isDouble())
+        seq = s.toInteger();
+
+    switch (op) {
+    case Hello: {
+        const int interval = d.toObject().value(QStringLiteral("heartbeat_interval")).toInt(41250);
+        acked = true;
+        // the first beat lands at a random point in the interval, as the docs ask
+        QTimer::singleShot(int(interval * QRandomGenerator::global()->generateDouble()), this, [this, interval] {
+            if (ws.state() != QAbstractSocket::ConnectedState)
+                return;
+            heartbeat();
+            heartbeatTimer.start(interval);
+        });
+        if (resumeNext && !sessionId.isEmpty())
+            resume();
+        else
+            identify();
+        break;
+    }
+    case HeartbeatAck:
+        acked = true;
+        if (heartbeatClock.isValid())
+            emit latency(int(heartbeatClock.elapsed()));
+        break;
+    case Heartbeat:
+        heartbeat();
+        break;
+    case Reconnect:
+        // server wants us elsewhere, onClosed resumes since we still have a session
+        ws.close(QWebSocketProtocol::CloseCode(4000));
+        break;
+    case InvalidSession: {
+        const bool resumable = d.toBool();
+        if (!resumable) {
+            sessionId.clear();
+            seq = -1;
+        }
+        // the docs ask for a 1-5s pause before trying again
+        QTimer::singleShot(1000 + QRandomGenerator::global()->bounded(4000), this, [this, resumable] {
+            if (resumable && !sessionId.isEmpty())
+                resume();
+            else
+                identify();
+        });
+        break;
+    }
+    case Dispatch: {
+        const QString type = msg.value(QStringLiteral("t")).toString();
+        const QJsonObject data = d.toObject();
+        if (type == QLatin1String("READY")) {
+            sessionId = data.value(QStringLiteral("session_id")).toString();
+            resumeUrl = data.value(QStringLiteral("resume_gateway_url")).toString();
+            failures = 0;
+            setState(State::Connected);
+        } else if (type == QLatin1String("RESUMED")) {
+            failures = 0;
+            setState(State::Connected);
+        }
+        emit dispatch(type, data);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+void Gateway::heartbeat()
+{
+    if (!acked) {
+        // no ack since the last beat: the connection is dead even if the socket isn't
+        ws.abort();
+        return;
+    }
+    acked = false;
+    heartbeatClock.start();
+    sendOp(Heartbeat, seq < 0 ? QByteArray("null") : QByteArray::number(seq));
+}
+
+void Gateway::identify()
+{
+    setState(State::Identifying);
+    const json::Raw d = json::object({
+        { "token", token },
+        { "capabilities", Capabilities },
+        { "properties", Identity::instance().properties(true) },
+        { "presence", presence(QStringLiteral("unknown")) },
+        { "compress", false },
+        { "client_state", json::object({ { "guild_versions", json::object({}) } }) },
+    });
+    sendOp(Identify, d.text);
+}
+
+void Gateway::resume()
+{
+    setState(State::Resuming);
+    sendOp(Resume, json::object({ { "token", token }, { "session_id", sessionId }, { "seq", seq } }).text);
+}
+
+void Gateway::updatePresence(const QString &status)
+{
+    sendOp(PresenceUpdate, presence(status).text);
+}
+
+} // namespace tc
