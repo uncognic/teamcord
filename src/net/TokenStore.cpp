@@ -1,54 +1,46 @@
 #include "net/TokenStore.h"
 
-#include <QSettings>
-
-#include <windows.h>
-#include <dpapi.h>
+#include <qtkeychain/keychain.h>
 
 namespace tc::tokens {
 
 namespace {
 
-const char *Key = "auth/token";
-
-QByteArray transform(const QByteArray &input, bool encrypt)
-{
-    DATA_BLOB in { DWORD(input.size()), reinterpret_cast<BYTE *>(const_cast<char *>(input.constData())) };
-    DATA_BLOB out {};
-    const BOOL ok = encrypt
-                        ? CryptProtectData(&in, L"teamcord", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)
-                        : CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out);
-    if (!ok)
-        return {};
-    QByteArray result(reinterpret_cast<const char *>(out.pbData), qsizetype(out.cbData));
-    SecureZeroMemory(out.pbData, out.cbData);
-    LocalFree(out.pbData);
-    return result;
-}
+const QString Service = QStringLiteral("teamcord");
+const QString Key = QStringLiteral("token");
 
 } // namespace
 
-QString load()
+void load(QObject *context, std::function<void(const QString &)> done)
 {
-    const QByteArray stored = QByteArray::fromBase64(QSettings().value(QLatin1String(Key)).toByteArray());
-    if (stored.isEmpty())
-        return {};
-    // fails if the blob came from another user or machine, which reads as logged out
-    return QString::fromUtf8(transform(stored, false));
+    // jobs delete themselves once finished
+    auto *job = new QKeychain::ReadPasswordJob(Service);
+    job->setKey(Key);
+    QObject::connect(job, &QKeychain::Job::finished, context, [done = std::move(done)](QKeychain::Job *j) {
+        // not found and unreadable both mean logged out
+        const auto *read = static_cast<QKeychain::ReadPasswordJob *>(j);
+        done(read->error() == QKeychain::NoError ? read->textData() : QString());
+    });
+    job->start();
 }
 
-bool save(const QString &token)
+void save(const QString &token, QObject *context, std::function<void(const QString &)> done)
 {
-    const QByteArray blob = transform(token.toUtf8(), true);
-    if (blob.isEmpty())
-        return false;
-    QSettings().setValue(QLatin1String(Key), blob.toBase64());
-    return true;
+    auto *job = new QKeychain::WritePasswordJob(Service);
+    job->setKey(Key);
+    job->setTextData(token);
+    QObject::connect(job, &QKeychain::Job::finished, context, [done = std::move(done)](QKeychain::Job *j) {
+        if (done)
+            done(j->error() == QKeychain::NoError ? QString() : j->errorString());
+    });
+    job->start();
 }
 
 void clear()
 {
-    QSettings().remove(QLatin1String(Key));
+    auto *job = new QKeychain::DeletePasswordJob(Service);
+    job->setKey(Key);
+    job->start();
 }
 
 } // namespace tc::tokens

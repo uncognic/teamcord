@@ -17,11 +17,26 @@ qt_add_resources(teamcord "ui"
     BASE resources
     FILES resources/arrow-down.svg resources/arrow-up.svg resources/check.svg resources/radio.svg)
 target_link_libraries(teamcord PRIVATE Qt6::Widgets Qt6::Svg Qt6::Network Qt6::WebSockets)
-target_link_libraries(teamcord PRIVATE crypt32) # dpapi for the saved token
 
 if(MSVC)
     target_compile_options(teamcord PRIVATE /utf-8 /W3 /permissive-)
 endif()
+
+# qtkeychain: the saved token goes in the os credential store (credential manager on
+# windows, secret service on linux, keychain on macos). pinned and hash checked, built static
+include(FetchContent)
+FetchContent_Declare(qtkeychain
+    URL https://github.com/frankosterfeld/qtkeychain/archive/refs/tags/0.17.0.tar.gz
+    URL_HASH SHA256=3b85c3929034b0a99da777130c34d99f006fcd3a9d56564159399a33fee0e504
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    EXCLUDE_FROM_ALL)
+set(BUILD_SHARED_LIBS OFF)
+set(BUILD_TRANSLATIONS OFF)
+set(BUILD_TEST_APPLICATION OFF)
+FetchContent_MakeAvailable(qtkeychain)
+# the generated export header assumes a dll unless told otherwise
+target_compile_definitions(qt6keychain PUBLIC QT6KEYCHAIN_STATIC_DEFINE)
+target_link_libraries(teamcord PRIVATE qt6keychain)
 
 # libcurl-impersonate: all network traffic goes through it so the tls and http/2
 # fingerprint match chrome. prebuilt release, pinned and hash checked
