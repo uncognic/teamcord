@@ -119,6 +119,12 @@ struct Http::Worker {
 
         // tls and http/2 settings only. headers are all ours so we control names, values and order
         curl_easy_impersonate(c, Http::Target, 0);
+        // chrome reaches discord over http/3 and drops to http/2 when udp is blocked, curl races
+        // them the same way. the quic connection ids and first packet number are chrome's, which
+        // the chrome152 preset leaves at ngtcp2's defaults
+        curl_easy_setopt(c, CURLOPT_HTTP_VERSION, long(CURL_HTTP_VERSION_3));
+        curl_easy_setopt(c, CURLOPT_QUIC_CID_LENGTH, "webkit");
+        curl_easy_setopt(c, CURLOPT_QUIC_INITIAL_PACKET_NUMBER, 1L);
         curl_easy_setopt(c, CURLOPT_SHARE, share);
         curl_easy_setopt(c, CURLOPT_COOKIEFILE, ""); // cookie engine on, in memory
         curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, ""); // decode whatever the server compressed with
@@ -150,8 +156,11 @@ struct Http::Worker {
             job->headers = curl_slist_append(job->headers, "Expect:");
         }
         curl_easy_setopt(c, CURLOPT_HTTPHEADER, job->headers);
-        if (!req.headerOrder.isEmpty())
+        if (!req.headerOrder.isEmpty()) {
+            // http/3 has its own order option, and the preset fills it, so set both
             curl_easy_setopt(c, CURLOPT_HTTPHEADER_ORDER, req.headerOrder.constData());
+            curl_easy_setopt(c, CURLOPT_HTTP3_HTTPHEADER_ORDER, req.headerOrder.constData());
+        }
 
         curl_multi_add_handle(multi, c);
         active.push_back(std::move(job));

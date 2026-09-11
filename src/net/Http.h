@@ -25,7 +25,7 @@ struct HttpResponse {
     QString error;     // transport failure, empty when the whole response arrived
 };
 
-// every request goes through here: libcurl-impersonate with chrome's tls and http/2
+// every request goes through here: libcurl-impersonate with chrome's tls, http/2 and http/3
 // fingerprint, one multiplexed connection per host, cookies kept like a browser would.
 // requests run on a network thread, callbacks come back on this object's thread
 class Http : public QObject
