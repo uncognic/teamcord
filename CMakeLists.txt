@@ -17,6 +17,7 @@ qt_add_resources(teamcord "ui"
     BASE resources
     FILES resources/arrow-down.svg resources/arrow-up.svg resources/check.svg resources/radio.svg)
 target_link_libraries(teamcord PRIVATE Qt6::Widgets Qt6::Svg Qt6::Network Qt6::WebSockets)
+target_link_libraries(teamcord PRIVATE crypt32) # dpapi for the saved token
 
 if(MSVC)
     target_compile_options(teamcord PRIVATE /utf-8 /W3 /permissive-)
