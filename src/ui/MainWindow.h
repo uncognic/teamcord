@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model/Store.h"
+#include "net/Gateway.h"
 
 #include <QMainWindow>
 
@@ -12,13 +13,17 @@ class QTabBar;
 namespace tc {
 
 class ChannelPane;
+class Client;
 class NavTree;
 
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
 public:
-    explicit MainWindow(Store *store, QWidget *parent = nullptr);
+    MainWindow(Store *store, Client *client, QWidget *parent = nullptr);
+
+    // log in with the saved token (or TEAMCORD_TOKEN), or ask for one
+    void startSession();
 
     void openChannel(Snowflake channelId, bool newTab);
     ChannelPane *channelPane() const { return pane; }
@@ -30,14 +35,22 @@ private:
     int tabFor(Snowflake channelId) const;
     void setTab(int index, Snowflake channelId);
     void closeTab(int index);
+    void showLogin(const QString &error);
+    void logout();
+    void showState(Gateway::State state);
 
     Store *store;
+    Client *client;
+    QString unsavedToken;      // saved to the keychain once READY proves it works
+    bool tokenIsSaved = false; // so a rejected saved token gets forgotten
     NavTree *nav;
     QTabBar *tabs;
     ChannelPane *pane;
     QSplitter *split;
     QAction *channelListAct = nullptr;
     QAction *memberListAct = nullptr;
+    QAction *loginAct = nullptr;
+    QAction *logoutAct = nullptr;
     QLabel *statusLeft = nullptr;
     QLabel *statusRight = nullptr;
 };

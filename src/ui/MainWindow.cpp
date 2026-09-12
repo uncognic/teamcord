@@ -1,9 +1,12 @@
 #include "ui/MainWindow.h"
 
+#include "net/Client.h"
 #include "net/ImageCache.h"
+#include "net/TokenStore.h"
 #include "ui/Avatars.h"
 #include "ui/ChannelPane.h"
 #include "ui/Icons.h"
+#include "ui/LoginDialog.h"
 #include "ui/NavTree.h"
 #include "ui/Theme.h"
 
@@ -18,6 +21,7 @@
 #include <QStatusBar>
 #include <QTabBar>
 #include <QToolBar>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -39,8 +43,8 @@ QIcon dotIcon(const QColor &color)
 
 } // namespace
 
-MainWindow::MainWindow(Store *store, QWidget *parent)
-    : QMainWindow(parent), store(store)
+MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
+    : QMainWindow(parent), store(store), client(client)
 {
     setWindowTitle(QStringLiteral("Teamcord"));
 
@@ -102,6 +106,30 @@ MainWindow::MainWindow(Store *store, QWidget *parent)
     setupToolBar();
     setupStatusBar();
 
+    connect(client, &Client::stateChanged, this, &MainWindow::showState);
+    connect(client, &Client::latencyChanged, this,
+            [this](int ms) { statusRight->setText(tr("%1 ms").arg(ms)); });
+    connect(client, &Client::ready, this, [this] {
+        if (!unsavedToken.isEmpty()) {
+            tokens::save(unsavedToken, this, [this](const QString &error) {
+                tokenIsSaved = error.isEmpty();
+                if (!error.isEmpty())
+                    statusBar()->showMessage(tr("Couldn't save the login: %1").arg(error), 10000);
+            });
+            unsavedToken.clear();
+        }
+        nav->rebuild();
+        showState(this->client->state());
+    });
+    connect(client, &Client::loginFailed, this, [this](const QString &reason) {
+        if (tokenIsSaved) {
+            tokens::clear();
+            tokenIsSaved = false;
+        }
+        // not from inside the gateway's signal, the dialog runs its own event loop
+        QTimer::singleShot(0, this, [this, reason] { showLogin(reason); });
+    });
+
     connect(nav, &NavTree::channelActivated, this, &MainWindow::openChannel);
     connect(tabs, &QTabBar::currentChanged, this, [this](int i) {
         if (i < 0)
@@ -124,7 +152,10 @@ void MainWindow::setupMenus()
     QMenuBar *mb = menuBar();
 
     QMenu *file = mb->addMenu(tr("&File"));
-    file->addAction(icons::get(QStringLiteral("accounts")), tr("&Accounts..."));
+    loginAct = file->addAction(icons::get(QStringLiteral("accounts")), tr("&Log In..."), this,
+                               [this] { showLogin({}); });
+    logoutAct = file->addAction(tr("Log &Out"), this, &MainWindow::logout);
+    logoutAct->setEnabled(false);
     file->addSeparator();
     file->addAction(tr("&Quit"), QKeySequence::Quit, qApp, &QApplication::quit);
 
@@ -234,6 +265,72 @@ void MainWindow::setupStatusBar()
     statusBar()->addWidget(statusLeft, 1);
     statusBar()->addPermanentWidget(statusRight);
     statusBar()->setSizeGripEnabled(false);
+}
+
+void MainWindow::startSession()
+{
+    // for development: use this token, don't save it
+    const QString env = qEnvironmentVariable("TEAMCORD_TOKEN").trimmed();
+    if (!env.isEmpty()) {
+        client->login(env);
+        return;
+    }
+    tokens::load(this, [this](const QString &token) {
+        if (token.isEmpty()) {
+            showLogin({});
+            return;
+        }
+        tokenIsSaved = true;
+        client->login(token);
+    });
+}
+
+void MainWindow::showLogin(const QString &error)
+{
+    LoginDialog dlg(this);
+    dlg.setError(error);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    if (tokenIsSaved) {
+        // a different account replaces the remembered one
+        tokens::clear();
+        tokenIsSaved = false;
+    }
+    unsavedToken = dlg.remember() ? dlg.token() : QString();
+    client->login(dlg.token());
+}
+
+void MainWindow::logout()
+{
+    client->logout();
+    tokens::clear();
+    tokenIsSaved = false;
+    unsavedToken.clear();
+    nav->rebuild();
+    statusRight->clear();
+    showLogin({});
+}
+
+void MainWindow::showState(Gateway::State state)
+{
+    QString text;
+    switch (state) {
+    case Gateway::State::Offline: text = tr("Not connected"); break;
+    case Gateway::State::Connecting: text = tr("Connecting..."); break;
+    case Gateway::State::Identifying: text = tr("Logging in..."); break;
+    case Gateway::State::Resuming: text = tr("Resuming..."); break;
+    case Gateway::State::Reconnecting: text = tr("Connection lost, reconnecting..."); break;
+    case Gateway::State::Connected: {
+        const User *self = store->user(store->selfId);
+        text = self ? tr("Connected as %1").arg(self->shownName()) : tr("Connected");
+        break;
+    }
+    }
+    statusLeft->setText(text);
+    const bool online = state != Gateway::State::Offline;
+    logoutAct->setEnabled(online);
+    if (!online)
+        statusRight->clear();
 }
 
 int MainWindow::tabFor(Snowflake channelId) const

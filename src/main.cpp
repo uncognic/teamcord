@@ -1,4 +1,5 @@
 #include "model/Store.h"
+#include "net/Client.h"
 #include "net/Http.h"
 #include "net/ImageCache.h"
 #include "ui/Avatars.h"
@@ -33,8 +34,9 @@ int main(int argc, char **argv)
     tc::Http http;
     tc::ImageCache images(&http);
     tc::avatars::setImageCache(&images);
+    tc::Client client(&store, &http);
 
-    tc::MainWindow window(&store);
+    tc::MainWindow window(&store, &client);
     const QStringList wh = args.value(sizeOpt).split(QLatin1Char('x'));
     if (wh.size() == 2)
         window.resize(wh[0].toInt(), wh[1].toInt());
@@ -52,6 +54,9 @@ int main(int argc, char **argv)
             shown->grab().save(path);
             QApplication::quit();
         });
+    } else if (shown == &window) {
+        // once the window is up, so the login dialog has something to sit on
+        QTimer::singleShot(0, &window, [&window] { window.startSession(); });
     }
     return app.exec();
 }
