@@ -1,0 +1,43 @@
+#pragma once
+
+#include <QCache>
+#include <QHash>
+#include <QImage>
+#include <QObject>
+#include <QPixmap>
+#include <QSet>
+
+namespace tc {
+
+class Http;
+
+// avatars, icons and emoji from the cdn. decoded images in memory, the downloaded files on disk.
+// cdn urls carry the image's hash, so a cached file never goes stale
+class ImageCache : public QObject
+{
+    Q_OBJECT
+public:
+    explicit ImageCache(Http *http, QObject *parent = nullptr);
+
+    // the image scaled to size logical px for a screen with this pixel ratio. null while it
+    // downloads (loaded() fires when it's ready) or if it couldn't be fetched
+    QPixmap get(const QString &url, int size, qreal dpr);
+
+signals:
+    void loaded(const QString &url);
+
+private:
+    const QImage *original(const QString &url);
+    void fetch(const QString &url);
+    QString diskPath(const QString &url) const;
+    void pruneDisk();
+
+    Http *http;
+    QString dir;
+    QCache<QString, QImage> originals; // cost in KiB
+    QCache<QString, QPixmap> scaled;   // cost in KiB
+    QSet<QString> pending;
+    QHash<QString, qint64> failedUntil; // msecs since epoch, retry after that
+};
+
+} // namespace tc
