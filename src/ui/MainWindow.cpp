@@ -1,5 +1,6 @@
 #include "ui/MainWindow.h"
 
+#include "net/ImageCache.h"
 #include "ui/Avatars.h"
 #include "ui/ChannelPane.h"
 #include "ui/Icons.h"
@@ -50,6 +51,14 @@ MainWindow::MainWindow(Store *store, QWidget *parent)
     nav = new NavTree(store, split);
     nav->setMinimumWidth(140);
     nav->rebuild();
+
+    // tab icons are pixmaps taken once, set them again when an avatar arrives
+    if (ImageCache *images = avatars::imageCache()) {
+        connect(images, &ImageCache::loaded, this, [this] {
+            for (int i = 0; i < tabs->count(); ++i)
+                setTab(i, tabs->tabData(i).toULongLong());
+        });
+    }
 
     auto *right = new QWidget(split);
     auto *rl = new QVBoxLayout(right);
@@ -244,11 +253,11 @@ void MainWindow::setTab(int index, Snowflake channelId)
     tabs->setTabText(index, store->channelTitle(channelId));
     const bool dm = c->kind == ChannelKind::Dm || c->kind == ChannelKind::GroupDm;
     if (dm && c->kind == ChannelKind::Dm && !c->recipients.isEmpty())
-        tabs->setTabIcon(index, QIcon(avatars::get(c->recipients.first(), store->channelTitle(channelId), 14)));
+        tabs->setTabIcon(index, QIcon(avatars::user(*store, c->recipients.first(), 14, devicePixelRatio())));
     else if (dm)
         tabs->setTabIcon(index, icons::get(QStringLiteral("users"), theme::colors().textDim));
     else
-        tabs->setTabIcon(index, QIcon(avatars::get(c->guildId, store->guilds.value(c->guildId).name, 14)));
+        tabs->setTabIcon(index, QIcon(avatars::guild(*store, c->guildId, 14, devicePixelRatio())));
     tabs->setTabToolTip(index, c->guildId ? store->guilds.value(c->guildId).name : tr("Direct Messages"));
 }
 

@@ -1,5 +1,6 @@
 #include "ui/MessageView.h"
 
+#include "net/ImageCache.h"
 #include "ui/Avatars.h"
 #include "ui/Markdown.h"
 #include "ui/Theme.h"
@@ -331,7 +332,7 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
         }
 
         const QRect ar = L.avatarRect.translated(o);
-        p->drawPixmap(ar, avatars::get(m.authorId, st->nameIn(guildId, m.authorId), Avatar));
+        p->drawPixmap(ar, avatars::user(*st, m.authorId, Avatar, p->device()->devicePixelRatio()));
 
         const QRect hr = L.headerRect.translated(o);
         const QString name = st->nameIn(guildId, m.authorId);
@@ -430,6 +431,8 @@ MessageView::MessageView(const Store *store, QWidget *parent)
     setFrameShape(QFrame::NoFrame);
     viewport()->setAttribute(Qt::WA_Hover);
     setStyleSheet(QStringLiteral("QListView { background: %1; }").arg(theme::colors().chatBg.name()));
+    if (ImageCache *images = avatars::imageCache())
+        connect(images, &ImageCache::loaded, viewport(), qOverload<>(&QWidget::update));
 }
 
 void MessageView::setChannel(Snowflake channelId)

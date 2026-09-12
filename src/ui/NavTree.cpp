@@ -1,5 +1,6 @@
 #include "ui/NavTree.h"
 
+#include "net/ImageCache.h"
 #include "ui/Avatars.h"
 #include "ui/Icons.h"
 #include "ui/Theme.h"
@@ -70,6 +71,8 @@ NavTree::NavTree(const Store *store, QWidget *parent)
     setMouseTracking(true);
     setFrameShape(QFrame::NoFrame);
     setItemDelegate(new NavDelegate(store, this));
+    if (ImageCache *images = avatars::imageCache())
+        connect(images, &ImageCache::loaded, viewport(), qOverload<>(&QWidget::update));
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
     connect(this, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item) {
@@ -269,7 +272,7 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
         break;
     }
     case NavTree::Server: {
-        p->drawPixmap(QRect(x, cy - 8, 16, 16), avatars::get(id, text, 16));
+        p->drawPixmap(QRect(x, cy - 8, 16, 16), avatars::guild(*store, id, 16, p->device()->devicePixelRatio()));
         x += 21;
         badgeW = mentions > 0 ? paintBadge(p, r, mentions, true) : paintBadge(p, r, unread, false);
         p->setFont(bold);
@@ -301,7 +304,7 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
         break;
     }
     case NavTree::VoiceUser: {
-        p->drawPixmap(QRect(x, cy - 7, 14, 14), avatars::get(id, text, 14));
+        p->drawPixmap(QRect(x, cy - 7, 14, 14), avatars::user(*store, id, 14, p->device()->devicePixelRatio()));
         x += 18;
         p->setFont(font);
         p->setPen(c.text);
@@ -310,7 +313,7 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
     }
     case NavTree::Dm: {
         const int presence = index.data(NavTree::PresenceRole).toInt();
-        p->drawPixmap(QRect(x, cy - 7, 14, 14), avatars::get(id, text, 14));
+        p->drawPixmap(QRect(x, cy - 7, 14, 14), avatars::dm(*store, id, 14, p->device()->devicePixelRatio()));
         if (presence >= 0) {
             p->setRenderHint(QPainter::Antialiasing);
             p->setPen(QPen(selected ? c.highlight : c.sidebar, 1.5));

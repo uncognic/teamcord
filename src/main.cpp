@@ -1,4 +1,7 @@
 #include "model/Store.h"
+#include "net/Http.h"
+#include "net/ImageCache.h"
+#include "ui/Avatars.h"
 #include "ui/Gallery.h"
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
@@ -27,6 +30,9 @@ int main(int argc, char **argv)
     tc::theme::apply(app);
 
     tc::Store store;
+    tc::Http http;
+    tc::ImageCache images(&http);
+    tc::avatars::setImageCache(&images);
 
     tc::MainWindow window(&store);
     const QStringList wh = args.value(sizeOpt).split(QLatin1Char('x'));

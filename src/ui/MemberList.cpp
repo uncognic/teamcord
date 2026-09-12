@@ -1,5 +1,6 @@
 #include "ui/MemberList.h"
 
+#include "net/ImageCache.h"
 #include "ui/Avatars.h"
 #include "ui/Theme.h"
 
@@ -12,7 +13,9 @@ namespace tc {
 MemberList::MemberList(const Store *store, QWidget *parent)
     : QListWidget(parent), store(store)
 {
-    setItemDelegate(new MemberDelegate(this));
+    setItemDelegate(new MemberDelegate(store, this));
+    if (ImageCache *images = avatars::imageCache())
+        connect(images, &ImageCache::loaded, viewport(), qOverload<>(&QWidget::update));
     setFrameShape(QFrame::NoFrame);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setMouseTracking(true);
@@ -138,7 +141,7 @@ void MemberDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, cons
     const int cy = r.center().y();
     int x = r.left() + 5;
 
-    QPixmap av = avatars::get(id, name, 14);
+    QPixmap av = avatars::user(*store, id, 14, p->device()->devicePixelRatio());
     if (offline) {
         p->setOpacity(0.45);
     }

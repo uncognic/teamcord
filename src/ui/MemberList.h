@@ -29,9 +29,12 @@ class MemberDelegate : public QStyledItemDelegate
 {
     Q_OBJECT
 public:
-    using QStyledItemDelegate::QStyledItemDelegate;
+    MemberDelegate(const Store *store, QObject *parent) : QStyledItemDelegate(parent), store(store) {}
     void paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override;
+
+private:
+    const Store *store;
 };
 
 } // namespace tc
