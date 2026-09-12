@@ -4,6 +4,7 @@
 #include "net/Gateway.h"
 #include "net/Rest.h"
 
+#include <QJsonArray>
 #include <QObject>
 
 namespace tc {
@@ -33,6 +34,15 @@ signals:
 private:
     void onDispatch(const QString &type, const QJsonObject &d);
     void handleReady(const QJsonObject &d);
+
+    void storeUser(const QJsonObject &u);
+    void storeMember(Snowflake guildId, const QJsonObject &m);
+    void addGuild(const QJsonObject &g, const QJsonArray &selfMember);
+    void applyGuildSettings(const QJsonObject &entry);
+    // our permissions in a channel, from roles and overwrites
+    quint64 permissions(const Guild &g, const Channel &c) const;
+    // sidebar order for a guild's channels, hiding what we can't see
+    void layoutGuild(Snowflake guildId);
 
     Store *store;
     Http *http;

@@ -3,10 +3,45 @@
 #include "net/Identity.h"
 #include "net/Json.h"
 
+#include <QDateTime>
 #include <QJsonObject>
 #include <QPointer>
 
+#include <algorithm>
+
 namespace tc {
+
+namespace {
+
+constexpr quint64 PermAdministrator = 1ull << 3;
+constexpr quint64 PermViewChannel = 1ull << 10;
+constexpr quint64 AllPermissions = ~0ull;
+
+// read state entries of this type are channels, others are things like notification centers
+constexpr int ReadStateChannel = 0;
+
+QString str(const char *s)
+{
+    return QString::fromLatin1(s);
+}
+
+bool isVoiceLike(ChannelKind k)
+{
+    return k == ChannelKind::Voice || k == ChannelKind::Stage;
+}
+
+bool muteActive(const QJsonObject &o)
+{
+    if (!o.value(str("muted")).toBool())
+        return false;
+    // timed mutes carry an end time, expired ones still say muted
+    const QString end = o.value(str("mute_config")).toObject().value(str("end_time")).toString();
+    if (end.isEmpty())
+        return true;
+    return QDateTime::fromString(end, Qt::ISODateWithMs) > QDateTime::currentDateTimeUtc();
+}
+
+} // namespace
 
 Client::Client(Store *store, Http *http, QObject *parent)
     : QObject(parent),
@@ -48,13 +83,226 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         handleReady(d);
 }
 
+void Client::storeUser(const QJsonObject &u)
+{
+    if (u.isEmpty())
+        return;
+    const User parsed = json::user(u);
+    if (!parsed.id)
+        return;
+    auto it = store->users.find(parsed.id);
+    if (it == store->users.end()) {
+        store->users.insert(parsed.id, parsed);
+        return;
+    }
+    // partial objects only carry what changed, and presence comes from elsewhere
+    if (!parsed.name.isEmpty())
+        it->name = parsed.name;
+    if (u.contains(str("global_name")))
+        it->displayName = parsed.displayName;
+    if (u.contains(str("avatar")))
+        it->avatar = parsed.avatar;
+    it->bot = parsed.bot;
+}
+
+void Client::storeMember(Snowflake guildId, const QJsonObject &m)
+{
+    if (!guildId || m.isEmpty())
+        return;
+    storeUser(m.value(str("user")).toObject());
+    const Member mem = json::member(m);
+    if (mem.userId)
+        store->members[guildId].insert(mem.userId, mem);
+}
+
 void Client::handleReady(const QJsonObject &d)
 {
     store->clear();
-    const User self = json::user(d.value(QStringLiteral("user")).toObject());
-    store->selfId = self.id;
-    store->users.insert(self.id, self);
+    const QJsonObject self = d.value(str("user")).toObject();
+    storeUser(self);
+    store->selfId = json::id(self.value(str("id")));
+    store->users[store->selfId].presence = Presence::Online;
+
+    // everyone READY mentions, listed once and referred to by id elsewhere
+    for (const QJsonValue &v : d.value(str("users")).toArray())
+        storeUser(v.toObject());
+
+    // merged_members[i] is our own member object in guilds[i]
+    const QJsonArray guilds = d.value(str("guilds")).toArray();
+    const QJsonArray merged = d.value(str("merged_members")).toArray();
+    for (int i = 0; i < guilds.size(); ++i)
+        addGuild(guilds.at(i).toObject(), merged.at(i).toArray());
+
+    for (const QJsonValue &v : d.value(str("private_channels")).toArray()) {
+        const QJsonObject o = v.toObject();
+        for (const QJsonValue &r : o.value(str("recipients")).toArray())
+            storeUser(r.toObject());
+        const Channel c = json::channel(o, 0);
+        store->channels.insert(c.id, c);
+        store->dmOrder << c.id;
+    }
+    // most recent conversation first, a new dm with no messages counts from its creation
+    std::sort(store->dmOrder.begin(), store->dmOrder.end(), [this](Snowflake a, Snowflake b) {
+        const Channel &ca = store->channels[a];
+        const Channel &cb = store->channels[b];
+        return qMax(ca.lastMessageId, ca.id) > qMax(cb.lastMessageId, cb.id);
+    });
+
+    // where we stopped reading, and mentions we haven't seen
+    for (const QJsonValue &v : d.value(str("read_state")).toObject().value(str("entries")).toArray()) {
+        const QJsonObject e = v.toObject();
+        if (e.value(str("read_state_type")).toInt(ReadStateChannel) != ReadStateChannel)
+            continue;
+        auto c = store->channels.find(json::id(e.value(str("id"))));
+        if (c == store->channels.end())
+            continue;
+        c->lastReadId = json::id(e.value(str("last_message_id")));
+        c->mentions = e.value(str("mention_count")).toInt();
+    }
+    // a dm with no read state was never opened, don't light up years of history
+    for (Snowflake id : std::as_const(store->dmOrder)) {
+        Channel &c = store->channels[id];
+        if (!c.lastReadId && !c.mentions)
+            c.lastReadId = c.lastMessageId;
+    }
+
+    for (const QJsonValue &v : d.value(str("user_guild_settings")).toObject().value(str("entries")).toArray())
+        applyGuildSettings(v.toObject());
+
+    for (Snowflake gid : std::as_const(store->guildOrder))
+        layoutGuild(gid);
+
+    // the sidebar's guild order and folders live in the settings protobuf, until that's
+    // parsed this is READY's order
     emit ready();
+}
+
+void Client::addGuild(const QJsonObject &g, const QJsonArray &selfMember)
+{
+    if (g.value(str("unavailable")).toBool())
+        return;
+
+    // READY keeps a guild's own fields under "properties", GUILD_CREATE has them at the top
+    const QJsonObject props = g.contains(str("properties")) ? g.value(str("properties")).toObject() : g;
+    Guild guild;
+    guild.id = json::id(g.value(str("id")));
+    guild.name = props.value(str("name")).toString();
+    guild.icon = props.value(str("icon")).toString();
+    guild.ownerId = json::id(props.value(str("owner_id")));
+    guild.memberCount = g.value(str("member_count")).toInt();
+    for (const QJsonValue &r : g.value(str("roles")).toArray())
+        guild.roles << json::role(r.toObject());
+    store->guilds.insert(guild.id, guild);
+    if (!store->guildOrder.contains(guild.id))
+        store->guildOrder << guild.id;
+
+    for (const QJsonValue &v : g.value(str("channels")).toArray()) {
+        const Channel c = json::channel(v.toObject(), guild.id);
+        store->channels.insert(c.id, c);
+    }
+    for (const QJsonValue &m : selfMember)
+        storeMember(guild.id, m.toObject());
+    for (const QJsonValue &m : g.value(str("members")).toArray())
+        storeMember(guild.id, m.toObject());
+}
+
+void Client::applyGuildSettings(const QJsonObject &e)
+{
+    const Snowflake gid = json::id(e.value(str("guild_id")));
+    auto g = store->guilds.find(gid);
+    if (gid && g != store->guilds.end())
+        g->muted = muteActive(e);
+    for (const QJsonValue &v : e.value(str("channel_overrides")).toArray()) {
+        const QJsonObject o = v.toObject();
+        auto c = store->channels.find(json::id(o.value(str("channel_id"))));
+        if (c != store->channels.end())
+            c->muted = muteActive(o);
+    }
+}
+
+quint64 Client::permissions(const Guild &g, const Channel &c) const
+{
+    if (g.ownerId == store->selfId)
+        return AllPermissions;
+    const auto members = store->members.constFind(g.id);
+    if (members == store->members.constEnd() || !members->contains(store->selfId))
+        return AllPermissions; // don't know our roles, show everything rather than nothing
+    const Member &me = (*members)[store->selfId];
+
+    // @everyone (the role with the guild's id) plus every role we have
+    quint64 perms = 0;
+    for (const Role &r : g.roles)
+        if (r.id == g.id || me.roles.contains(r.id))
+            perms |= r.permissions;
+    if (perms & PermAdministrator)
+        return AllPermissions;
+
+    // channel overwrites: @everyone's, then our roles' combined, then our own
+    for (const Overwrite &o : c.overwrites)
+        if (o.type == 0 && o.id == g.id)
+            perms = (perms & ~o.deny) | o.allow;
+    quint64 allow = 0, deny = 0;
+    for (const Overwrite &o : c.overwrites)
+        if (o.type == 0 && o.id != g.id && me.roles.contains(o.id)) {
+            allow |= o.allow;
+            deny |= o.deny;
+        }
+    perms = (perms & ~deny) | allow;
+    for (const Overwrite &o : c.overwrites)
+        if (o.type == 1 && o.id == store->selfId)
+            perms = (perms & ~o.deny) | o.allow;
+    return perms;
+}
+
+void Client::layoutGuild(Snowflake guildId)
+{
+    auto git = store->guilds.find(guildId);
+    if (git == store->guilds.end())
+        return;
+    Guild &g = git.value();
+
+    QList<Channel *> top, cats;
+    QHash<Snowflake, QList<Channel *>> children;
+    for (auto it = store->channels.begin(); it != store->channels.end(); ++it) {
+        Channel &c = it.value();
+        if (c.guildId != guildId || c.kind == ChannelKind::Thread)
+            continue;
+        c.hidden = c.kind != ChannelKind::Category && !(permissions(g, c) & PermViewChannel);
+        if (c.kind == ChannelKind::Category)
+            cats << &c;
+        else if (!c.hidden && c.parentId && store->channels.contains(c.parentId))
+            children[c.parentId] << &c;
+        else if (!c.hidden)
+            top << &c;
+    }
+
+    // text-like before voice, then by position
+    const auto order = [](const Channel *a, const Channel *b) {
+        if (isVoiceLike(a->kind) != isVoiceLike(b->kind))
+            return !isVoiceLike(a->kind);
+        if (a->position != b->position)
+            return a->position < b->position;
+        return a->id < b->id;
+    };
+    std::sort(top.begin(), top.end(), order);
+    std::sort(cats.begin(), cats.end(), [](const Channel *a, const Channel *b) {
+        return a->position != b->position ? a->position < b->position : a->id < b->id;
+    });
+
+    g.channels.clear();
+    for (const Channel *c : std::as_const(top))
+        g.channels << c->id;
+    for (Channel *cat : std::as_const(cats)) {
+        auto &kids = children[cat->id];
+        // a category with nothing visible in it disappears, like in the official client
+        cat->hidden = kids.isEmpty();
+        if (cat->hidden)
+            continue;
+        std::sort(kids.begin(), kids.end(), order);
+        g.channels << cat->id;
+        for (const Channel *c : std::as_const(kids))
+            g.channels << c->id;
+    }
 }
 
 } // namespace tc
