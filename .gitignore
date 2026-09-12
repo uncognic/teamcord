@@ -2,3 +2,5 @@ build/
 .vs/
 *.user
 CMakeUserPresets.json
+.idea/
+cmake-build-*/

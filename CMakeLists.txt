@@ -42,29 +42,46 @@ target_link_libraries(teamcord PRIVATE qt6keychain)
 # fingerprint match chrome. prebuilt release, pinned and hash checked
 set(CURL_IMPERSONATE_VERSION v2.3.2)
 if(WIN32)
-    set(_ci_asset "libcurl-impersonate-${CURL_IMPERSONATE_VERSION}.x86_64-win32.tar.gz")
+    set(_ci_platform x86_64-win32)
     set(_ci_sha256 4c416b5e50716199c4f6541b660fdada9a049cd0bdb72e92bdee4d4da27d39db)
-    set(_ci_dir "${CMAKE_BINARY_DIR}/_deps/curl-impersonate-${CURL_IMPERSONATE_VERSION}")
-    if(NOT EXISTS "${_ci_dir}/lib/libcurl-impersonate_imp.lib")
-        file(DOWNLOAD
-            "https://github.com/lexiforest/curl-impersonate/releases/download/${CURL_IMPERSONATE_VERSION}/${_ci_asset}"
-            "${CMAKE_BINARY_DIR}/_deps/${_ci_asset}"
-            EXPECTED_HASH SHA256=${_ci_sha256}
-            TLS_VERIFY ON)
-        file(ARCHIVE_EXTRACT INPUT "${CMAKE_BINARY_DIR}/_deps/${_ci_asset}" DESTINATION "${_ci_dir}")
-    endif()
-
-    add_library(curl_impersonate SHARED IMPORTED)
-    set_target_properties(curl_impersonate PROPERTIES
-        IMPORTED_LOCATION "${_ci_dir}/lib/libcurl-impersonate.dll"
-        IMPORTED_IMPLIB "${_ci_dir}/lib/libcurl-impersonate_imp.lib"
-        INTERFACE_INCLUDE_DIRECTORIES "${_ci_dir}/include")
-    target_link_libraries(teamcord PRIVATE curl_impersonate)
-    add_custom_command(TARGET teamcord POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_ci_dir}/lib/libcurl-impersonate.dll" "$<TARGET_FILE_DIR:teamcord>"
-        VERBATIM)
+    set(_ci_lib lib/libcurl-impersonate.dll)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+    set(_ci_platform x86_64-linux-gnu)
+    set(_ci_sha256 7716be1ec87f13ecc776c211003bd1122c345287829b1f18a494a5467c90ab1e)
+    set(_ci_lib libcurl-impersonate.so.4)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    set(_ci_platform aarch64-linux-gnu)
+    set(_ci_sha256 1cb74a3b5103df020c252f9efef5a779c87380ee6244b365a90a0e4f7086864e)
+    set(_ci_lib libcurl-impersonate.so.4)
 else()
-    message(FATAL_ERROR "only windows builds are set up so far")
+    message(FATAL_ERROR "no libcurl-impersonate build set up for ${CMAKE_SYSTEM_NAME} ${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+
+set(_ci_asset "libcurl-impersonate-${CURL_IMPERSONATE_VERSION}.${_ci_platform}.tar.gz")
+set(_ci_dir "${CMAKE_BINARY_DIR}/_deps/curl-impersonate-${CURL_IMPERSONATE_VERSION}-${_ci_platform}")
+if(NOT EXISTS "${_ci_dir}/${_ci_lib}")
+    file(DOWNLOAD
+        "https://github.com/lexiforest/curl-impersonate/releases/download/${CURL_IMPERSONATE_VERSION}/${_ci_asset}"
+        "${CMAKE_BINARY_DIR}/_deps/${_ci_asset}"
+        EXPECTED_HASH SHA256=${_ci_sha256}
+        TLS_VERIFY ON)
+    file(ARCHIVE_EXTRACT INPUT "${CMAKE_BINARY_DIR}/_deps/${_ci_asset}" DESTINATION "${_ci_dir}")
+endif()
+
+add_library(curl_impersonate SHARED IMPORTED)
+set_target_properties(curl_impersonate PROPERTIES
+    IMPORTED_LOCATION "${_ci_dir}/${_ci_lib}"
+    INTERFACE_INCLUDE_DIRECTORIES "${_ci_dir}/include")
+if(WIN32)
+    set_target_properties(curl_impersonate PROPERTIES IMPORTED_IMPLIB "${_ci_dir}/lib/libcurl-impersonate_imp.lib")
+endif()
+target_link_libraries(teamcord PRIVATE curl_impersonate)
+# next to the exe so it runs from the build folder. on linux the rpath points there
+add_custom_command(TARGET teamcord POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_ci_dir}/${_ci_lib}" "$<TARGET_FILE_DIR:teamcord>"
+    VERBATIM)
+if(UNIX)
+    set_target_properties(teamcord PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
 endif()
 
 # copy the qt dlls and plugins next to the exe so it runs without qt on PATH
