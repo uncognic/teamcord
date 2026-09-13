@@ -121,6 +121,7 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         nav->rebuild();
         showState(this->client->state());
     });
+    connect(client, &Client::structureChanged, nav, &NavTree::rebuild);
     connect(client, &Client::loginFailed, this, [this](const QString &reason) {
         if (tokenIsSaved) {
             tokens::clear();

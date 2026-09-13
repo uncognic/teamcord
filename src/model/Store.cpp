@@ -10,6 +10,7 @@ void Store::clear()
     users.clear();
     guilds.clear();
     guildOrder.clear();
+    guildFolders.clear();
     channels.clear();
     dmOrder.clear();
     messages.clear();

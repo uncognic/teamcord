@@ -16,6 +16,14 @@ struct MemberListRow {
     Snowflake userId = 0;
 };
 
+// a folder in the server sidebar. id 0 is a lone server that isn't really in a folder
+struct GuildFolder {
+    qint64 id = 0;
+    QString name;
+    QColor color; // invalid when the folder has none
+    QList<Snowflake> guildIds;
+};
+
 // everything the client knows about, filled by the gateway
 class Store : public QObject
 {
@@ -26,7 +34,8 @@ public:
     Snowflake selfId = 0;
     QHash<Snowflake, User> users;
     QHash<Snowflake, Guild> guilds;
-    QList<Snowflake> guildOrder;
+    QList<Snowflake> guildOrder;     // sidebar order, folders flattened
+    QList<GuildFolder> guildFolders; // as the user arranged them, from their settings
     QHash<Snowflake, Channel> channels;
     QList<Snowflake> dmOrder;
     QHash<Snowflake, QList<Message>> messages;           // per channel, oldest first

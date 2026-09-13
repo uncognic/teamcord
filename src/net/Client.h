@@ -30,6 +30,8 @@ signals:
     void loginFailed(const QString &reason);
     // READY arrived and the store was refilled
     void ready();
+    // servers or channels were added, removed or reordered
+    void structureChanged();
 
 private:
     void onDispatch(const QString &type, const QJsonObject &d);
@@ -39,6 +41,9 @@ private:
     void storeMember(Snowflake guildId, const QJsonObject &m);
     void addGuild(const QJsonObject &g, const QJsonArray &selfMember);
     void applyGuildSettings(const QJsonObject &entry);
+    // the user's settings protobuf, base64. partial updates only carry what changed
+    void applySettingsProto(const QString &base64, bool partial);
+    void orderGuilds();
     // our permissions in a channel, from roles and overwrites
     quint64 permissions(const Guild &g, const Channel &c) const;
     // sidebar order for a guild's channels, hiding what we can't see

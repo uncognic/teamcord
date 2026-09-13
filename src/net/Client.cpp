@@ -2,12 +2,14 @@
 
 #include "net/Identity.h"
 #include "net/Json.h"
+#include "net/Protobuf.h"
 
 #include <QDateTime>
 #include <QJsonObject>
 #include <QPointer>
 
 #include <algorithm>
+#include <optional>
 
 namespace tc {
 
@@ -19,6 +21,75 @@ constexpr quint64 AllPermissions = ~0ull;
 
 // read state entries of this type are channels, others are things like notification centers
 constexpr int ReadStateChannel = 0;
+
+// USER_SETTINGS_PROTO_UPDATE type for the main settings message (PreloadedUserSettings)
+constexpr int SettingsTypePreloaded = 1;
+
+// protobuf field numbers we read
+constexpr int SettingsGuildFolders = 14; // PreloadedUserSettings.guild_folders
+constexpr int FoldersList = 1;           // GuildFolders.folders
+constexpr int FoldersPositions = 2;      // GuildFolders.guild_positions, the old flat order
+constexpr int FolderGuildIds = 1;        // GuildFolder.guild_ids
+constexpr int FolderId = 2;              // GuildFolder.id, an Int64Value
+constexpr int FolderName = 3;            // GuildFolder.name, a StringValue
+constexpr int FolderColor = 4;           // GuildFolder.color, a UInt64Value
+
+// google.protobuf wrapper types keep their value in field 1
+quint64 wrappedVarint(QByteArrayView msg)
+{
+    pb::Reader r(msg);
+    while (r.next())
+        if (r.field() == 1)
+            return r.varint();
+    return 0;
+}
+
+QString wrappedString(QByteArrayView msg)
+{
+    pb::Reader r(msg);
+    while (r.next())
+        if (r.field() == 1)
+            return r.string();
+    return {};
+}
+
+GuildFolder parseFolder(QByteArrayView msg)
+{
+    GuildFolder f;
+    pb::Reader r(msg);
+    while (r.next()) {
+        switch (r.field()) {
+        case FolderGuildIds:
+            for (quint64 id : r.fixed64s())
+                f.guildIds << Snowflake(id);
+            break;
+        case FolderId: f.id = qint64(wrappedVarint(r.bytes())); break;
+        case FolderName: f.name = wrappedString(r.bytes()); break;
+        case FolderColor: f.color = QColor::fromRgb(QRgb(wrappedVarint(r.bytes()))); break;
+        default: break;
+        }
+    }
+    return f;
+}
+
+// the whole GuildFolders message. accounts that never used folders may only have positions
+QList<GuildFolder> parseFolders(QByteArrayView msg)
+{
+    QList<GuildFolder> folders;
+    QList<Snowflake> positions;
+    pb::Reader r(msg);
+    while (r.next()) {
+        if (r.field() == FoldersList)
+            folders << parseFolder(r.bytes());
+        else if (r.field() == FoldersPositions)
+            for (quint64 id : r.fixed64s())
+                positions << Snowflake(id);
+    }
+    if (folders.isEmpty())
+        for (Snowflake id : std::as_const(positions))
+            folders << GuildFolder { 0, {}, {}, { id } };
+    return folders;
+}
 
 QString str(const char *s)
 {
@@ -79,8 +150,15 @@ void Client::logout()
 
 void Client::onDispatch(const QString &type, const QJsonObject &d)
 {
-    if (type == QLatin1String("READY"))
+    if (type == QLatin1String("READY")) {
         handleReady(d);
+    } else if (type == QLatin1String("USER_SETTINGS_PROTO_UPDATE")) {
+        const QJsonObject s = d.value(str("settings")).toObject();
+        if (s.value(str("type")).toInt() == SettingsTypePreloaded) {
+            applySettingsProto(s.value(str("proto")).toString(), d.value(str("partial")).toBool());
+            emit structureChanged();
+        }
+    }
 }
 
 void Client::storeUser(const QJsonObject &u)
@@ -172,9 +250,41 @@ void Client::handleReady(const QJsonObject &d)
     for (Snowflake gid : std::as_const(store->guildOrder))
         layoutGuild(gid);
 
-    // the sidebar's guild order and folders live in the settings protobuf, until that's
-    // parsed this is READY's order
+    applySettingsProto(d.value(str("user_settings_proto")).toString(), false);
     emit ready();
+}
+
+void Client::applySettingsProto(const QString &base64, bool partial)
+{
+    const QByteArray data = QByteArray::fromBase64(base64.toLatin1());
+    std::optional<QList<GuildFolder>> folders;
+    pb::Reader r(data);
+    while (r.next())
+        if (r.field() == SettingsGuildFolders)
+            folders = parseFolders(r.bytes());
+    if (r.failed())
+        return; // can't trust any of it, keep what we have
+
+    if (folders)
+        store->guildFolders = *folders;
+    else if (!partial)
+        store->guildFolders.clear(); // a full copy without folders means none
+    orderGuilds();
+}
+
+void Client::orderGuilds()
+{
+    QList<Snowflake> placed;
+    for (const GuildFolder &f : std::as_const(store->guildFolders))
+        for (Snowflake id : f.guildIds)
+            if (store->guilds.contains(id) && !placed.contains(id))
+                placed << id;
+    // servers the settings don't list yet (just joined) go on top, as discord shows them
+    QList<Snowflake> order;
+    for (Snowflake id : std::as_const(store->guildOrder))
+        if (!placed.contains(id))
+            order << id;
+    store->guildOrder = order + placed;
 }
 
 void Client::addGuild(const QJsonObject &g, const QJsonArray &selfMember)
