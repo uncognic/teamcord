@@ -79,7 +79,7 @@ NavTree::NavTree(const Store *store, QWidget *parent)
         const int kind = item->data(0, KindRole).toInt();
         if (kind == TextChannel || kind == Dm)
             emit channelActivated(item->data(0, IdRole).toULongLong(), false);
-        else if (kind == Server || kind == Category || kind == Section)
+        else if (kind == Server || kind == Folder || kind == Category || kind == Section)
             item->setExpanded(!item->isExpanded());
     });
 }
@@ -118,13 +118,58 @@ QTreeWidgetItem *NavTree::addChannel(QTreeWidgetItem *parent, const Channel &c)
         u->setText(0, store->nameIn(c.guildId, uid));
         u->setFlags(Qt::ItemIsEnabled);
     }
-    if (voice)
-        item->setExpanded(true);
     return item;
 }
 
+QTreeWidgetItem *NavTree::makeServer(const Guild &g)
+{
+    auto *gi = new QTreeWidgetItem;
+    gi->setData(0, KindRole, Server);
+    gi->setData(0, IdRole, QVariant::fromValue<qulonglong>(g.id));
+    gi->setText(0, g.name);
+
+    int unreadChannels = 0, mentions = 0;
+    QHash<Snowflake, QTreeWidgetItem *> cats;
+    for (Snowflake cid : g.channels) {
+        const Channel *c = store->channel(cid);
+        if (!c)
+            continue;
+        if (c->kind == ChannelKind::Category) {
+            auto *ci = new QTreeWidgetItem(gi);
+            ci->setData(0, KindRole, Category);
+            ci->setData(0, IdRole, QVariant::fromValue<qulonglong>(c->id));
+            ci->setText(0, c->name);
+            cats.insert(c->id, ci);
+            continue;
+        }
+        QTreeWidgetItem *parent = cats.value(c->parentId, gi);
+        addChannel(parent, *c);
+        if (!c->muted && c->unread > 0)
+            ++unreadChannels;
+        mentions += c->mentions;
+    }
+    gi->setData(0, UnreadRole, unreadChannels);
+    gi->setData(0, MentionRole, mentions);
+    return gi;
+}
+
+namespace {
+
+QString expandKey(const QTreeWidgetItem *item)
+{
+    return item->data(0, NavTree::KindRole).toString() + QLatin1Char(':') + item->data(0, NavTree::IdRole).toString();
+}
+
+} // namespace
+
 void NavTree::rebuild()
 {
+    // a rebuild shouldn't undo what the user opened and closed
+    QHash<QString, bool> expanded;
+    for (QTreeWidgetItemIterator it(this); *it; ++it)
+        if ((*it)->childCount())
+            expanded.insert(expandKey(*it), (*it)->isExpanded());
+
     clear();
 
     // direct messages
@@ -147,39 +192,56 @@ void NavTree::rebuild()
         dmUnread += c->mentions;
     }
     dms->setData(0, MentionRole, dmUnread);
-    dms->setExpanded(true);
 
-    for (Snowflake gid : store->guildOrder) {
-        const Guild &g = store->guilds.value(gid);
-        auto *gi = new QTreeWidgetItem(this);
-        gi->setData(0, KindRole, Server);
-        gi->setData(0, IdRole, QVariant::fromValue<qulonglong>(g.id));
-        gi->setText(0, g.name);
+    // servers the folders don't mention (just joined) first, as Client orders them
+    QSet<Snowflake> inFolders;
+    for (const GuildFolder &f : store->guildFolders)
+        for (Snowflake id : f.guildIds)
+            inFolders.insert(id);
+    for (Snowflake gid : store->guildOrder)
+        if (!inFolders.contains(gid))
+            addTopLevelItem(makeServer(store->guilds.value(gid)));
 
-        int unreadChannels = 0, mentions = 0;
-        QHash<Snowflake, QTreeWidgetItem *> cats;
-        for (Snowflake cid : g.channels) {
-            const Channel *c = store->channel(cid);
-            if (!c)
+    for (const GuildFolder &f : store->guildFolders) {
+        QList<QTreeWidgetItem *> servers;
+        QStringList names;
+        for (Snowflake id : f.guildIds) {
+            const auto g = store->guilds.constFind(id);
+            if (g == store->guilds.constEnd())
                 continue;
-            if (c->kind == ChannelKind::Category) {
-                auto *ci = new QTreeWidgetItem(gi);
-                ci->setData(0, KindRole, Category);
-                ci->setData(0, IdRole, QVariant::fromValue<qulonglong>(c->id));
-                ci->setText(0, c->name);
-                ci->setExpanded(true);
-                cats.insert(c->id, ci);
-                continue;
-            }
-            QTreeWidgetItem *parent = cats.value(c->parentId, gi);
-            addChannel(parent, *c);
-            if (!c->muted && c->unread > 0)
-                ++unreadChannels;
-            mentions += c->mentions;
+            servers << makeServer(*g);
+            names << g->name;
         }
-        gi->setData(0, UnreadRole, unreadChannels);
-        gi->setData(0, MentionRole, mentions);
-        gi->setExpanded(true);
+        if (servers.isEmpty())
+            continue;
+        // a lone server is only "in a folder" as far as the settings format goes
+        if (f.id == 0 && servers.size() == 1) {
+            addTopLevelItem(servers.first());
+            continue;
+        }
+        auto *fi = new QTreeWidgetItem;
+        fi->setData(0, KindRole, Folder);
+        fi->setData(0, IdRole, QVariant::fromValue<qulonglong>(quint64(f.id)));
+        fi->setData(0, ColorRole, f.color);
+        fi->setText(0, f.name.isEmpty() ? names.join(QStringLiteral(", ")) : f.name);
+        fi->setToolTip(0, names.join(QLatin1Char('\n')));
+        int unread = 0, mentions = 0;
+        for (QTreeWidgetItem *s : std::as_const(servers)) {
+            unread += s->data(0, UnreadRole).toInt();
+            mentions += s->data(0, MentionRole).toInt();
+        }
+        fi->setData(0, UnreadRole, unread);
+        fi->setData(0, MentionRole, mentions);
+        fi->addChildren(servers);
+        addTopLevelItem(fi);
+    }
+
+    // everything open by default except folders, whose point is to tuck servers away
+    for (QTreeWidgetItemIterator it(this); *it; ++it) {
+        if (!(*it)->childCount())
+            continue;
+        const bool folder = (*it)->data(0, KindRole).toInt() == Folder;
+        (*it)->setExpanded(expanded.value(expandKey(*it), !folder));
     }
 }
 
@@ -203,7 +265,7 @@ void NavTree::drawRow(QPainter *painter, const QStyleOptionViewItem &option, con
 {
     // section and server rows get a full width bar, branch area included
     const int kind = index.data(KindRole).toInt();
-    if (kind == Section || kind == Server) {
+    if (kind == Section || kind == Server || kind == Folder) {
         const auto &c = theme::colors();
         painter->fillRect(option.rect, kind == Section ? c.sectionBg : c.headerBg);
         painter->setPen(c.border);
@@ -223,7 +285,7 @@ QSize NavDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &ind
 {
     const int kind = index.data(NavTree::KindRole).toInt();
     const int base = QFontMetrics(theme::uiFont()).height();
-    if (kind == NavTree::Section || kind == NavTree::Server)
+    if (kind == NavTree::Section || kind == NavTree::Server || kind == NavTree::Folder)
         return QSize(100, base + 7);
     if (kind == NavTree::Category)
         return QSize(100, base + 6);
@@ -246,7 +308,7 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
     p->save();
     p->setClipRect(r);
 
-    if (selected && kind != NavTree::Section && kind != NavTree::Server)
+    if (selected && kind != NavTree::Section && kind != NavTree::Server && kind != NavTree::Folder)
         p->fillRect(r, c.highlight);
     else if (hover && (kind == NavTree::TextChannel || kind == NavTree::Dm || kind == NavTree::VoiceChannel))
         p->fillRect(r, QColor(0x38, 0x38, 0x38));
@@ -273,6 +335,18 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
     }
     case NavTree::Server: {
         p->drawPixmap(QRect(x, cy - 8, 16, 16), avatars::guild(*store, id, 16, p->device()->devicePixelRatio()));
+        x += 21;
+        badgeW = mentions > 0 ? paintBadge(p, r, mentions, true) : paintBadge(p, r, unread, false);
+        p->setFont(bold);
+        p->setPen(c.textBright);
+        p->drawText(QRect(x, r.top(), r.right() - x - badgeW, r.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                    QFontMetrics(bold).elidedText(text, Qt::ElideRight, r.right() - x - badgeW));
+        break;
+    }
+    case NavTree::Folder: {
+        // folders without a color of their own get discord's default
+        const QColor fc = index.data(NavTree::ColorRole).value<QColor>();
+        p->drawPixmap(x, cy - 8, icons::pixmap(QStringLiteral("folder"), 16, fc.isValid() ? fc : QColor(0x58, 0x65, 0xf2)));
         x += 21;
         badgeW = mentions > 0 ? paintBadge(p, r, mentions, true) : paintBadge(p, r, unread, false);
         p->setFont(bold);

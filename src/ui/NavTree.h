@@ -12,7 +12,7 @@ class NavTree : public QTreeWidget
 {
     Q_OBJECT
 public:
-    enum Kind { Section, Server, Category, TextChannel, VoiceChannel, VoiceUser, Dm };
+    enum Kind { Section, Server, Category, TextChannel, VoiceChannel, VoiceUser, Dm, Folder };
     enum Roles {
         KindRole = Qt::UserRole + 1,
         IdRole,
@@ -21,6 +21,7 @@ public:
         MutedRole,
         SubKindRole, // ChannelKind for channels
         PresenceRole,
+        ColorRole, // folders
     };
 
     explicit NavTree(const Store *store, QWidget *parent = nullptr);
@@ -37,6 +38,7 @@ protected:
 
 private:
     QTreeWidgetItem *addChannel(QTreeWidgetItem *parent, const Channel &c);
+    QTreeWidgetItem *makeServer(const Guild &g);
 
     const Store *store;
 };
