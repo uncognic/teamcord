@@ -122,6 +122,10 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         showState(this->client->state());
     });
     connect(client, &Client::structureChanged, nav, &NavTree::rebuild);
+    connect(client, &Client::historyLoaded, this, [this](Snowflake channelId) {
+        if (pane->channelId() == channelId)
+            pane->reloadMessages();
+    });
     connect(client, &Client::loginFailed, this, [this](const QString &reason) {
         if (tokenIsSaved) {
             tokens::clear();
@@ -136,7 +140,7 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         if (i < 0)
             return;
         const Snowflake id = tabs->tabData(i).toULongLong();
-        pane->showChannel(id);
+        showInPane(id);
         nav->selectChannel(id);
         const Channel *c = this->store->channel(id);
         const QString where = c && c->guildId ? this->store->guilds.value(c->guildId).name : tr("Direct Messages");
@@ -268,6 +272,12 @@ void MainWindow::setupStatusBar()
     statusBar()->setSizeGripEnabled(false);
 }
 
+void MainWindow::showInPane(Snowflake channelId)
+{
+    pane->showChannel(channelId);
+    client->openChannel(channelId);
+}
+
 void MainWindow::startSession()
 {
     // for development: use this token, don't save it
@@ -387,13 +397,13 @@ void MainWindow::openChannel(Snowflake channelId, bool newTab)
         });
         tabs->setCurrentIndex(i);
         if (i == 0)
-            pane->showChannel(channelId); // currentChanged doesn't fire for the first tab
+            showInPane(channelId); // currentChanged doesn't fire for the first tab
         return;
     }
 
     const int cur = tabs->currentIndex();
     setTab(cur, channelId);
-    pane->showChannel(channelId);
+    showInPane(channelId);
     nav->selectChannel(channelId);
 }
 

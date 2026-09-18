@@ -6,6 +6,7 @@
 
 #include <QJsonArray>
 #include <QObject>
+#include <QSet>
 
 namespace tc {
 
@@ -23,6 +24,10 @@ public:
     void logout();
     Gateway::State state() const { return gateway.state(); }
 
+    // the channel on screen. fetches its recent history the first time
+    void openChannel(Snowflake channelId);
+    bool isLoading(Snowflake channelId) const { return loading.contains(channelId); }
+
 signals:
     void stateChanged(Gateway::State state);
     void latencyChanged(int ms);
@@ -32,6 +37,8 @@ signals:
     void ready();
     // servers or channels were added, removed or reordered
     void structureChanged();
+    // store->messages for this channel was refilled
+    void historyLoaded(Snowflake channelId);
 
 private:
     void onDispatch(const QString &type, const QJsonObject &d);
@@ -48,12 +55,14 @@ private:
     quint64 permissions(const Guild &g, const Channel &c) const;
     // sidebar order for a guild's channels, hiding what we can't see
     void layoutGuild(Snowflake guildId);
+    void fetchHistory(Snowflake channelId);
 
     Store *store;
     Http *http;
     Rest rest;
     Gateway gateway;
     quint64 attempt = 0; // a logout or new login drops the pending start of an older one
+    QSet<Snowflake> loading;
 };
 
 } // namespace tc

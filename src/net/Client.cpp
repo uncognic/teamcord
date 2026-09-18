@@ -19,6 +19,9 @@ constexpr quint64 PermAdministrator = 1ull << 3;
 constexpr quint64 PermViewChannel = 1ull << 10;
 constexpr quint64 AllPermissions = ~0ull;
 
+// messages per history request, the most the api gives
+constexpr int HistoryPage = 50;
+
 // read state entries of this type are channels, others are things like notification centers
 constexpr int ReadStateChannel = 0;
 
@@ -130,6 +133,7 @@ void Client::login(const QString &token)
 {
     gateway.stop();
     store->clear();
+    loading.clear();
     rest.setToken(token);
     const quint64 mine = ++attempt;
     // the build number goes in the identify properties, so get it first
@@ -146,6 +150,53 @@ void Client::logout()
     gateway.stop();
     rest.setToken({});
     store->clear();
+    loading.clear();
+}
+
+void Client::openChannel(Snowflake channelId)
+{
+    if (store->channel(channelId) && !store->historyLoaded.contains(channelId))
+        fetchHistory(channelId);
+}
+
+void Client::fetchHistory(Snowflake channelId)
+{
+    if (loading.contains(channelId))
+        return;
+    loading.insert(channelId);
+    const quint64 mine = attempt;
+    const QString path = QStringLiteral("/channels/%1/messages?limit=%2").arg(channelId).arg(HistoryPage);
+    rest.get(path, [this, channelId, mine](const RestReply &r) {
+        // logged out or into another account since, this belongs to the old session
+        if (attempt != mine)
+            return;
+        loading.remove(channelId);
+        if (!r.ok())
+            return;
+
+        const QJsonArray arr = r.json.array();
+        QList<Message> page;
+        for (const QJsonValue &v : arr) {
+            const QJsonObject o = v.toObject();
+            storeUser(o.value(str("author")).toObject());
+            for (const QJsonValue &m : o.value(str("mentions")).toArray())
+                storeUser(m.toObject());
+            storeUser(o.value(str("referenced_message")).toObject().value(str("author")).toObject());
+            page.prepend(json::message(o, store->selfId)); // the api sends newest first
+        }
+        if (arr.size() < HistoryPage)
+            store->historyComplete.insert(channelId);
+
+        // keep anything the gateway delivered while the request was in flight
+        auto &list = store->messages[channelId];
+        const Snowflake newest = page.isEmpty() ? 0 : page.last().id;
+        for (const Message &m : std::as_const(list))
+            if (m.id > newest)
+                page << m;
+        list = page;
+        store->historyLoaded.insert(channelId);
+        emit historyLoaded(channelId);
+    });
 }
 
 void Client::onDispatch(const QString &type, const QJsonObject &d)
