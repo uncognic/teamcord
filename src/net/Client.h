@@ -24,8 +24,12 @@ public:
     void logout();
     Gateway::State state() const { return gateway.state(); }
 
-    // the channel on screen. fetches its recent history the first time
+    // the channel on screen. fetches its recent history the first time, marks it read
     void openChannel(Snowflake channelId);
+    // read up to the newest message, here and on discord
+    void markRead(Snowflake channelId);
+    // while the window isn't focused, new messages in the open channel count as unread
+    void setWindowActive(bool active);
     bool isLoading(Snowflake channelId) const { return loading.contains(channelId); }
 
 signals:
@@ -72,6 +76,8 @@ private:
     void handleMessageDelete(Snowflake channelId, Snowflake messageId);
     // whether we keep this channel's messages in memory
     bool tracksMessages(Snowflake channelId) const;
+    void sendAck(Snowflake channelId);
+    void handleAck(const QJsonObject &d);
 
     Store *store;
     Http *http;
@@ -80,6 +86,9 @@ private:
     quint64 attempt = 0; // a logout or new login drops the pending start of an older one
     QSet<Snowflake> loading;
     Snowflake active = 0; // the channel on screen
+    bool windowActive = true;
+    QHash<Snowflake, qint64> lastAck; // msecs since epoch, per channel
+    QSet<Snowflake> ackQueued;
     QHash<Snowflake, QSet<Snowflake>> requestedMembers; // per guild
 };
 

@@ -140,6 +140,10 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
             pane->messageView()->messageRemoved(id);
     });
     connect(client, &Client::channelStateChanged, nav, &NavTree::updateChannel);
+    // messages arriving while the window is in the background stay unread
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        this->client->setWindowActive(state == Qt::ApplicationActive);
+    });
     connect(client, &Client::membersChanged, this, [this](Snowflake guildId) {
         const Channel *c = this->store->channel(pane->channelId());
         if (c && c->guildId == guildId)
@@ -208,7 +212,10 @@ void MainWindow::setupMenus()
     server->addAction(tr("&Leave Server"));
 
     QMenu *channel = mb->addMenu(tr("&Channel"));
-    channel->addAction(tr("Mark as &Read"), QKeySequence(Qt::Key_Escape));
+    channel->addAction(tr("Mark as &Read"), QKeySequence(Qt::Key_Escape), this, [this] {
+        if (pane->channelId())
+            client->markRead(pane->channelId());
+    });
     channel->addAction(icons::get(QStringLiteral("pin")), tr("&Pinned Messages"));
     channel->addAction(icons::get(QStringLiteral("thread")), tr("&Threads"));
     channel->addSeparator();

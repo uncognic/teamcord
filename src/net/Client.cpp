@@ -7,6 +7,8 @@
 #include <QDateTime>
 #include <QJsonObject>
 #include <QPointer>
+#include <QTimeZone>
+#include <QTimer>
 
 #include <algorithm>
 #include <optional>
@@ -21,6 +23,9 @@ constexpr quint64 AllPermissions = ~0ull;
 
 // messages per history request, the most the api gives
 constexpr int HistoryPage = 50;
+
+// at most one ack per channel this often, a burst in between gets one trailing ack
+constexpr qint64 AckThrottleMs = 2000;
 
 // read state entries of this type are channels, others are things like notification centers
 constexpr int ReadStateChannel = 0;
@@ -104,6 +109,13 @@ bool isVoiceLike(ChannelKind k)
     return k == ChannelKind::Voice || k == ChannelKind::Stage;
 }
 
+// "last_viewed" in an ack counts days, starting at 1 on discord's epoch (2015-01-01)
+int daysSinceDiscordEpoch()
+{
+    static const QDateTime epoch(QDate(2015, 1, 1), QTime(0, 0), QTimeZone::UTC);
+    return int(epoch.daysTo(QDateTime::currentDateTimeUtc())) + 1;
+}
+
 bool muteActive(const QJsonObject &o)
 {
     if (!o.value(str("muted")).toBool())
@@ -136,6 +148,7 @@ void Client::login(const QString &token)
     loading.clear();
     requestedMembers.clear();
     active = 0;
+    lastAck.clear();
     rest.setToken(token);
     const quint64 mine = ++attempt;
     // the build number goes in the identify properties, so get it first
@@ -155,6 +168,7 @@ void Client::logout()
     loading.clear();
     requestedMembers.clear();
     active = 0;
+    lastAck.clear();
 }
 
 void Client::openChannel(Snowflake channelId)
@@ -162,6 +176,66 @@ void Client::openChannel(Snowflake channelId)
     active = channelId;
     if (store->channel(channelId) && !store->historyLoaded.contains(channelId))
         fetchHistory(channelId);
+    if (windowActive)
+        markRead(channelId);
+}
+
+void Client::setWindowActive(bool a)
+{
+    windowActive = a;
+    if (a && active)
+        markRead(active);
+}
+
+void Client::markRead(Snowflake channelId)
+{
+    auto c = store->channels.find(channelId);
+    if (c == store->channels.end() || (!c->hasUnread() && !c->mentions && !c->unread))
+        return;
+    c->lastReadId = c->lastMessageId;
+    c->mentions = 0;
+    c->unread = 0;
+    emit channelStateChanged(channelId);
+
+    const qint64 wait = AckThrottleMs - (QDateTime::currentMSecsSinceEpoch() - lastAck.value(channelId));
+    if (wait <= 0) {
+        sendAck(channelId);
+    } else if (!ackQueued.contains(channelId)) {
+        ackQueued.insert(channelId);
+        const quint64 mine = attempt;
+        QTimer::singleShot(int(wait), this, [this, channelId, mine] {
+            ackQueued.remove(channelId);
+            if (attempt == mine)
+                sendAck(channelId);
+        });
+    }
+}
+
+void Client::sendAck(Snowflake channelId)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || !c->lastMessageId)
+        return;
+    lastAck.insert(channelId, QDateTime::currentMSecsSinceEpoch());
+    const int flags = c->guildId ? 1 : 0; // IS_GUILD_CHANNEL
+    rest.post(QStringLiteral("/channels/%1/messages/%2/ack").arg(channelId).arg(c->lastMessageId),
+              json::object({ { "flags", flags }, { "last_viewed", daysSinceDiscordEpoch() }, { "token", nullptr } }).text);
+}
+
+void Client::handleAck(const QJsonObject &d)
+{
+    // read here or on another device, the gateway tells every session
+    auto c = store->channels.find(json::id(d.value(str("channel_id"))));
+    if (c == store->channels.end())
+        return;
+    const Snowflake upTo = json::id(d.value(str("message_id")));
+    if (upTo < c->lastReadId)
+        return;
+    c->lastReadId = upTo;
+    c->mentions = d.value(str("mention_count")).toInt();
+    if (!c->hasUnread())
+        c->unread = 0;
+    emit channelStateChanged(c->id);
 }
 
 bool Client::tracksMessages(Snowflake channelId) const
@@ -188,15 +262,12 @@ void Client::handleMessageCreate(const QJsonObject &d)
     }
 
     const Message m = json::message(d, store->selfId);
-    const bool wasRead = c->lastReadId >= c->lastMessageId;
     c->lastMessageId = qMax(c->lastMessageId, m.id);
+    const bool watching = channelId == active && windowActive;
     if (m.authorId == store->selfId) {
         // discord counts our own messages as read
         c->lastReadId = c->lastMessageId;
-    } else if (channelId == active && wasRead) {
-        // watching it, stays read
-        c->lastReadId = c->lastMessageId;
-    } else {
+    } else if (!watching) {
         ++c->unread;
         if (m.mentionsMe && !c->muted)
             ++c->mentions;
@@ -206,6 +277,8 @@ void Client::handleMessageCreate(const QJsonObject &d)
         store->dmOrder.prepend(channelId);
     }
     emit channelStateChanged(channelId);
+    if (watching && m.authorId != store->selfId)
+        markRead(channelId);
 
     if (!tracksMessages(channelId))
         return;
@@ -333,6 +406,8 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         const Snowflake channelId = json::id(d.value(str("channel_id")));
         for (const QJsonValue &v : d.value(str("ids")).toArray())
             handleMessageDelete(channelId, json::id(v));
+    } else if (type == QLatin1String("MESSAGE_ACK")) {
+        handleAck(d);
     } else if (type == QLatin1String("GUILD_MEMBERS_CHUNK")) {
         handleMembersChunk(d);
     } else if (type == QLatin1String("USER_SETTINGS_PROTO_UPDATE")) {
