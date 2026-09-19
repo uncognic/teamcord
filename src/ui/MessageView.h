@@ -102,8 +102,12 @@ public:
     void messageRemoved(Snowflake id);
     MessageModel *messageModel() const { return model; }
 
+signals:
+    void messageMenuRequested(Snowflake messageId, const QPoint &globalPos);
+
 protected:
     void resizeEvent(QResizeEvent *e) override;
+    void contextMenuEvent(QContextMenuEvent *e) override;
 
 private:
     bool atBottom() const;

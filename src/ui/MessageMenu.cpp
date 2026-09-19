@@ -1,0 +1,78 @@
+#include "ui/MessageMenu.h"
+
+#include "model/Store.h"
+#include "net/Client.h"
+
+#include <QClipboard>
+#include <QCoreApplication>
+#include <QGuiApplication>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPointer>
+
+namespace tc::messagemenu {
+
+namespace {
+
+QString tr(const char *text)
+{
+    return QCoreApplication::translate("MessageMenu", text);
+}
+
+void copy(const QString &text)
+{
+    QGuiApplication::clipboard()->setText(text);
+}
+
+} // namespace
+
+void show(Client *client, const Store *store, Snowflake channelId, Snowflake messageId, const QPoint &globalPos,
+          QWidget *parent)
+{
+    const Message *found = store->message(channelId, messageId);
+    const Channel *ch = store->channel(channelId);
+    if (!found || !ch)
+        return;
+    // the store can change while the menu is open, keep our own copy
+    const Message m = *found;
+    const Snowflake guildId = ch->guildId;
+    const bool failed = !m.sendError.isEmpty();
+    QPointer<QWidget> owner(parent);
+
+    QMenu menu(parent);
+    if (failed) {
+        menu.addAction(tr("Resend"), [=] { client->resendMessage(channelId, messageId); });
+        menu.addAction(tr("Remove"), [=] { client->deleteMessage(channelId, messageId); });
+        menu.addSeparator();
+    }
+
+    menu.addAction(tr("Copy Text"), [text = m.content] { copy(text); })->setEnabled(!m.content.isEmpty());
+    if (!m.pending && !failed) {
+        menu.addAction(tr("Copy Message Link"), [=] {
+            const QString where = guildId ? QString::number(guildId) : QStringLiteral("@me");
+            copy(QStringLiteral("https://discord.com/channels/%1/%2/%3").arg(where).arg(channelId).arg(messageId));
+        });
+        menu.addAction(tr("Copy Message ID"), [=] { copy(QString::number(messageId)); });
+
+        if (m.authorId == store->selfId || client->canManageMessages(channelId)) {
+            menu.addSeparator();
+            menu.addAction(tr("Delete Message"), [=, text = m.content] {
+                // shift skips the question, like discord
+                if (!(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier)) {
+                    QString preview = text.left(200);
+                    if (preview.size() < text.size())
+                        preview += QStringLiteral("...");
+                    const QString question = preview.isEmpty()
+                                                 ? tr("Delete this message?")
+                                                 : tr("Delete this message?\n\n%1").arg(preview);
+                    if (QMessageBox::question(owner, tr("Delete Message"), question) != QMessageBox::Yes)
+                        return;
+                }
+                client->deleteMessage(channelId, messageId);
+            });
+        }
+    }
+    menu.exec(globalPos);
+}
+
+} // namespace tc::messagemenu

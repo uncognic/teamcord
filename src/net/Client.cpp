@@ -19,6 +19,7 @@ namespace {
 
 constexpr quint64 PermAdministrator = 1ull << 3;
 constexpr quint64 PermViewChannel = 1ull << 10;
+constexpr quint64 PermManageMessages = 1ull << 13;
 constexpr quint64 AllPermissions = ~0ull;
 
 // messages per history request, the most the api gives
@@ -289,6 +290,47 @@ void Client::sendMessage(Snowflake channelId, const QString &text)
                   m->sendError = r.error;
                   emit messageChanged(channelId, localId);
               });
+}
+
+void Client::resendMessage(Snowflake channelId, Snowflake messageId)
+{
+    const Message *m = store->message(channelId, messageId);
+    if (!m || m->sendError.isEmpty())
+        return;
+    const QString text = m->content;
+    handleMessageDelete(channelId, messageId);
+    sendMessage(channelId, text);
+}
+
+void Client::deleteMessage(Snowflake channelId, Snowflake messageId)
+{
+    if (const Message *m = store->message(channelId, messageId)) {
+        if (m->pending)
+            return; // in flight, nothing to take back yet
+        if (!m->sendError.isEmpty()) {
+            handleMessageDelete(channelId, messageId);
+            return;
+        }
+    }
+    // MESSAGE_DELETE takes it off the screen once discord has done it
+    const quint64 mine = attempt;
+    rest.del(QStringLiteral("/channels/%1/messages/%2").arg(channelId).arg(messageId), [this, mine](const RestReply &r) {
+        if (attempt == mine && !r.ok())
+            emit requestFailed(tr("Couldn't delete the message: %1").arg(r.error));
+    });
+}
+
+bool Client::canManageMessages(Snowflake channelId) const
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || !c->guildId)
+        return false; // in dms only your own
+    // threads go by their parent channel
+    if (c->kind == ChannelKind::Thread)
+        if (const Channel *parent = store->channel(c->parentId))
+            c = parent;
+    const auto g = store->guilds.constFind(c->guildId);
+    return g != store->guilds.constEnd() && (permissions(*g, *c) & PermManageMessages);
 }
 
 void Client::dropPending(Snowflake channelId, const QString &nonce)

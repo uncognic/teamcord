@@ -6,6 +6,7 @@
 #include "ui/Theme.h"
 
 #include <QAbstractTextDocumentLayout>
+#include <QContextMenuEvent>
 #include <QPainter>
 #include <QScrollBar>
 #include <QTextDocument>
@@ -561,6 +562,13 @@ void MessageView::messageRemoved(Snowflake id)
     delegate->forget(id);
     model->removeMessage(id);
     settle(bottom);
+}
+
+void MessageView::contextMenuEvent(QContextMenuEvent *e)
+{
+    const QModelIndex index = indexAt(e->pos());
+    if (index.isValid())
+        emit messageMenuRequested(model->at(index.row()).id, e->globalPos());
 }
 
 void MessageView::resizeEvent(QResizeEvent *e)

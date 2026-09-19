@@ -33,6 +33,12 @@ public:
     bool isLoading(Snowflake channelId) const { return loading.contains(channelId); }
     // posts as us. it shows at once, greyed out until discord confirms it
     void sendMessage(Snowflake channelId, const QString &text);
+    // tries a refused message again
+    void resendMessage(Snowflake channelId, Snowflake messageId);
+    // deletes on discord, or only here for one that never went through
+    void deleteMessage(Snowflake channelId, Snowflake messageId);
+    // whether we may delete other people's messages in this channel
+    bool canManageMessages(Snowflake channelId) const;
 
 signals:
     void stateChanged(Gateway::State state);
@@ -53,6 +59,8 @@ signals:
     void messageRemoved(Snowflake channelId, Snowflake messageId);
     // unread, mentions or (for dms) position changed
     void channelStateChanged(Snowflake channelId);
+    // something we asked discord to do didn't happen, says what and why
+    void requestFailed(const QString &message);
 
 private:
     void onDispatch(const QString &type, const QJsonObject &d);

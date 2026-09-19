@@ -7,6 +7,7 @@
 #include "ui/ChannelPane.h"
 #include "ui/Icons.h"
 #include "ui/LoginDialog.h"
+#include "ui/MessageMenu.h"
 #include "ui/MessageView.h"
 #include "ui/NavTree.h"
 #include "ui/Theme.h"
@@ -141,6 +142,12 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     });
     connect(client, &Client::channelStateChanged, nav, &NavTree::updateChannel);
     connect(pane, &ChannelPane::sendRequested, client, &Client::sendMessage);
+    connect(pane->messageView(), &MessageView::messageMenuRequested, this, [this](Snowflake id, const QPoint &pos) {
+        messagemenu::show(this->client, this->store, pane->channelId(), id, pos, this);
+    });
+    connect(client, &Client::requestFailed, this, [this](const QString &message) {
+        statusBar()->showMessage(message, 10000);
+    });
     // messages arriving while the window is in the background stay unread
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         this->client->setWindowActive(state == Qt::ApplicationActive);
