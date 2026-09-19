@@ -39,6 +39,8 @@ signals:
     void structureChanged();
     // store->messages for this channel was refilled
     void historyLoaded(Snowflake channelId);
+    // member entries (nicknames, roles) arrived for this guild
+    void membersChanged(Snowflake guildId);
 
 private:
     void onDispatch(const QString &type, const QJsonObject &d);
@@ -56,6 +58,9 @@ private:
     // sidebar order for a guild's channels, hiding what we can't see
     void layoutGuild(Snowflake guildId);
     void fetchHistory(Snowflake channelId);
+    // asks the gateway for member entries we don't have yet, each user once per session
+    void requestMissingMembers(Snowflake guildId, const QList<Snowflake> &userIds);
+    void handleMembersChunk(const QJsonObject &d);
 
     Store *store;
     Http *http;
@@ -63,6 +68,7 @@ private:
     Gateway gateway;
     quint64 attempt = 0; // a logout or new login drops the pending start of an older one
     QSet<Snowflake> loading;
+    QHash<Snowflake, QSet<Snowflake>> requestedMembers; // per guild
 };
 
 } // namespace tc

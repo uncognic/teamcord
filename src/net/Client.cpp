@@ -134,6 +134,7 @@ void Client::login(const QString &token)
     gateway.stop();
     store->clear();
     loading.clear();
+    requestedMembers.clear();
     rest.setToken(token);
     const quint64 mine = ++attempt;
     // the build number goes in the identify properties, so get it first
@@ -151,6 +152,7 @@ void Client::logout()
     rest.setToken({});
     store->clear();
     loading.clear();
+    requestedMembers.clear();
 }
 
 void Client::openChannel(Snowflake channelId)
@@ -176,12 +178,19 @@ void Client::fetchHistory(Snowflake channelId)
 
         const QJsonArray arr = r.json.array();
         QList<Message> page;
+        QList<Snowflake> people; // whose server nickname and color we'll want
         for (const QJsonValue &v : arr) {
             const QJsonObject o = v.toObject();
-            storeUser(o.value(str("author")).toObject());
-            for (const QJsonValue &m : o.value(str("mentions")).toArray())
+            const QJsonObject author = o.value(str("author")).toObject();
+            storeUser(author);
+            people << json::id(author.value(str("id")));
+            for (const QJsonValue &m : o.value(str("mentions")).toArray()) {
                 storeUser(m.toObject());
-            storeUser(o.value(str("referenced_message")).toObject().value(str("author")).toObject());
+                people << json::id(m.toObject().value(str("id")));
+            }
+            const QJsonObject replied = o.value(str("referenced_message")).toObject().value(str("author")).toObject();
+            storeUser(replied);
+            people << json::id(replied.value(str("id")));
             page.prepend(json::message(o, store->selfId)); // the api sends newest first
         }
         if (arr.size() < HistoryPage)
@@ -196,13 +205,44 @@ void Client::fetchHistory(Snowflake channelId)
         list = page;
         store->historyLoaded.insert(channelId);
         emit historyLoaded(channelId);
+
+        if (const Channel *c = store->channel(channelId); c && c->guildId)
+            requestMissingMembers(c->guildId, people);
     });
+}
+
+void Client::requestMissingMembers(Snowflake guildId, const QList<Snowflake> &userIds)
+{
+    QList<Snowflake> want;
+    QSet<Snowflake> &asked = requestedMembers[guildId];
+    const auto known = store->members.constFind(guildId);
+    for (Snowflake id : userIds) {
+        if (!id || asked.contains(id) || (known != store->members.constEnd() && known->contains(id)))
+            continue;
+        want << id;
+        asked.insert(id);
+    }
+    if (!want.isEmpty())
+        gateway.requestMembers(guildId, want);
+}
+
+void Client::handleMembersChunk(const QJsonObject &d)
+{
+    // ids in not_found have left the server, they stay asked so we don't ask again
+    const Snowflake guildId = json::id(d.value(str("guild_id")));
+    if (!store->guilds.contains(guildId))
+        return;
+    for (const QJsonValue &m : d.value(str("members")).toArray())
+        storeMember(guildId, m.toObject());
+    emit membersChanged(guildId);
 }
 
 void Client::onDispatch(const QString &type, const QJsonObject &d)
 {
     if (type == QLatin1String("READY")) {
         handleReady(d);
+    } else if (type == QLatin1String("GUILD_MEMBERS_CHUNK")) {
+        handleMembersChunk(d);
     } else if (type == QLatin1String("USER_SETTINGS_PROTO_UPDATE")) {
         const QJsonObject s = d.value(str("settings")).toObject();
         if (s.value(str("type")).toInt() == SettingsTypePreloaded) {

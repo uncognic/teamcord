@@ -1,5 +1,7 @@
 #pragma once
 
+#include "model/Types.h"
+
 #include <QElapsedTimer>
 #include <QJsonObject>
 #include <QObject>
@@ -23,6 +25,8 @@ public:
     State state() const { return st; }
 
     void updatePresence(const QString &status);
+    // answers come back as GUILD_MEMBERS_CHUNK dispatches
+    void requestMembers(Snowflake guildId, const QList<Snowflake> &userIds);
 
 signals:
     void dispatch(const QString &type, const QJsonObject &data);

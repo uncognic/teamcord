@@ -26,6 +26,7 @@ enum Op {
     Heartbeat = 1,
     Identify = 2,
     PresenceUpdate = 3,
+    RequestGuildMembers = 8,
     Resume = 6,
     Reconnect = 7,
     InvalidSession = 9,
@@ -269,6 +270,20 @@ void Gateway::resume()
 void Gateway::updatePresence(const QString &status)
 {
     sendOp(PresenceUpdate, presence(status).text);
+}
+
+void Gateway::requestMembers(Snowflake guildId, const QList<Snowflake> &userIds)
+{
+    // at most 100 ids per request
+    for (qsizetype start = 0; start < userIds.size(); start += 100) {
+        QList<json::Raw> ids;
+        for (Snowflake id : userIds.mid(start, 100))
+            ids << json::Raw(json::idString(id));
+        sendOp(RequestGuildMembers, json::object({ { "guild_id", json::array({ json::idString(guildId) }) },
+                                                   { "user_ids", json::array(ids) },
+                                                   { "presences", false } })
+                                        .text);
+    }
 }
 
 } // namespace tc

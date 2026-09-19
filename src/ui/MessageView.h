@@ -86,6 +86,8 @@ public:
 
     void setChannel(Snowflake channelId);
     void reload();
+    // names or colors changed: lay the same messages out again, keeping the scroll position
+    void refresh();
     MessageModel *messageModel() const { return model; }
 
 protected:

@@ -42,6 +42,7 @@ public:
     void showChannel(Snowflake channelId);
     Snowflake channelId() const { return current; }
     void reloadMessages();
+    void refreshMessages();
     void setMemberListVisible(bool visible);
     bool memberListVisible() const;
     void setTyping(const QStringList &names);

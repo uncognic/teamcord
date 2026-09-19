@@ -449,6 +449,16 @@ void MessageView::reload()
     scrollToBottom();
 }
 
+void MessageView::refresh()
+{
+    const bool atBottom = verticalScrollBar()->value() >= verticalScrollBar()->maximum() - 4;
+    delegate->clearCache();
+    doItemsLayout();
+    if (atBottom)
+        scrollToBottom();
+    viewport()->update();
+}
+
 void MessageView::resizeEvent(QResizeEvent *e)
 {
     const bool atBottom = verticalScrollBar()->value() >= verticalScrollBar()->maximum() - 4;

@@ -126,6 +126,11 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         if (pane->channelId() == channelId)
             pane->reloadMessages();
     });
+    connect(client, &Client::membersChanged, this, [this](Snowflake guildId) {
+        const Channel *c = this->store->channel(pane->channelId());
+        if (c && c->guildId == guildId)
+            pane->refreshMessages();
+    });
     connect(client, &Client::loginFailed, this, [this](const QString &reason) {
         if (tokenIsSaved) {
             tokens::clear();

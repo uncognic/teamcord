@@ -227,6 +227,11 @@ void ChannelPane::reloadMessages()
     messages->reload();
 }
 
+void ChannelPane::refreshMessages()
+{
+    messages->refresh();
+}
+
 void ChannelPane::setMemberListVisible(bool visible)
 {
     membersBtn->setChecked(visible);
