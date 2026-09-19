@@ -135,6 +135,7 @@ void Client::login(const QString &token)
     store->clear();
     loading.clear();
     requestedMembers.clear();
+    active = 0;
     rest.setToken(token);
     const quint64 mine = ++attempt;
     // the build number goes in the identify properties, so get it first
@@ -153,12 +154,93 @@ void Client::logout()
     store->clear();
     loading.clear();
     requestedMembers.clear();
+    active = 0;
 }
 
 void Client::openChannel(Snowflake channelId)
 {
+    active = channelId;
     if (store->channel(channelId) && !store->historyLoaded.contains(channelId))
         fetchHistory(channelId);
+}
+
+bool Client::tracksMessages(Snowflake channelId) const
+{
+    return store->historyLoaded.contains(channelId) || loading.contains(channelId);
+}
+
+void Client::handleMessageCreate(const QJsonObject &d)
+{
+    const Snowflake channelId = json::id(d.value(str("channel_id")));
+    auto c = store->channels.find(channelId);
+    if (c == store->channels.end())
+        return;
+
+    const QJsonObject author = d.value(str("author")).toObject();
+    storeUser(author);
+    for (const QJsonValue &m : d.value(str("mentions")).toArray())
+        storeUser(m.toObject());
+    if (c->guildId && d.contains(str("member"))) {
+        // the member object here leaves out the user, it's the author
+        QJsonObject member = d.value(str("member")).toObject();
+        member.insert(str("user"), author);
+        storeMember(c->guildId, member);
+    }
+
+    const Message m = json::message(d, store->selfId);
+    const bool wasRead = c->lastReadId >= c->lastMessageId;
+    c->lastMessageId = qMax(c->lastMessageId, m.id);
+    if (m.authorId == store->selfId) {
+        // discord counts our own messages as read
+        c->lastReadId = c->lastMessageId;
+    } else if (channelId == active && wasRead) {
+        // watching it, stays read
+        c->lastReadId = c->lastMessageId;
+    } else {
+        ++c->unread;
+        if (m.mentionsMe && !c->muted)
+            ++c->mentions;
+    }
+    if (c->isDm()) {
+        store->dmOrder.removeOne(channelId);
+        store->dmOrder.prepend(channelId);
+    }
+    emit channelStateChanged(channelId);
+
+    if (!tracksMessages(channelId))
+        return;
+    QList<Message> &list = store->messages[channelId];
+    for (const Message &existing : std::as_const(list))
+        if (existing.id == m.id)
+            return;
+    list << m;
+    emit messageAdded(channelId, m.id);
+}
+
+void Client::handleMessageUpdate(const QJsonObject &d)
+{
+    const Snowflake channelId = json::id(d.value(str("channel_id")));
+    const Snowflake id = json::id(d.value(str("id")));
+    Message *m = store->messageMut(channelId, id);
+    if (!m)
+        return;
+    storeUser(d.value(str("author")).toObject());
+    json::applyMessageUpdate(*m, d, store->selfId);
+    emit messageChanged(channelId, id);
+}
+
+void Client::handleMessageDelete(Snowflake channelId, Snowflake messageId)
+{
+    auto list = store->messages.find(channelId);
+    if (list == store->messages.end())
+        return;
+    for (qsizetype i = 0; i < list->size(); ++i) {
+        if (list->at(i).id == messageId) {
+            list->removeAt(i);
+            emit messageRemoved(channelId, messageId);
+            return;
+        }
+    }
 }
 
 void Client::fetchHistory(Snowflake channelId)
@@ -241,6 +323,16 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
 {
     if (type == QLatin1String("READY")) {
         handleReady(d);
+    } else if (type == QLatin1String("MESSAGE_CREATE")) {
+        handleMessageCreate(d);
+    } else if (type == QLatin1String("MESSAGE_UPDATE")) {
+        handleMessageUpdate(d);
+    } else if (type == QLatin1String("MESSAGE_DELETE")) {
+        handleMessageDelete(json::id(d.value(str("channel_id"))), json::id(d.value(str("id"))));
+    } else if (type == QLatin1String("MESSAGE_DELETE_BULK")) {
+        const Snowflake channelId = json::id(d.value(str("channel_id")));
+        for (const QJsonValue &v : d.value(str("ids")).toArray())
+            handleMessageDelete(channelId, json::id(v));
     } else if (type == QLatin1String("GUILD_MEMBERS_CHUNK")) {
         handleMembersChunk(d);
     } else if (type == QLatin1String("USER_SETTINGS_PROTO_UPDATE")) {

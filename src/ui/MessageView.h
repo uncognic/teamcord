@@ -20,6 +20,11 @@ public:
     Snowflake channelId() const { return channel; }
     void reload();
 
+    // single changes, so the view keeps its place
+    void insertMessage(const Message &m);
+    void updateMessage(const Message &m);
+    void removeMessage(Snowflake id);
+
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
 
@@ -47,6 +52,8 @@ public:
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override;
 
     void clearCache();
+    // drop one message's rendered text after it changed
+    void forget(Snowflake messageId);
 
 private:
     struct EmbedLayout {
@@ -88,12 +95,21 @@ public:
     void reload();
     // names or colors changed: lay the same messages out again, keeping the scroll position
     void refresh();
+
+    // live changes from the store, for the channel on screen
+    void messageAdded(Snowflake id);
+    void messageChanged(Snowflake id);
+    void messageRemoved(Snowflake id);
     MessageModel *messageModel() const { return model; }
 
 protected:
     void resizeEvent(QResizeEvent *e) override;
 
 private:
+    bool atBottom() const;
+    // re-lay out after a change, following new messages only if we were at the bottom
+    void settle(bool stickToBottom);
+
     MessageModel *model;
     MessageDelegate *delegate;
 };

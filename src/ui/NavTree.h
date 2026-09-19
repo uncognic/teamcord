@@ -28,6 +28,8 @@ public:
 
     void rebuild();
     void selectChannel(Snowflake channelId);
+    // unread, mentions or dm position changed, update in place
+    void updateChannel(Snowflake channelId);
 
 signals:
     void channelActivated(Snowflake channelId, bool newTab);
@@ -39,6 +41,8 @@ protected:
 private:
     QTreeWidgetItem *addChannel(QTreeWidgetItem *parent, const Channel &c);
     QTreeWidgetItem *makeServer(const Guild &g);
+    // server, folder and section totals from what's under them
+    void updateTotals(QTreeWidgetItem *item);
 
     const Store *store;
 };

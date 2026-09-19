@@ -106,7 +106,7 @@ QTreeWidgetItem *NavTree::addChannel(QTreeWidgetItem *parent, const Channel &c)
     item->setData(0, KindRole, voice ? VoiceChannel : TextChannel);
     item->setData(0, SubKindRole, int(c.kind));
     item->setData(0, IdRole, QVariant::fromValue<qulonglong>(c.id));
-    item->setData(0, UnreadRole, c.unread);
+    item->setData(0, UnreadRole, c.hasUnread() ? 1 : 0);
     item->setData(0, MentionRole, c.mentions);
     item->setData(0, MutedRole, c.muted);
     item->setText(0, c.name);
@@ -144,7 +144,7 @@ QTreeWidgetItem *NavTree::makeServer(const Guild &g)
         }
         QTreeWidgetItem *parent = cats.value(c->parentId, gi);
         addChannel(parent, *c);
-        if (!c->muted && c->unread > 0)
+        if (!c->muted && c->hasUnread())
             ++unreadChannels;
         mentions += c->mentions;
     }
@@ -184,7 +184,7 @@ void NavTree::rebuild()
         auto *item = new QTreeWidgetItem(dms);
         item->setData(0, KindRole, Dm);
         item->setData(0, IdRole, QVariant::fromValue<qulonglong>(c->id));
-        item->setData(0, UnreadRole, c->unread);
+        item->setData(0, UnreadRole, c->hasUnread() ? 1 : 0);
         item->setData(0, MentionRole, c->mentions);
         const User *u = c->kind == ChannelKind::Dm && !c->recipients.isEmpty() ? store->user(c->recipients.first()) : nullptr;
         item->setData(0, PresenceRole, u ? int(u->presence) : -1);
@@ -242,6 +242,70 @@ void NavTree::rebuild()
             continue;
         const bool folder = (*it)->data(0, KindRole).toInt() == Folder;
         (*it)->setExpanded(expanded.value(expandKey(*it), !folder));
+    }
+}
+
+void NavTree::updateTotals(QTreeWidgetItem *item)
+{
+    for (; item; item = item->parent()) {
+        const int kind = item->data(0, KindRole).toInt();
+        int unread = 0, mentions = 0;
+        if (kind == Server) {
+            // channels sit directly under the server or one category down
+            const auto count = [&](QTreeWidgetItem *ch) {
+                const int k = ch->data(0, KindRole).toInt();
+                if (k != TextChannel && k != VoiceChannel)
+                    return;
+                if (ch->data(0, UnreadRole).toInt() && !ch->data(0, MutedRole).toBool())
+                    ++unread;
+                mentions += ch->data(0, MentionRole).toInt();
+            };
+            for (int i = 0; i < item->childCount(); ++i) {
+                QTreeWidgetItem *child = item->child(i);
+                if (child->data(0, KindRole).toInt() == Category)
+                    for (int j = 0; j < child->childCount(); ++j)
+                        count(child->child(j));
+                else
+                    count(child);
+            }
+        } else if (kind == Folder || kind == Section) {
+            for (int i = 0; i < item->childCount(); ++i) {
+                if (kind == Folder)
+                    unread += item->child(i)->data(0, UnreadRole).toInt();
+                mentions += item->child(i)->data(0, MentionRole).toInt();
+            }
+        } else {
+            continue;
+        }
+        item->setData(0, UnreadRole, unread);
+        item->setData(0, MentionRole, mentions);
+    }
+}
+
+void NavTree::updateChannel(Snowflake channelId)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c)
+        return;
+    for (QTreeWidgetItemIterator it(this); *it; ++it) {
+        QTreeWidgetItem *item = *it;
+        const int kind = item->data(0, KindRole).toInt();
+        if ((kind != TextChannel && kind != VoiceChannel && kind != Dm) || item->data(0, IdRole).toULongLong() != channelId)
+            continue;
+        item->setData(0, UnreadRole, c->hasUnread() ? 1 : 0);
+        item->setData(0, MentionRole, c->mentions);
+        item->setData(0, MutedRole, c->muted);
+
+        // dms are listed most recent first
+        QTreeWidgetItem *parent = item->parent();
+        if (kind == Dm && parent && parent->indexOfChild(item) != 0 && store->dmOrder.value(0) == channelId) {
+            const bool wasCurrent = currentItem() == item;
+            parent->insertChild(0, parent->takeChild(parent->indexOfChild(item)));
+            if (wasCurrent)
+                setCurrentItem(item);
+        }
+        updateTotals(parent);
+        return;
     }
 }
 

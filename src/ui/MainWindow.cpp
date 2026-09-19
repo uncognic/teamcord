@@ -7,6 +7,7 @@
 #include "ui/ChannelPane.h"
 #include "ui/Icons.h"
 #include "ui/LoginDialog.h"
+#include "ui/MessageView.h"
 #include "ui/NavTree.h"
 #include "ui/Theme.h"
 
@@ -126,6 +127,19 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         if (pane->channelId() == channelId)
             pane->reloadMessages();
     });
+    connect(client, &Client::messageAdded, this, [this](Snowflake channelId, Snowflake id) {
+        if (pane->channelId() == channelId)
+            pane->messageView()->messageAdded(id);
+    });
+    connect(client, &Client::messageChanged, this, [this](Snowflake channelId, Snowflake id) {
+        if (pane->channelId() == channelId)
+            pane->messageView()->messageChanged(id);
+    });
+    connect(client, &Client::messageRemoved, this, [this](Snowflake channelId, Snowflake id) {
+        if (pane->channelId() == channelId)
+            pane->messageView()->messageRemoved(id);
+    });
+    connect(client, &Client::channelStateChanged, nav, &NavTree::updateChannel);
     connect(client, &Client::membersChanged, this, [this](Snowflake guildId) {
         const Channel *c = this->store->channel(pane->channelId());
         if (c && c->guildId == guildId)

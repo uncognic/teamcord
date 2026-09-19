@@ -65,6 +65,48 @@ void MessageModel::reload()
     endResetModel();
 }
 
+void MessageModel::insertMessage(const Message &m)
+{
+    // almost always the newest, but keep id order if not
+    qsizetype row = msgs.size();
+    while (row > 0 && msgs.at(row - 1).id > m.id)
+        --row;
+    if (row > 0 && msgs.at(row - 1).id == m.id)
+        return;
+    beginInsertRows({}, int(row), int(row));
+    msgs.insert(row, m);
+    endInsertRows();
+    // the next message may no longer start a group
+    if (row + 1 < msgs.size())
+        emit dataChanged(index(int(row + 1)), index(int(row + 1)));
+}
+
+void MessageModel::updateMessage(const Message &m)
+{
+    for (qsizetype row = 0; row < msgs.size(); ++row) {
+        if (msgs.at(row).id == m.id) {
+            msgs[row] = m;
+            emit dataChanged(index(int(row)), index(int(row)));
+            return;
+        }
+    }
+}
+
+void MessageModel::removeMessage(Snowflake id)
+{
+    for (qsizetype row = 0; row < msgs.size(); ++row) {
+        if (msgs.at(row).id != id)
+            continue;
+        beginRemoveRows({}, int(row), int(row));
+        msgs.removeAt(row);
+        endRemoveRows();
+        // the one after may now start a group
+        if (row < msgs.size())
+            emit dataChanged(index(int(row)), index(int(row)));
+        return;
+    }
+}
+
 int MessageModel::rowCount(const QModelIndex &parent) const
 {
     return parent.isValid() ? 0 : int(msgs.size());
@@ -104,6 +146,20 @@ MessageDelegate::MessageDelegate(MessageModel *model, QAbstractItemView *view)
 MessageDelegate::~MessageDelegate()
 {
     clearCache();
+}
+
+void MessageDelegate::forget(Snowflake messageId)
+{
+    delete docs.take(messageId);
+    const QString prefix = QString::number(messageId) + QLatin1Char('/');
+    for (auto it = embedDocs.begin(); it != embedDocs.end();) {
+        if (it.key().startsWith(prefix)) {
+            delete it.value();
+            it = embedDocs.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 void MessageDelegate::clearCache()
@@ -449,14 +505,54 @@ void MessageView::reload()
     scrollToBottom();
 }
 
-void MessageView::refresh()
+bool MessageView::atBottom() const
 {
-    const bool atBottom = verticalScrollBar()->value() >= verticalScrollBar()->maximum() - 4;
-    delegate->clearCache();
+    return verticalScrollBar()->value() >= verticalScrollBar()->maximum() - 4;
+}
+
+void MessageView::settle(bool stickToBottom)
+{
+    // row heights depend on grouping, which a neighbour's change can flip
     doItemsLayout();
-    if (atBottom)
+    if (stickToBottom)
         scrollToBottom();
     viewport()->update();
+}
+
+void MessageView::refresh()
+{
+    const bool bottom = atBottom();
+    delegate->clearCache();
+    settle(bottom);
+}
+
+void MessageView::messageAdded(Snowflake id)
+{
+    const Message *m = model->store()->message(model->channelId(), id);
+    if (!m)
+        return;
+    const bool bottom = atBottom();
+    model->insertMessage(*m);
+    settle(bottom);
+}
+
+void MessageView::messageChanged(Snowflake id)
+{
+    const Message *m = model->store()->message(model->channelId(), id);
+    if (!m)
+        return;
+    const bool bottom = atBottom();
+    delegate->forget(id);
+    model->updateMessage(*m);
+    settle(bottom);
+}
+
+void MessageView::messageRemoved(Snowflake id)
+{
+    const bool bottom = atBottom();
+    delegate->forget(id);
+    model->removeMessage(id);
+    settle(bottom);
 }
 
 void MessageView::resizeEvent(QResizeEvent *e)
