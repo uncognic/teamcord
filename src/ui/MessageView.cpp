@@ -67,10 +67,11 @@ void MessageModel::reload()
 
 void MessageModel::insertMessage(const Message &m)
 {
-    // almost always the newest, but keep id order if not
+    // almost always the newest, but keep id order if not. ours in flight stay at the bottom
     qsizetype row = msgs.size();
-    while (row > 0 && msgs.at(row - 1).id > m.id)
-        --row;
+    if (!m.pending)
+        while (row > 0 && (msgs.at(row - 1).pending || msgs.at(row - 1).id > m.id))
+            --row;
     if (row > 0 && msgs.at(row - 1).id == m.id)
         return;
     beginInsertRows({}, int(row), int(row));
@@ -197,11 +198,17 @@ QTextDocument *MessageDelegate::bodyDoc(const Message &m, Snowflake guildId, int
     }
 
     const Store *st = model->store();
+    const auto &c = theme::colors();
     QString html = markdown::toHtml(m.content, [st, guildId](Snowflake id) { return st->nameIn(guildId, id); });
     if (m.edited)
-        html += QStringLiteral(" <span style=\"color:%1;font-size:8pt\">(edited)</span>").arg(theme::colors().textMuted.name());
+        html += QStringLiteral(" <span style=\"color:%1;font-size:8pt\">(edited)</span>").arg(c.textMuted.name());
+    if (!m.sendError.isEmpty())
+        html += QStringLiteral(" <span style=\"color:%1;font-size:8pt\">(not sent: %2)</span>")
+                    .arg(c.dnd.name(), m.sendError.toHtmlEscaped());
 
-    QTextDocument *doc = makeDoc(QStringLiteral("<span style=\"color:%1\">%2</span>").arg(theme::colors().text.name(), html),
+    // not confirmed yet: greyed out, refused: red
+    const QColor color = m.pending ? c.textMuted : !m.sendError.isEmpty() ? c.dnd : c.text;
+    QTextDocument *doc = makeDoc(QStringLiteral("<span style=\"color:%1\">%2</span>").arg(color.name(), html),
                                  theme::chatFont(), width);
     docs.insert(m.id, doc);
     return doc;
@@ -531,7 +538,8 @@ void MessageView::messageAdded(Snowflake id)
     const Message *m = model->store()->message(model->channelId(), id);
     if (!m)
         return;
-    const bool bottom = atBottom();
+    // our own new message always brings the view down to it
+    const bool bottom = atBottom() || m->pending;
     model->insertMessage(*m);
     settle(bottom);
 }

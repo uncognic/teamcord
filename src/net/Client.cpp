@@ -116,6 +116,13 @@ int daysSinceDiscordEpoch()
     return int(epoch.daysTo(QDateTime::currentDateTimeUtc())) + 1;
 }
 
+// a snowflake for right now, which is what discord's own client sends as a nonce
+Snowflake snowflakeNow(quint32 seq)
+{
+    constexpr qint64 DiscordEpochMs = 1420070400000;
+    return (quint64(QDateTime::currentMSecsSinceEpoch() - DiscordEpochMs) << 22) | (seq & 0x3FFFFF);
+}
+
 bool muteActive(const QJsonObject &o)
 {
     if (!o.value(str("muted")).toBool())
@@ -238,6 +245,68 @@ void Client::handleAck(const QJsonObject &d)
     emit channelStateChanged(c->id);
 }
 
+void Client::sendMessage(Snowflake channelId, const QString &text)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || text.isEmpty())
+        return;
+
+    const Snowflake localId = snowflakeNow(nonceSeq++);
+    const QString nonce = QString::number(localId);
+    if (tracksMessages(channelId)) {
+        Message m;
+        m.id = localId;
+        m.channelId = channelId;
+        m.authorId = store->selfId;
+        m.timestamp = QDateTime::currentDateTimeUtc();
+        m.content = text;
+        m.pending = true;
+        m.nonce = nonce;
+        store->messages[channelId] << m;
+        emit messageAdded(channelId, localId);
+    }
+
+    const quint64 mine = attempt;
+    const QByteArray body = json::object({ { "mobile_network_type", "unknown" },
+                                           { "content", text },
+                                           { "nonce", nonce },
+                                           { "tts", false },
+                                           { "flags", 0 } })
+                                .text;
+    rest.post(QStringLiteral("/channels/%1/messages").arg(channelId), body,
+              [this, channelId, localId, mine](const RestReply &r) {
+                  if (attempt != mine)
+                      return;
+                  if (r.ok()) {
+                      // usually the gateway was faster, this is a no-op then
+                      handleMessageCreate(r.json.object());
+                      return;
+                  }
+                  Message *m = store->messageMut(channelId, localId);
+                  if (!m || !m->pending)
+                      return;
+                  m->pending = false;
+                  m->sendError = r.error;
+                  emit messageChanged(channelId, localId);
+              });
+}
+
+void Client::dropPending(Snowflake channelId, const QString &nonce)
+{
+    auto it = store->messages.find(channelId);
+    if (it == store->messages.end())
+        return;
+    for (qsizetype i = 0; i < it->size(); ++i) {
+        const Message &m = it->at(i);
+        if (m.pending && m.nonce == nonce) {
+            const Snowflake localId = m.id;
+            it->removeAt(i);
+            emit messageRemoved(channelId, localId);
+            return;
+        }
+    }
+}
+
 bool Client::tracksMessages(Snowflake channelId) const
 {
     return store->historyLoaded.contains(channelId) || loading.contains(channelId);
@@ -282,11 +351,17 @@ void Client::handleMessageCreate(const QJsonObject &d)
 
     if (!tracksMessages(channelId))
         return;
+    if (m.authorId == store->selfId && !m.nonce.isEmpty())
+        dropPending(channelId, m.nonce);
     QList<Message> &list = store->messages[channelId];
     for (const Message &existing : std::as_const(list))
         if (existing.id == m.id)
             return;
-    list << m;
+    // our messages still in flight stay at the bottom
+    qsizetype at = list.size();
+    while (at > 0 && list.at(at - 1).pending)
+        --at;
+    list.insert(at, m);
     emit messageAdded(channelId, m.id);
 }
 

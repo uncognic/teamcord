@@ -122,6 +122,7 @@ struct Message {
     QString content;
     bool edited = false;
     bool pending = false;         // sent by us, not confirmed yet
+    QString sendError;            // why discord refused it, the message stays to show that
     QString nonce;
     bool mentionsMe = false;
     Snowflake replyTo = 0;

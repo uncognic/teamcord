@@ -140,6 +140,7 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
             pane->messageView()->messageRemoved(id);
     });
     connect(client, &Client::channelStateChanged, nav, &NavTree::updateChannel);
+    connect(pane, &ChannelPane::sendRequested, client, &Client::sendMessage);
     // messages arriving while the window is in the background stay unread
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         this->client->setWindowActive(state == Qt::ApplicationActive);

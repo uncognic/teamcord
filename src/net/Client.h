@@ -31,6 +31,8 @@ public:
     // while the window isn't focused, new messages in the open channel count as unread
     void setWindowActive(bool active);
     bool isLoading(Snowflake channelId) const { return loading.contains(channelId); }
+    // posts as us. it shows at once, greyed out until discord confirms it
+    void sendMessage(Snowflake channelId, const QString &text);
 
 signals:
     void stateChanged(Gateway::State state);
@@ -72,6 +74,8 @@ private:
     void requestMissingMembers(Snowflake guildId, const QList<Snowflake> &userIds);
     void handleMembersChunk(const QJsonObject &d);
     void handleMessageCreate(const QJsonObject &d);
+    // our own message came back: the greyed out copy with this nonce gives way to it
+    void dropPending(Snowflake channelId, const QString &nonce);
     void handleMessageUpdate(const QJsonObject &d);
     void handleMessageDelete(Snowflake channelId, Snowflake messageId);
     // whether we keep this channel's messages in memory
@@ -89,6 +93,7 @@ private:
     bool windowActive = true;
     QHash<Snowflake, qint64> lastAck; // msecs since epoch, per channel
     QSet<Snowflake> ackQueued;
+    quint32 nonceSeq = 0;
     QHash<Snowflake, QSet<Snowflake>> requestedMembers; // per guild
 };
 
