@@ -32,6 +32,8 @@ public:
     // while the window isn't focused, new messages in the open channel count as unread
     void setWindowActive(bool active);
     bool isLoading(Snowflake channelId) const { return loading.contains(channelId); }
+    // the page of messages before the oldest we have, unless we're at the start already
+    void loadOlder(Snowflake channelId);
     // posts as us. it shows at once, greyed out until discord confirms it
     // replyTo makes it a reply, mentionReplied pings that message's author
     void sendMessage(Snowflake channelId, const QString &text, Snowflake replyTo = 0, bool mentionReplied = true);
@@ -57,6 +59,8 @@ signals:
     void structureChanged();
     // store->messages for this channel was refilled
     void historyLoaded(Snowflake channelId);
+    // a loadOlder finished. older messages may have gone in at the front of store->messages
+    void olderLoaded(Snowflake channelId);
     // member entries (nicknames, roles) arrived for this guild
     void membersChanged(Snowflake guildId);
     // live changes to a channel's messages, only for channels whose history is loaded
@@ -86,6 +90,8 @@ private:
     // sidebar order for a guild's channels, hiding what we can't see
     void layoutGuild(Snowflake guildId);
     void fetchHistory(Snowflake channelId);
+    // a page from the messages endpoint, oldest first. notes who's in it for member requests
+    QList<Message> readPage(const QJsonArray &arr, QList<Snowflake> &people);
     // asks the gateway for member entries we don't have yet, each user once per session
     void requestMissingMembers(Snowflake guildId, const QList<Snowflake> &userIds);
     void handleMembersChunk(const QJsonObject &d);
@@ -109,6 +115,7 @@ private:
     Gateway gateway;
     quint64 attempt = 0; // a logout or new login drops the pending start of an older one
     QSet<Snowflake> loading;
+    QSet<Snowflake> loadingOlder;
     Snowflake active = 0; // the channel on screen
     bool windowActive = true;
     QHash<Snowflake, qint64> lastAck; // msecs since epoch, per channel

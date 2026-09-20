@@ -9,6 +9,7 @@
 #include <QContextMenuEvent>
 #include <QPainter>
 #include <QScrollBar>
+#include <QToolButton>
 #include <QTextDocument>
 #include <QtMath>
 
@@ -26,6 +27,12 @@ constexpr int Bottom = 1;
 constexpr int EmbedMax = 440;
 constexpr int EmbedPad = 5;
 constexpr int GroupMinutes = 7; // runs break after this long
+constexpr int LoadMoreSpace = 28; // above the oldest message while there's more history
+
+bool hasMoreHistory(const Store *st, Snowflake channelId)
+{
+    return channelId && st->historyLoaded.contains(channelId) && !st->historyComplete.contains(channelId);
+}
 
 int textLeft() { return Pad + Avatar + AvatarGap; }
 
@@ -248,11 +255,16 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width) const
     L.day = model->startsDay(row);
     int y = 0;
 
+    // room for the load more button, which the view puts there
+    if (row == 0 && hasMoreHistory(model->store(), model->channelId()))
+        y += LoadMoreSpace;
+
     if (L.day) {
         y += 4;
         L.dayRect = QRect(0, y, width, sfm.height());
         y += sfm.height() + 2;
     }
+    L.top = L.day ? L.dayRect.bottom() + 3 : y;
 
     if (L.group) {
         y += GroupTop;
@@ -354,8 +366,7 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
     }
 
     // highlight only the message itself, not the day divider above it
-    const int contentTop = L.day ? L.dayRect.bottom() + 3 : 0;
-    const QRect msgRect(r.left(), r.top() + contentTop, r.width(), r.height() - contentTop);
+    const QRect msgRect(r.left(), r.top() + L.top, r.width(), r.height() - L.top);
     if (mentionsMe) {
         p->fillRect(msgRect, c.mentionRowBg);
         p->fillRect(QRect(msgRect.left(), msgRect.top(), 2, msgRect.height()), c.mentionBar);
@@ -501,20 +512,78 @@ MessageView::MessageView(const Store *store, QWidget *parent)
     setStyleSheet(QStringLiteral("QListView { background: %1; }").arg(theme::colors().chatBg.name()));
     if (ImageCache *images = avatars::imageCache())
         connect(images, &ImageCache::loaded, viewport(), qOverload<>(&QWidget::update));
+
+    loadMoreBtn = new QToolButton(viewport());
+    loadMoreBtn->setFont(theme::smallFont());
+    loadMoreBtn->setCursor(Qt::PointingHandCursor);
+    const auto &c = theme::colors();
+    loadMoreBtn->setStyleSheet(QStringLiteral("QToolButton { background: %1; border: 1px solid %2; padding: 2px 12px; color: %3; }"
+                                              "QToolButton:hover { background: %4; color: %5; }"
+                                              "QToolButton:disabled { color: %6; }")
+                                   .arg(c.embedBg.name(), c.border.name(), c.text.name(), c.chatHover.name(),
+                                        c.textBright.name(), c.textMuted.name()));
+    loadMoreBtn->hide();
+    setLoadingOlder(false);
+    connect(loadMoreBtn, &QToolButton::clicked, this, [this] {
+        if (loadingOlder)
+            return;
+        setLoadingOlder(true);
+        emit olderWanted();
+    });
+    connect(verticalScrollBar(), &QScrollBar::valueChanged, this, &MessageView::placeLoadMore);
+}
+
+void MessageView::setLoadingOlder(bool on)
+{
+    loadingOlder = on;
+    loadMoreBtn->setText(on ? tr("Loading...") : tr("Load more messages"));
+    loadMoreBtn->setEnabled(!on);
+    loadMoreBtn->adjustSize();
+    placeLoadMore();
+}
+
+void MessageView::placeLoadMore()
+{
+    if (!hasMoreHistory(model->store(), model->channelId()) || model->rowCount() == 0) {
+        loadMoreBtn->hide();
+        return;
+    }
+    // first row's top is where the reserved space is, even when scrolled away
+    const QRect first = visualRect(model->index(0));
+    const int y = first.top() + (LoadMoreSpace - loadMoreBtn->height()) / 2;
+    loadMoreBtn->move((viewport()->width() - loadMoreBtn->width()) / 2, y);
+    loadMoreBtn->setVisible(y + loadMoreBtn->height() > 0);
+}
+
+void MessageView::olderLoaded()
+{
+    // the same distance from the bottom is the same messages on screen
+    QScrollBar *bar = verticalScrollBar();
+    const int fromBottom = bar->maximum() - bar->value();
+    model->reload();
+    doItemsLayout();
+    bar->setValue(bar->maximum() - fromBottom);
+    viewport()->update();
+    setLoadingOlder(false);
 }
 
 void MessageView::setChannel(Snowflake channelId)
 {
     delegate->clearCache();
     model->setChannel(channelId);
+    doItemsLayout();
     scrollToBottom();
+    // a page still coming for the channel we left answers to that one, not this
+    setLoadingOlder(false);
 }
 
 void MessageView::reload()
 {
     delegate->clearCache();
     model->reload();
+    doItemsLayout();
     scrollToBottom();
+    placeLoadMore();
 }
 
 bool MessageView::atBottom() const
@@ -529,6 +598,7 @@ void MessageView::settle(bool stickToBottom)
     if (stickToBottom)
         scrollToBottom();
     viewport()->update();
+    placeLoadMore();
 }
 
 void MessageView::refresh()
@@ -581,6 +651,7 @@ void MessageView::resizeEvent(QResizeEvent *e)
     QListView::resizeEvent(e);
     if (atBottom)
         scrollToBottom();
+    placeLoadMore();
 }
 
 } // namespace tc

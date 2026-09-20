@@ -7,6 +7,7 @@
 #include <QStyledItemDelegate>
 
 class QTextDocument;
+class QToolButton;
 
 namespace tc {
 
@@ -62,6 +63,7 @@ private:
     };
     struct Layout {
         int height = 0;
+        int top = 0; // where the message itself starts, below the load more space and day divider
         bool group = false;
         bool day = false;
         QRect dayRect;
@@ -95,6 +97,8 @@ public:
     void reload();
     // names or colors changed: lay the same messages out again, keeping the scroll position
     void refresh();
+    // the older page request finished (or failed), keep what's on screen where it is
+    void olderLoaded();
 
     // live changes from the store, for the channel on screen
     void messageAdded(Snowflake id);
@@ -104,6 +108,8 @@ public:
 
 signals:
     void messageMenuRequested(Snowflake messageId, const QPoint &globalPos);
+    // load more was clicked
+    void olderWanted();
 
 protected:
     void resizeEvent(QResizeEvent *e) override;
@@ -113,9 +119,14 @@ private:
     bool atBottom() const;
     // re-lay out after a change, following new messages only if we were at the bottom
     void settle(bool stickToBottom);
+    // the button rides above the first message, while there's more before it
+    void placeLoadMore();
+    void setLoadingOlder(bool on);
 
     MessageModel *model;
     MessageDelegate *delegate;
+    QToolButton *loadMoreBtn;
+    bool loadingOlder = false;
 };
 
 } // namespace tc

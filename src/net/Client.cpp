@@ -161,6 +161,7 @@ void Client::login(const QString &token)
     gateway.stop();
     store->clear();
     loading.clear();
+    loadingOlder.clear();
     requestedMembers.clear();
     active = 0;
     lastAck.clear();
@@ -183,6 +184,7 @@ void Client::logout()
     rest.setToken({});
     store->clear();
     loading.clear();
+    loadingOlder.clear();
     requestedMembers.clear();
     active = 0;
     lastAck.clear();
@@ -570,22 +572,8 @@ void Client::fetchHistory(Snowflake channelId)
             return;
 
         const QJsonArray arr = r.json.array();
-        QList<Message> page;
         QList<Snowflake> people; // whose server nickname and color we'll want
-        for (const QJsonValue &v : arr) {
-            const QJsonObject o = v.toObject();
-            const QJsonObject author = o.value(str("author")).toObject();
-            storeUser(author);
-            people << json::id(author.value(str("id")));
-            for (const QJsonValue &m : o.value(str("mentions")).toArray()) {
-                storeUser(m.toObject());
-                people << json::id(m.toObject().value(str("id")));
-            }
-            const QJsonObject replied = o.value(str("referenced_message")).toObject().value(str("author")).toObject();
-            storeUser(replied);
-            people << json::id(replied.value(str("id")));
-            page.prepend(json::message(o, store->selfId)); // the api sends newest first
-        }
+        QList<Message> page = readPage(arr, people);
         if (arr.size() < HistoryPage)
             store->historyComplete.insert(channelId);
 
@@ -598,6 +586,72 @@ void Client::fetchHistory(Snowflake channelId)
         list = page;
         store->historyLoaded.insert(channelId);
         emit historyLoaded(channelId);
+
+        if (const Channel *c = store->channel(channelId); c && c->guildId)
+            requestMissingMembers(c->guildId, people);
+    });
+}
+
+QList<Message> Client::readPage(const QJsonArray &arr, QList<Snowflake> &people)
+{
+    QList<Message> page;
+    page.reserve(arr.size());
+    for (const QJsonValue &v : arr) {
+        const QJsonObject o = v.toObject();
+        const QJsonObject author = o.value(str("author")).toObject();
+        storeUser(author);
+        people << json::id(author.value(str("id")));
+        for (const QJsonValue &m : o.value(str("mentions")).toArray()) {
+            storeUser(m.toObject());
+            people << json::id(m.toObject().value(str("id")));
+        }
+        const QJsonObject replied = o.value(str("referenced_message")).toObject().value(str("author")).toObject();
+        storeUser(replied);
+        people << json::id(replied.value(str("id")));
+        page.prepend(json::message(o, store->selfId)); // the api sends newest first
+    }
+    return page;
+}
+
+void Client::loadOlder(Snowflake channelId)
+{
+    if (loadingOlder.contains(channelId))
+        return; // answered when that one finishes
+    const QList<Message> &have = store->messages.value(channelId);
+    // not loaded yet, at the start already, or only our own unconfirmed ones to page back from
+    if (!store->historyLoaded.contains(channelId) || store->historyComplete.contains(channelId)
+        || loading.contains(channelId) || have.isEmpty() || have.first().pending || !have.first().sendError.isEmpty()) {
+        emit olderLoaded(channelId);
+        return;
+    }
+    const Snowflake before = have.first().id;
+
+    loadingOlder.insert(channelId);
+    const quint64 mine = attempt;
+    const QString path =
+        QStringLiteral("/channels/%1/messages?before=%2&limit=%3").arg(channelId).arg(before).arg(HistoryPage);
+    rest.get(path, [this, channelId, before, mine](const RestReply &r) {
+        if (attempt != mine)
+            return;
+        loadingOlder.remove(channelId);
+        if (!r.ok()) {
+            emit requestFailed(tr("Couldn't load older messages: %1").arg(r.error));
+            emit olderLoaded(channelId);
+            return;
+        }
+
+        const QJsonArray arr = r.json.array();
+        QList<Snowflake> people;
+        QList<Message> page = readPage(arr, people);
+        if (arr.size() < HistoryPage)
+            store->historyComplete.insert(channelId);
+
+        // only what's really older than what we have, in case the list moved meanwhile
+        QList<Message> &list = store->messages[channelId];
+        const Snowflake oldest = list.isEmpty() ? before : qMin(before, list.first().id);
+        page.removeIf([oldest](const Message &m) { return m.id >= oldest; });
+        list = page + list;
+        emit olderLoaded(channelId);
 
         if (const Channel *c = store->channel(channelId); c && c->guildId)
             requestMissingMembers(c->guildId, people);

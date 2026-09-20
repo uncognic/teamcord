@@ -128,6 +128,12 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         if (pane->channelId() == channelId)
             pane->reloadMessages();
     });
+    connect(client, &Client::olderLoaded, this, [this](Snowflake channelId) {
+        if (pane->channelId() == channelId)
+            pane->messageView()->olderLoaded();
+    });
+    connect(pane->messageView(), &MessageView::olderWanted, this,
+            [this] { this->client->loadOlder(pane->channelId()); });
     connect(client, &Client::messageAdded, this, [this](Snowflake channelId, Snowflake id) {
         if (pane->channelId() == channelId)
             pane->messageView()->messageAdded(id);
