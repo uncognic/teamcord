@@ -142,8 +142,9 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     });
     connect(client, &Client::channelStateChanged, nav, &NavTree::updateChannel);
     connect(pane, &ChannelPane::sendRequested, client, &Client::sendMessage);
+    connect(pane, &ChannelPane::editRequested, client, &Client::editMessage);
     connect(pane->messageView(), &MessageView::messageMenuRequested, this, [this](Snowflake id, const QPoint &pos) {
-        messagemenu::show(this->client, this->store, pane->channelId(), id, pos, this);
+        messagemenu::show(this->client, this->store, pane, id, pos, this);
     });
     connect(client, &Client::requestFailed, this, [this](const QString &message) {
         statusBar()->showMessage(message, 10000);

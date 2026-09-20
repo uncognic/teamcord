@@ -246,11 +246,12 @@ void Client::handleAck(const QJsonObject &d)
     emit channelStateChanged(c->id);
 }
 
-void Client::sendMessage(Snowflake channelId, const QString &text)
+void Client::sendMessage(Snowflake channelId, const QString &text, Snowflake replyTo, bool mentionReplied)
 {
     const Channel *c = store->channel(channelId);
     if (!c || text.isEmpty())
         return;
+    const Snowflake guildId = c->guildId;
 
     const Snowflake localId = snowflakeNow(nonceSeq++);
     const QString nonce = QString::number(localId);
@@ -263,17 +264,38 @@ void Client::sendMessage(Snowflake channelId, const QString &text)
         m.content = text;
         m.pending = true;
         m.nonce = nonce;
+        if (replyTo) {
+            m.type = 19; // reply
+            m.replyTo = replyTo;
+            m.replyPing = mentionReplied;
+            if (const Message *orig = store->message(channelId, replyTo)) {
+                m.replyAuthorId = orig->authorId;
+                m.replyContent = orig->content;
+            }
+        }
         store->messages[channelId] << m;
         emit messageAdded(channelId, localId);
     }
 
     const quint64 mine = attempt;
-    const QByteArray body = json::object({ { "mobile_network_type", "unknown" },
-                                           { "content", text },
-                                           { "nonce", nonce },
-                                           { "tts", false },
-                                           { "flags", 0 } })
-                                .text;
+    QList<json::Field> fields { { "mobile_network_type", "unknown" },
+                                { "content", text },
+                                { "nonce", nonce },
+                                { "tts", false } };
+    if (replyTo) {
+        QList<json::Field> ref;
+        if (guildId)
+            ref << json::Field { "guild_id", QString::number(guildId) };
+        ref << json::Field { "channel_id", QString::number(channelId) }
+            << json::Field { "message_id", QString::number(replyTo) } << json::Field { "type", 0 };
+        fields << json::Field { "message_reference", json::object(ref) };
+        if (!mentionReplied)
+            fields << json::Field { "allowed_mentions",
+                                    json::object({ { "parse", json::array({ "users", "roles", "everyone" }) },
+                                                   { "replied_user", false } }) };
+    }
+    fields << json::Field { "flags", 0 };
+    const QByteArray body = json::object(fields).text;
     rest.post(QStringLiteral("/channels/%1/messages").arg(channelId), body,
               [this, channelId, localId, mine](const RestReply &r) {
                   if (attempt != mine)
@@ -298,8 +320,38 @@ void Client::resendMessage(Snowflake channelId, Snowflake messageId)
     if (!m || m->sendError.isEmpty())
         return;
     const QString text = m->content;
+    const Snowflake replyTo = m->replyTo;
+    const bool ping = m->replyPing;
     handleMessageDelete(channelId, messageId);
-    sendMessage(channelId, text);
+    sendMessage(channelId, text, replyTo, ping);
+}
+
+void Client::editMessage(Snowflake channelId, Snowflake messageId, const QString &text)
+{
+    Message *m = store->messageMut(channelId, messageId);
+    if (!m || m->pending || !m->sendError.isEmpty() || text.isEmpty() || m->content == text)
+        return;
+    const QString before = m->content;
+    const bool wasEdited = m->edited;
+    m->content = text;
+    m->edited = true;
+    emit messageChanged(channelId, messageId);
+
+    // MESSAGE_UPDATE brings discord's version of it (embeds and all) afterwards
+    const quint64 mine = attempt;
+    rest.patch(QStringLiteral("/channels/%1/messages/%2").arg(channelId).arg(messageId),
+               json::object({ { "content", text } }).text,
+               [this, channelId, messageId, before, wasEdited, text, mine](const RestReply &r) {
+                   if (attempt != mine || r.ok())
+                       return;
+                   Message *m = store->messageMut(channelId, messageId);
+                   if (m && m->content == text) {
+                       m->content = before;
+                       m->edited = wasEdited;
+                       emit messageChanged(channelId, messageId);
+                   }
+                   emit requestFailed(tr("Couldn't edit the message: %1").arg(r.error));
+               });
 }
 
 void Client::deleteMessage(Snowflake channelId, Snowflake messageId)

@@ -32,7 +32,10 @@ public:
     void setWindowActive(bool active);
     bool isLoading(Snowflake channelId) const { return loading.contains(channelId); }
     // posts as us. it shows at once, greyed out until discord confirms it
-    void sendMessage(Snowflake channelId, const QString &text);
+    // replyTo makes it a reply, mentionReplied pings that message's author
+    void sendMessage(Snowflake channelId, const QString &text, Snowflake replyTo = 0, bool mentionReplied = true);
+    // shows the new text at once, puts the old one back if discord refuses
+    void editMessage(Snowflake channelId, Snowflake messageId, const QString &text);
     // tries a refused message again
     void resendMessage(Snowflake channelId, Snowflake messageId);
     // deletes on discord, or only here for one that never went through

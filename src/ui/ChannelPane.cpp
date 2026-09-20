@@ -44,6 +44,16 @@ ComposeEdit::ComposeEdit(QWidget *parent)
     fitHeight();
 }
 
+bool ComposeEdit::event(QEvent *e)
+{
+    // claim esc before the window's mark as read shortcut sees it
+    if (e->type() == QEvent::ShortcutOverride && cancellable && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Escape) {
+        e->accept();
+        return true;
+    }
+    return QPlainTextEdit::event(e);
+}
+
 QSize ComposeEdit::sizeHint() const
 {
     return QSize(200, height());
@@ -66,9 +76,18 @@ void ComposeEdit::keyPressEvent(QKeyEvent *e)
     if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !(e->modifiers() & Qt::ShiftModifier)) {
         const QString text = toPlainText().trimmed();
         if (!text.isEmpty()) {
-            emit submitted(text);
+            // cleared first, a finished edit puts the earlier draft back
             clear();
+            emit submitted(text);
         }
+        return;
+    }
+    if (e->key() == Qt::Key_Escape && cancellable) {
+        emit cancelled();
+        return;
+    }
+    if (e->key() == Qt::Key_Up && e->modifiers() == Qt::NoModifier && document()->isEmpty()) {
+        emit editLastRequested();
         return;
     }
     QPlainTextEdit::keyPressEvent(e);
@@ -167,6 +186,33 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     infoRow->addWidget(slowmodeLabel);
     bl->addLayout(infoRow);
 
+    // "replying to" / "editing" strip, sits on top of the box while one is going on
+    modeBar = new QFrame(bottom);
+    modeBar->setObjectName(QStringLiteral("composeMode"));
+    modeBar->setStyleSheet(QStringLiteral("#composeMode { background: %1; border: 1px solid %2; }")
+                               .arg(c.sidebar.name(), c.border.name()));
+    auto *ml = new QHBoxLayout(modeBar);
+    ml->setContentsMargins(4, 0, 1, 0);
+    ml->setSpacing(2);
+    modeLabel = new QLabel(modeBar);
+    modeLabel->setFont(theme::smallFont());
+    modeLabel->setStyleSheet(QStringLiteral("color: %1;").arg(c.textDim.name()));
+    mentionBtn = new QToolButton(modeBar);
+    mentionBtn->setFont(theme::smallFont());
+    mentionBtn->setAutoRaise(true);
+    mentionBtn->setCheckable(true);
+    mentionBtn->setToolTip(tr("Mention the author of the message you reply to"));
+    auto *cancelBtn = toolButton(QStringLiteral("close"), tr("Cancel (Esc)"), modeBar);
+    cancelBtn->setIconSize(QSize(10, 10));
+    ml->addWidget(modeLabel, 1);
+    ml->addWidget(mentionBtn);
+    ml->addWidget(cancelBtn);
+    modeBar->hide();
+    bl->addWidget(modeBar);
+    connect(mentionBtn, &QToolButton::toggled, this,
+            [this](bool on) { mentionBtn->setText(on ? tr("@ On") : tr("@ Off")); });
+    connect(cancelBtn, &QToolButton::clicked, this, &ChannelPane::cancelCompose);
+
     auto *composeRow = new QHBoxLayout;
     composeRow->setSpacing(2);
     auto *attach = toolButton(QStringLiteral("clip"), tr("Upload a file"), bottom);
@@ -179,8 +225,23 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     root->addWidget(bottom);
 
     connect(compose, &ComposeEdit::submitted, this, [this](const QString &text) {
-        if (current)
-            emit sendRequested(current, text);
+        if (!current)
+            return;
+        if (editing)
+            emit editRequested(current, editing, text);
+        else
+            emit sendRequested(current, text, replyingTo, mentionBtn->isChecked());
+        cancelCompose();
+    });
+    connect(compose, &ComposeEdit::cancelled, this, &ChannelPane::cancelCompose);
+    connect(compose, &ComposeEdit::editLastRequested, this, [this] {
+        const QList<Message> list = this->store->messages.value(current);
+        for (auto it = list.crbegin(); it != list.crend(); ++it) {
+            if (it->authorId == this->store->selfId && !it->pending && it->sendError.isEmpty()) {
+                startEdit(it->id);
+                return;
+            }
+        }
     });
     connect(membersBtn, &QToolButton::toggled, this, [this](bool on) {
         members->setVisible(on);
@@ -190,6 +251,8 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
 
 void ChannelPane::showChannel(Snowflake channelId)
 {
+    if (channelId != current)
+        cancelCompose();
     current = channelId;
     const Channel *ch = store->channel(channelId);
     const auto &c = theme::colors();
@@ -220,6 +283,57 @@ void ChannelPane::showChannel(Snowflake channelId)
     compose->setPlaceholderText(dm ? tr("Message %1").arg(store->channelTitle(channelId))
                                    : tr("Message #%1").arg(ch->name));
     messages->setChannel(channelId);
+}
+
+void ChannelPane::startReply(Snowflake messageId)
+{
+    const Message *m = store->message(current, messageId);
+    const Channel *ch = store->channel(current);
+    if (!m || !ch)
+        return;
+    if (editing)
+        cancelCompose();
+    replyingTo = messageId;
+    const QString who = store->nameIn(ch->guildId, m->authorId).toHtmlEscaped();
+    modeLabel->setText(tr("Replying to <b style=\"color:%1\">%2</b>").arg(theme::colors().textBright.name(), who));
+    // pinging yourself does nothing
+    mentionBtn->setVisible(m->authorId != store->selfId);
+    mentionBtn->setChecked(true);
+    mentionBtn->setText(tr("@ On"));
+    modeBar->show();
+    compose->setCancellable(true);
+    compose->setFocus();
+}
+
+void ChannelPane::startEdit(Snowflake messageId)
+{
+    const Message *m = store->message(current, messageId);
+    if (!m || m->authorId != store->selfId || m->pending || !m->sendError.isEmpty())
+        return;
+    if (!editing)
+        draft = compose->toPlainText();
+    replyingTo = 0;
+    editing = messageId;
+    modeLabel->setText(tr("Editing message, Enter saves, Esc cancels"));
+    mentionBtn->hide();
+    modeBar->show();
+    compose->setCancellable(true);
+    compose->setPlainText(m->content);
+    compose->moveCursor(QTextCursor::End);
+    compose->setFocus();
+}
+
+void ChannelPane::cancelCompose()
+{
+    if (editing) {
+        compose->setPlainText(draft);
+        compose->moveCursor(QTextCursor::End);
+    }
+    draft.clear();
+    editing = 0;
+    replyingTo = 0;
+    modeBar->hide();
+    compose->setCancellable(false);
 }
 
 void ChannelPane::reloadMessages()

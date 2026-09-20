@@ -371,9 +371,13 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
     if (L.group) {
         if (!L.replyRect.isNull()) {
             const QRect rr = L.replyRect.translated(o);
+            // the original if it's loaded, else the copy discord sent along with the reply
             const Message *orig = st->message(m.channelId, m.replyTo);
-            const QString who = orig ? st->nameIn(guildId, orig->authorId) : QStringLiteral("unknown");
-            QString preview = orig ? orig->content : QStringLiteral("original message was deleted");
+            const Snowflake origAuthor = orig ? orig->authorId : m.replyAuthorId;
+            const QString who = origAuthor ? st->nameIn(guildId, origAuthor) : QStringLiteral("unknown");
+            QString preview = orig ? orig->content
+                              : origAuthor ? m.replyContent
+                                           : QStringLiteral("original message was deleted");
             preview.replace(QLatin1Char('\n'), QLatin1Char(' '));
 
             p->setFont(theme::smallFont());
@@ -385,7 +389,7 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
             QFont sb = theme::smallFont();
             sb.setBold(true);
             p->setFont(sb);
-            const QColor oc = orig ? st->colorIn(guildId, orig->authorId) : QColor();
+            const QColor oc = origAuthor ? st->colorIn(guildId, origAuthor) : QColor();
             p->setPen(oc.isValid() ? oc : c.textDim);
             p->drawText(QRect(x, rr.top(), rr.right() - x, rr.height()), Qt::AlignLeft | Qt::AlignVCenter, who);
             x += QFontMetrics(sb).horizontalAdvance(who) + 5;

@@ -2,6 +2,7 @@
 
 #include "model/Store.h"
 #include "net/Client.h"
+#include "ui/ChannelPane.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -26,9 +27,10 @@ void copy(const QString &text)
 
 } // namespace
 
-void show(Client *client, const Store *store, Snowflake channelId, Snowflake messageId, const QPoint &globalPos,
+void show(Client *client, const Store *store, ChannelPane *pane, Snowflake messageId, const QPoint &globalPos,
           QWidget *parent)
 {
+    const Snowflake channelId = pane->channelId();
     const Message *found = store->message(channelId, messageId);
     const Channel *ch = store->channel(channelId);
     if (!found || !ch)
@@ -43,6 +45,15 @@ void show(Client *client, const Store *store, Snowflake channelId, Snowflake mes
     if (failed) {
         menu.addAction(tr("Resend"), [=] { client->resendMessage(channelId, messageId); });
         menu.addAction(tr("Remove"), [=] { client->deleteMessage(channelId, messageId); });
+        menu.addSeparator();
+    }
+
+    // plain messages and replies, system messages (joins, pins) can't be answered or edited
+    const bool userMessage = m.type == 0 || m.type == 19;
+    if (!m.pending && !failed && userMessage) {
+        menu.addAction(tr("Reply"), [=] { pane->startReply(messageId); });
+        if (m.authorId == store->selfId)
+            menu.addAction(tr("Edit Message"), [=] { pane->startEdit(messageId); });
         menu.addSeparator();
     }
 

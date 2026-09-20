@@ -126,6 +126,7 @@ struct Message {
     QString nonce;
     bool mentionsMe = false;
     Snowflake replyTo = 0;
+    bool replyPing = true;        // our own replies: whether the author we reply to gets mentioned
     Snowflake replyAuthorId = 0;  // from referenced_message, so replies render without the original loaded
     QString replyContent;
     QList<Embed> embeds;

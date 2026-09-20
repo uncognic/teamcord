@@ -5,6 +5,7 @@
 #include <QPlainTextEdit>
 #include <QWidget>
 
+class QFrame;
 class QLabel;
 class QLineEdit;
 class QSplitter;
@@ -22,15 +23,22 @@ class ComposeEdit : public QPlainTextEdit
 public:
     explicit ComposeEdit(QWidget *parent = nullptr);
     QSize sizeHint() const override;
+    // while replying or editing, esc cancels that instead of marking the channel read
+    void setCancellable(bool on) { cancellable = on; }
 
 signals:
     void submitted(const QString &text);
+    void cancelled();
+    // up arrow in an empty box
+    void editLastRequested();
 
 protected:
+    bool event(QEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
 
 private:
     void fitHeight();
+    bool cancellable = false;
 };
 
 class ChannelPane : public QWidget
@@ -48,8 +56,14 @@ public:
     bool memberListVisible() const;
     void setTyping(const QStringList &names);
 
+    // the compose box answers this message, or holds one of ours to edit
+    void startReply(Snowflake messageId);
+    void startEdit(Snowflake messageId);
+    void cancelCompose();
+
 signals:
-    void sendRequested(Snowflake channelId, const QString &text);
+    void sendRequested(Snowflake channelId, const QString &text, Snowflake replyTo, bool mentionReplied);
+    void editRequested(Snowflake channelId, Snowflake messageId, const QString &text);
     void memberListToggled(bool visible);
 
 private:
@@ -70,7 +84,14 @@ private:
     MemberList *members;
     QLabel *typingLabel;
     QLabel *slowmodeLabel;
+    QFrame *modeBar;
+    QLabel *modeLabel;
+    QToolButton *mentionBtn;
     ComposeEdit *compose;
+
+    Snowflake replyingTo = 0;
+    Snowflake editing = 0;
+    QString draft; // what was in the box before an edit took it over
 };
 
 } // namespace tc
