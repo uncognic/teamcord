@@ -90,7 +90,11 @@ void ComposeEdit::keyPressEvent(QKeyEvent *e)
         emit editLastRequested();
         return;
     }
+    const QString before = toPlainText();
     QPlainTextEdit::keyPressEvent(e);
+    const QString after = toPlainText();
+    if (after != before && !after.isEmpty())
+        emit typed();
 }
 
 // ---- pane ----
@@ -234,6 +238,10 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
         cancelCompose();
     });
     connect(compose, &ComposeEdit::cancelled, this, &ChannelPane::cancelCompose);
+    connect(compose, &ComposeEdit::typed, this, [this] {
+        if (current && !editing)
+            emit typingStarted(current);
+    });
     connect(compose, &ComposeEdit::editLastRequested, this, [this] {
         const QList<Message> list = this->store->messages.value(current);
         for (auto it = list.crbegin(); it != list.crend(); ++it) {
@@ -254,6 +262,7 @@ void ChannelPane::showChannel(Snowflake channelId)
     if (channelId != current)
         cancelCompose();
     current = channelId;
+    setTyping(store->typingNames(channelId));
     const Channel *ch = store->channel(channelId);
     const auto &c = theme::colors();
     if (!ch)
@@ -363,7 +372,8 @@ void ChannelPane::setTyping(const QStringList &names)
     else if (names.size() == 1)
         typingLabel->setText(tr("%1 is typing...").arg(names.first()));
     else if (names.size() <= 3)
-        typingLabel->setText(tr("%1 are typing...").arg(names.join(QStringLiteral(", "))));
+        typingLabel->setText(tr("%1 and %2 are typing...")
+                                 .arg(names.mid(0, names.size() - 1).join(QStringLiteral(", ")), names.last()));
     else
         typingLabel->setText(tr("Several people are typing..."));
 }

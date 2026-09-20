@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QObject>
 #include <QSet>
+#include <QTimer>
 
 namespace tc {
 
@@ -42,6 +43,8 @@ public:
     void deleteMessage(Snowflake channelId, Snowflake messageId);
     // whether we may delete other people's messages in this channel
     bool canManageMessages(Snowflake channelId) const;
+    // the user is typing here. tells discord, which shows it to others for a few seconds
+    void startedTyping(Snowflake channelId);
 
 signals:
     void stateChanged(Gateway::State state);
@@ -64,6 +67,8 @@ signals:
     void channelStateChanged(Snowflake channelId);
     // something we asked discord to do didn't happen, says what and why
     void requestFailed(const QString &message);
+    // someone started or stopped typing here, see store->typingNames
+    void typingChanged(Snowflake channelId);
 
 private:
     void onDispatch(const QString &type, const QJsonObject &d);
@@ -93,6 +98,10 @@ private:
     bool tracksMessages(Snowflake channelId) const;
     void sendAck(Snowflake channelId);
     void handleAck(const QJsonObject &d);
+    void handleTypingStart(const QJsonObject &d);
+    // drops typing entries that ran out
+    void pruneTyping();
+    void stopTyping(Snowflake channelId, Snowflake userId);
 
     Store *store;
     Http *http;
@@ -105,6 +114,8 @@ private:
     QHash<Snowflake, qint64> lastAck; // msecs since epoch, per channel
     QSet<Snowflake> ackQueued;
     quint32 nonceSeq = 0;
+    QHash<Snowflake, qint64> lastTypingSent; // msecs since epoch, per channel
+    QTimer typingTimer;                      // runs while anyone is shown typing
     QHash<Snowflake, QSet<Snowflake>> requestedMembers; // per guild
 };
 

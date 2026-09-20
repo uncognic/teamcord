@@ -31,6 +31,8 @@ signals:
     void cancelled();
     // up arrow in an empty box
     void editLastRequested();
+    // a key press changed the text (and left some)
+    void typed();
 
 protected:
     bool event(QEvent *e) override;
@@ -64,6 +66,8 @@ public:
 signals:
     void sendRequested(Snowflake channelId, const QString &text, Snowflake replyTo, bool mentionReplied);
     void editRequested(Snowflake channelId, Snowflake messageId, const QString &text);
+    // the user is writing a new message here, not editing one
+    void typingStarted(Snowflake channelId);
     void memberListToggled(bool visible);
 
 private:

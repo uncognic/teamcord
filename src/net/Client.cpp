@@ -28,6 +28,11 @@ constexpr int HistoryPage = 50;
 // at most one ack per channel this often, a burst in between gets one trailing ack
 constexpr qint64 AckThrottleMs = 2000;
 
+// discord shows someone typing for 10s after each TYPING_START. we resend a bit sooner
+// while still typing, so the indicator doesn't flicker off for others
+constexpr qint64 TypingShowMs = 10000;
+constexpr qint64 TypingResendMs = 8000;
+
 // read state entries of this type are channels, others are things like notification centers
 constexpr int ReadStateChannel = 0;
 
@@ -147,6 +152,8 @@ Client::Client(Store *store, Http *http, QObject *parent)
     connect(&gateway, &Gateway::stateChanged, this, &Client::stateChanged);
     connect(&gateway, &Gateway::latency, this, &Client::latencyChanged);
     connect(&gateway, &Gateway::fatal, this, [this](int, const QString &reason) { emit loginFailed(reason); });
+    typingTimer.setInterval(1000);
+    connect(&typingTimer, &QTimer::timeout, this, &Client::pruneTyping);
 }
 
 void Client::login(const QString &token)
@@ -157,6 +164,8 @@ void Client::login(const QString &token)
     requestedMembers.clear();
     active = 0;
     lastAck.clear();
+    lastTypingSent.clear();
+    typingTimer.stop();
     rest.setToken(token);
     const quint64 mine = ++attempt;
     // the build number goes in the identify properties, so get it first
@@ -177,6 +186,8 @@ void Client::logout()
     requestedMembers.clear();
     active = 0;
     lastAck.clear();
+    lastTypingSent.clear();
+    typingTimer.stop();
 }
 
 void Client::openChannel(Snowflake channelId)
@@ -255,6 +266,8 @@ void Client::sendMessage(Snowflake channelId, const QString &text, Snowflake rep
 
     const Snowflake localId = snowflakeNow(nonceSeq++);
     const QString nonce = QString::number(localId);
+    // the next thing typed here is a new message, others should see that straight away
+    lastTypingSent.remove(channelId);
     if (tracksMessages(channelId)) {
         Message m;
         m.id = localId;
@@ -372,6 +385,60 @@ void Client::deleteMessage(Snowflake channelId, Snowflake messageId)
     });
 }
 
+void Client::startedTyping(Snowflake channelId)
+{
+    if (!store->selfId || !store->channel(channelId))
+        return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (now - lastTypingSent.value(channelId) < TypingResendMs)
+        return;
+    lastTypingSent.insert(channelId, now);
+    rest.post(QStringLiteral("/channels/%1/typing").arg(channelId), {});
+}
+
+void Client::handleTypingStart(const QJsonObject &d)
+{
+    const Snowflake channelId = json::id(d.value(str("channel_id")));
+    const Snowflake userId = json::id(d.value(str("user_id")));
+    const Channel *c = store->channel(channelId);
+    if (!c || !userId || userId == store->selfId)
+        return;
+    // in servers it comes with the member, so the name shows as their nick
+    if (c->guildId)
+        storeMember(c->guildId, d.value(str("member")).toObject());
+    store->typing[channelId].insert(userId, QDateTime::currentMSecsSinceEpoch() + TypingShowMs);
+    if (!typingTimer.isActive())
+        typingTimer.start();
+    emit typingChanged(channelId);
+}
+
+void Client::stopTyping(Snowflake channelId, Snowflake userId)
+{
+    auto t = store->typing.find(channelId);
+    if (t == store->typing.end() || !t->remove(userId))
+        return;
+    if (t->isEmpty())
+        store->typing.erase(t);
+    emit typingChanged(channelId);
+}
+
+void Client::pruneTyping()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QList<Snowflake> changed;
+    for (auto ch = store->typing.begin(); ch != store->typing.end();) {
+        const qsizetype before = ch->size();
+        ch->removeIf([now](const auto &entry) { return entry.value() <= now; });
+        if (ch->size() != before)
+            changed << ch.key();
+        ch = ch->isEmpty() ? store->typing.erase(ch) : std::next(ch);
+    }
+    if (store->typing.isEmpty())
+        typingTimer.stop();
+    for (Snowflake id : std::as_const(changed))
+        emit typingChanged(id);
+}
+
 bool Client::canManageMessages(Snowflake channelId) const
 {
     const Channel *c = store->channel(channelId);
@@ -425,6 +492,8 @@ void Client::handleMessageCreate(const QJsonObject &d)
     }
 
     const Message m = json::message(d, store->selfId);
+    // their message is what they were typing
+    stopTyping(channelId, m.authorId);
     c->lastMessageId = qMax(c->lastMessageId, m.id);
     const bool watching = channelId == active && windowActive;
     if (m.authorId == store->selfId) {
@@ -575,6 +644,8 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         const Snowflake channelId = json::id(d.value(str("channel_id")));
         for (const QJsonValue &v : d.value(str("ids")).toArray())
             handleMessageDelete(channelId, json::id(v));
+    } else if (type == QLatin1String("TYPING_START")) {
+        handleTypingStart(d);
     } else if (type == QLatin1String("MESSAGE_ACK")) {
         handleAck(d);
     } else if (type == QLatin1String("GUILD_MEMBERS_CHUNK")) {
