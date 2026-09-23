@@ -27,6 +27,9 @@ public:
     void updatePresence(const QString &status);
     // answers come back as GUILD_MEMBERS_CHUNK dispatches
     void requestMembers(Snowflake guildId, const QList<Snowflake> &userIds);
+    // follow a channel's member sidebar (first 100 rows), typing and activities in its guild.
+    // replaces what we followed in that guild before. answers come as GUILD_MEMBER_LIST_UPDATE
+    void subscribeChannel(Snowflake guildId, Snowflake channelId);
 
 signals:
     void dispatch(const QString &type, const QJsonObject &data);

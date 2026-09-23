@@ -63,6 +63,10 @@ signals:
     void olderLoaded(Snowflake channelId);
     // member entries (nicknames, roles) arrived for this guild
     void membersChanged(Snowflake guildId);
+    // store->memberLists for this guild changed
+    void memberListChanged(Snowflake guildId);
+    // someone went online, idle, offline or changed their status text
+    void presenceChanged(Snowflake userId);
     // live changes to a channel's messages, only for channels whose history is loaded
     void messageAdded(Snowflake channelId, Snowflake messageId);
     void messageChanged(Snowflake channelId, Snowflake messageId);
@@ -95,6 +99,11 @@ private:
     // asks the gateway for member entries we don't have yet, each user once per session
     void requestMissingMembers(Snowflake guildId, const QList<Snowflake> &userIds);
     void handleMembersChunk(const QJsonObject &d);
+    void handleMemberListUpdate(const QJsonObject &d);
+    void handlePresenceUpdate(const QJsonObject &d);
+    void storePresence(Snowflake userId, const QJsonObject &presence);
+    // the member sidebar for the channel on screen, if it's in a server
+    void subscribeMembers(Snowflake channelId);
     void handleMessageCreate(const QJsonObject &d);
     // our own message came back: the greyed out copy with this nonce gives way to it
     void dropPending(Snowflake channelId, const QString &nonce);
@@ -124,6 +133,8 @@ private:
     QHash<Snowflake, qint64> lastTypingSent; // msecs since epoch, per channel
     QTimer typingTimer;                      // runs while anyone is shown typing
     QHash<Snowflake, QSet<Snowflake>> requestedMembers; // per guild
+    QHash<Snowflake, Snowflake> subscribedChannel;      // per guild, whose member list we follow
+    QHash<Snowflake, QString> memberListIds;            // per guild, the list those updates are for
 };
 
 } // namespace tc

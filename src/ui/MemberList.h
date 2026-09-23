@@ -21,6 +21,8 @@ public:
 private:
     void addHeader(const QString &title, int count);
     void addMember(Snowflake guildId, Snowflake userId);
+    // before discord's list arrives: whoever we know, bucketed the same way
+    void showKnownMembers(Snowflake guildId);
 
     const Store *store;
 };

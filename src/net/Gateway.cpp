@@ -32,6 +32,7 @@ enum Op {
     InvalidSession = 9,
     Hello = 10,
     HeartbeatAck = 11,
+    GuildSubscriptionsBulk = 37,
 };
 
 // close codes after which retrying is pointless
@@ -270,6 +271,19 @@ void Gateway::resume()
 void Gateway::updatePresence(const QString &status)
 {
     sendOp(PresenceUpdate, presence(status).text);
+}
+
+void Gateway::subscribeChannel(Snowflake guildId, Snowflake channelId)
+{
+    const json::Raw firstRows = json::array({ json::array({ 0, 99 }) });
+    const QByteArray cid = json::idString(channelId).toUtf8();
+    const json::Raw guild = json::object({ { "typing", true },
+                                           { "threads", true },
+                                           { "activities", true },
+                                           { "channels", json::object({ { cid.constData(), firstRows } }) } });
+    const QByteArray gid = json::idString(guildId).toUtf8();
+    sendOp(GuildSubscriptionsBulk,
+           json::object({ { "subscriptions", json::object({ { gid.constData(), guild } }) } }).text);
 }
 
 void Gateway::requestMembers(Snowflake guildId, const QList<Snowflake> &userIds)

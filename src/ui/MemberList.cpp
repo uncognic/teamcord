@@ -41,6 +41,33 @@ void MemberList::addMember(Snowflake guildId, Snowflake userId)
 
 void MemberList::showGuild(Snowflake guildId)
 {
+    const QList<MemberListRow> rows = store->memberLists.value(guildId);
+    if (rows.isEmpty()) {
+        showKnownMembers(guildId);
+        return;
+    }
+    // discord's own list, in its order
+    clear();
+    for (const MemberListRow &row : rows) {
+        if (row.group) {
+            QString title;
+            if (row.groupId == QLatin1String("online"))
+                title = tr("Online");
+            else if (row.groupId == QLatin1String("offline"))
+                title = tr("Offline");
+            else if (const Role *r = store->role(guildId, row.groupId.toULongLong()))
+                title = r->name;
+            else
+                title = tr("Members");
+            addHeader(title, row.count);
+        } else if (row.userId) {
+            addMember(guildId, row.userId);
+        }
+    }
+}
+
+void MemberList::showKnownMembers(Snowflake guildId)
+{
     clear();
     const Guild &g = store->guilds.value(guildId);
     const auto gm = store->members.value(guildId);

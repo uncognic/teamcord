@@ -10,7 +10,9 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QScrollBar>
 #include <QSplitter>
+#include <QTimer>
 #include <QTextBlock>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -251,6 +253,17 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
             }
         }
     });
+    membersTimer = new QTimer(this);
+    membersTimer->setSingleShot(true);
+    membersTimer->setInterval(150);
+    connect(membersTimer, &QTimer::timeout, this, [this] {
+        const Channel *ch = this->store->channel(current);
+        if (!ch || ch->isDm())
+            return;
+        const int scroll = members->verticalScrollBar()->value();
+        members->showGuild(ch->guildId);
+        members->verticalScrollBar()->setValue(scroll);
+    });
     connect(membersBtn, &QToolButton::toggled, this, [this](bool on) {
         members->setVisible(on);
         emit memberListToggled(on);
@@ -353,6 +366,12 @@ void ChannelPane::reloadMessages()
 void ChannelPane::refreshMessages()
 {
     messages->refresh();
+}
+
+void ChannelPane::refreshMembers()
+{
+    if (!membersTimer->isActive())
+        membersTimer->start();
 }
 
 void ChannelPane::setMemberListVisible(bool visible)

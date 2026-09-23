@@ -163,6 +163,8 @@ void Client::login(const QString &token)
     loading.clear();
     loadingOlder.clear();
     requestedMembers.clear();
+    subscribedChannel.clear();
+    memberListIds.clear();
     active = 0;
     lastAck.clear();
     lastTypingSent.clear();
@@ -186,6 +188,8 @@ void Client::logout()
     loading.clear();
     loadingOlder.clear();
     requestedMembers.clear();
+    subscribedChannel.clear();
+    memberListIds.clear();
     active = 0;
     lastAck.clear();
     lastTypingSent.clear();
@@ -197,6 +201,7 @@ void Client::openChannel(Snowflake channelId)
     active = channelId;
     if (store->channel(channelId) && !store->historyLoaded.contains(channelId))
         fetchHistory(channelId);
+    subscribeMembers(channelId);
     if (windowActive)
         markRead(channelId);
 }
@@ -658,6 +663,124 @@ void Client::loadOlder(Snowflake channelId)
     });
 }
 
+void Client::subscribeMembers(Snowflake channelId)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || !c->guildId || subscribedChannel.value(c->guildId) == channelId)
+        return;
+    subscribedChannel.insert(c->guildId, channelId);
+    gateway.subscribeChannel(c->guildId, channelId);
+}
+
+void Client::storePresence(Snowflake userId, const QJsonObject &p)
+{
+    if (!userId || p.isEmpty())
+        return;
+    User &u = store->users[userId];
+    u.id = userId;
+    u.presence = json::presence(p.value(str("status")).toString());
+    u.activity = json::activityText(p.value(str("activities")).toArray());
+}
+
+void Client::handleMemberListUpdate(const QJsonObject &d)
+{
+    const Snowflake guildId = json::id(d.value(str("guild_id")));
+    if (!store->guilds.contains(guildId))
+        return;
+    const QString listId = d.value(str("id")).toString();
+    const QJsonArray ops = d.value(str("ops")).toArray();
+
+    // one list per guild: the one for the channel we follow. a SYNC for another list
+    // means the new channel sees a different set of people, anything else for it is stale
+    bool syncs = false;
+    for (const QJsonValue &v : ops)
+        syncs |= v.toObject().value(str("op")).toString() == QLatin1String("SYNC");
+    if (listId != memberListIds.value(guildId)) {
+        if (!syncs)
+            return;
+        memberListIds.insert(guildId, listId);
+        store->memberLists[guildId].clear();
+    }
+
+    QList<MemberListRow> &rows = store->memberLists[guildId];
+    auto readItem = [this, guildId](const QJsonObject &item) {
+        MemberListRow row;
+        if (item.contains(str("group"))) {
+            const QJsonObject g = item.value(str("group")).toObject();
+            row.group = true;
+            row.groupId = g.value(str("id")).toString();
+            row.count = g.value(str("count")).toInt();
+        } else {
+            const QJsonObject m = item.value(str("member")).toObject();
+            storeMember(guildId, m);
+            row.userId = json::id(m.value(str("user")).toObject().value(str("id")));
+            storePresence(row.userId, m.value(str("presence")).toObject());
+        }
+        return row;
+    };
+
+    for (const QJsonValue &v : ops) {
+        const QJsonObject op = v.toObject();
+        const QString kind = op.value(str("op")).toString();
+        if (kind == QLatin1String("SYNC")) {
+            const QJsonArray range = op.value(str("range")).toArray();
+            const int from = range.at(0).toInt(), to = range.at(1).toInt();
+            const QJsonArray items = op.value(str("items")).toArray();
+            if (from < 0 || to < from)
+                continue;
+            if (rows.size() < from)
+                rows.resize(from); // rows we weren't sent stay blank
+            for (int i = 0; i < items.size(); ++i) {
+                const MemberListRow row = readItem(items.at(i).toObject());
+                if (from + i < rows.size())
+                    rows[from + i] = row;
+                else
+                    rows << row;
+            }
+            // fewer items than the range asked for: that's where the list ends
+            if (items.size() < to - from + 1 && rows.size() > from + items.size())
+                rows.resize(from + items.size());
+        } else if (kind == QLatin1String("INSERT")) {
+            const int at = op.value(str("index")).toInt();
+            if (at >= 0 && at <= rows.size())
+                rows.insert(at, readItem(op.value(str("item")).toObject()));
+        } else if (kind == QLatin1String("UPDATE")) {
+            const int at = op.value(str("index")).toInt();
+            if (at >= 0 && at < rows.size())
+                rows[at] = readItem(op.value(str("item")).toObject());
+        } else if (kind == QLatin1String("DELETE")) {
+            const int at = op.value(str("index")).toInt();
+            if (at >= 0 && at < rows.size())
+                rows.removeAt(at);
+        } else if (kind == QLatin1String("INVALIDATE")) {
+            const QJsonArray range = op.value(str("range")).toArray();
+            for (int i = qMax(0, range.at(0).toInt()); i <= range.at(1).toInt() && i < rows.size(); ++i)
+                rows[i] = MemberListRow {};
+        }
+    }
+
+    // headers carry the full counts, also for groups whose rows we don't have
+    QHash<QString, int> counts;
+    for (const QJsonValue &v : d.value(str("groups")).toArray()) {
+        const QJsonObject g = v.toObject();
+        counts.insert(g.value(str("id")).toString(), g.value(str("count")).toInt());
+    }
+    for (MemberListRow &row : rows)
+        if (row.group && counts.contains(row.groupId))
+            row.count = counts.value(row.groupId);
+
+    emit memberListChanged(guildId);
+}
+
+void Client::handlePresenceUpdate(const QJsonObject &d)
+{
+    const Snowflake userId = json::id(d.value(str("user")).toObject().value(str("id")));
+    if (!userId || userId == store->selfId)
+        return;
+    storePresence(userId, d);
+    emit presenceChanged(userId);
+}
+
 void Client::requestMissingMembers(Snowflake guildId, const QList<Snowflake> &userIds)
 {
     QList<Snowflake> want;
@@ -704,6 +827,10 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         handleAck(d);
     } else if (type == QLatin1String("GUILD_MEMBERS_CHUNK")) {
         handleMembersChunk(d);
+    } else if (type == QLatin1String("GUILD_MEMBER_LIST_UPDATE")) {
+        handleMemberListUpdate(d);
+    } else if (type == QLatin1String("PRESENCE_UPDATE")) {
+        handlePresenceUpdate(d);
     } else if (type == QLatin1String("USER_SETTINGS_PROTO_UPDATE")) {
         const QJsonObject s = d.value(str("settings")).toObject();
         if (s.value(str("type")).toInt() == SettingsTypePreloaded) {
@@ -803,6 +930,12 @@ void Client::handleReady(const QJsonObject &d)
         layoutGuild(gid);
 
     applySettingsProto(d.value(str("user_settings_proto")).toString(), false);
+
+    // a new session follows nothing yet
+    subscribedChannel.clear();
+    memberListIds.clear();
+    if (active)
+        subscribeMembers(active);
     emit ready();
 }
 

@@ -9,6 +9,7 @@ class QFrame;
 class QLabel;
 class QLineEdit;
 class QSplitter;
+class QTimer;
 class QToolButton;
 
 namespace tc {
@@ -53,6 +54,8 @@ public:
     Snowflake channelId() const { return current; }
     void reloadMessages();
     void refreshMessages();
+    // the member list again, soon. bursts of updates make one rebuild
+    void refreshMembers();
     MessageView *messageView() const { return messages; }
     void setMemberListVisible(bool visible);
     bool memberListVisible() const;
@@ -92,6 +95,8 @@ private:
     QLabel *modeLabel;
     QToolButton *mentionBtn;
     ComposeEdit *compose;
+
+    QTimer *membersTimer;
 
     Snowflake replyingTo = 0;
     Snowflake editing = 0;
