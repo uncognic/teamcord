@@ -45,11 +45,16 @@ ImageCache::ImageCache(Http *http, QObject *parent)
 
 QPixmap ImageCache::get(const QString &url, int size, qreal dpr)
 {
-    if (url.isEmpty() || size <= 0)
+    return get(url, QSize(size, size), dpr);
+}
+
+QPixmap ImageCache::get(const QString &url, QSize size, qreal dpr)
+{
+    if (url.isEmpty() || size.isEmpty())
         return {};
 
-    const int px = qRound(size * dpr);
-    const QString key = url + QLatin1Char('@') + QString::number(px);
+    const QSize px(qRound(size.width() * dpr), qRound(size.height() * dpr));
+    const QString key = QStringLiteral("%1@%2x%3").arg(url).arg(px.width()).arg(px.height());
     if (const QPixmap *pm = scaled.object(key))
         return *pm;
 
@@ -59,9 +64,9 @@ QPixmap ImageCache::get(const QString &url, int size, qreal dpr)
         return {};
     }
 
-    QPixmap pm = QPixmap::fromImage(img->scaled(px, px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    QPixmap pm = QPixmap::fromImage(img->scaled(px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
     pm.setDevicePixelRatio(dpr);
-    scaled.insert(key, new QPixmap(pm), qMax(1, px * px * 4 / 1024));
+    scaled.insert(key, new QPixmap(pm), qMax(1, px.width() * px.height() * 4 / 1024));
     return pm;
 }
 
@@ -111,6 +116,9 @@ void ImageCache::fetch(const QString &url)
         pending.remove(url);
         QImage img;
         if (!r.error.isEmpty() || r.status != 200 || !img.loadFromData(r.body)) {
+            // the query holds the signature, leave it out
+            qWarning("image failed: %s status %d, %lld bytes starting %s %s", qPrintable(url.section(QLatin1Char('?'), 0, 0)),
+                     r.status, qint64(r.body.size()), r.body.left(8).toHex(' ').constData(), qPrintable(r.error));
             // a dropped connection is worth another try later, a 404 isn't
             const bool transient = r.status == 0 || r.status == 429 || r.status >= 500;
             failedUntil.insert(url, transient ? QDateTime::currentMSecsSinceEpoch() + RetryMs

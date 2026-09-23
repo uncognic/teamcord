@@ -7,6 +7,9 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QContextMenuEvent>
+#include <QDesktopServices>
+#include <QLocale>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QScrollBar>
 #include <QToolButton>
@@ -28,6 +31,8 @@ constexpr int EmbedMax = 440;
 constexpr int EmbedPad = 5;
 constexpr int GroupMinutes = 7; // runs break after this long
 constexpr int LoadMoreSpace = 28; // above the oldest message while there's more history
+constexpr int ImageMaxW = 400;
+constexpr int ImageMaxH = 300;
 
 bool hasMoreHistory(const Store *st, Snowflake channelId)
 {
@@ -35,6 +40,48 @@ bool hasMoreHistory(const Store *st, Snowflake channelId)
 }
 
 int textLeft() { return Pad + Avatar + AvatarGap; }
+
+// shown inline when discord told us how big it is, everything else is a file row
+bool isImage(const Attachment &a)
+{
+    return a.contentType.startsWith(QLatin1String("image/")) && a.width > 0 && a.height > 0;
+}
+
+bool isSpoiler(const Attachment &a)
+{
+    return a.filename.startsWith(QLatin1String("SPOILER_"));
+}
+
+// fits in maxW x ImageMaxH, never scaled up
+QSize thumbSize(const Attachment &a, int maxW)
+{
+    const int w = qMin(maxW, ImageMaxW);
+    QSize s(a.width, a.height);
+    if (s.width() > w || s.height() > ImageMaxH)
+        s.scale(w, ImageMaxH, Qt::KeepAspectRatio);
+    return s.expandedTo(QSize(1, 1));
+}
+
+// the media proxy scales it down for us, so a huge photo arrives at thumbnail size
+QString thumbUrl(const Attachment &a, QSize size, qreal dpr)
+{
+    if (a.proxyUrl.isEmpty())
+        return a.url;
+    const QChar sep = a.proxyUrl.contains(QLatin1Char('?')) ? QLatin1Char('&') : QLatin1Char('?');
+    return a.proxyUrl + sep
+           + QStringLiteral("width=%1&height=%2").arg(qRound(size.width() * dpr)).arg(qRound(size.height() * dpr));
+}
+
+QString sizeText(qint64 bytes)
+{
+    return QLocale().formattedDataSize(bytes, 1, QLocale::DataSizeTraditionalFormat);
+}
+
+// only web links leave the app, whatever else a message manages to put in an href
+bool openable(const QString &url)
+{
+    return url.startsWith(QLatin1String("https://")) || url.startsWith(QLatin1String("http://"));
+}
 
 QString timeText(const QDateTime &ts)
 {
@@ -285,21 +332,38 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width) const
         y += h;
     }
 
+    for (const Attachment &a : m.attachments) {
+        y += 3;
+        if (isImage(a)) {
+            const QSize s = thumbSize(a, textW);
+            L.attachments << QRect(QPoint(textX, y), s);
+            y += s.height();
+        } else {
+            const int h = fm.height() + 8;
+            L.attachments << QRect(textX, y, qMin(EmbedMax, textW), h);
+            y += h;
+        }
+    }
+
     for (int i = 0; i < m.embeds.size(); ++i) {
         const Embed &e = m.embeds.at(i);
         const int ew = qMin(EmbedMax, textW);
         const int innerW = ew - 3 - EmbedPad * 2;
+        const int innerX = textX + 3 + EmbedPad;
+        y += 3;
         EmbedLayout el;
         el.desc = embedDoc(m.id, i, e, innerW);
         int h = EmbedPad;
         if (!e.provider.isEmpty())
             h += sfm.height() + 1;
-        if (!e.title.isEmpty())
+        if (!e.title.isEmpty()) {
+            el.title = QRect(innerX, y + h, innerW, fm.height());
             h += fm.height() + 1;
+        }
+        el.descPos = QPoint(innerX, y + h);
         if (el.desc)
             h += qCeil(el.desc->size().height());
         h += EmbedPad;
-        y += 3;
         el.rect = QRect(textX, y, ew, h);
         y += h;
         L.embeds << el;
@@ -326,6 +390,33 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width) const
     y += Bottom;
     L.height = y;
     return L;
+}
+
+QString MessageDelegate::urlAt(int row, int width, const QPoint &pos) const
+{
+    const Message &m = model->at(row);
+    const Layout L = layoutFor(row, width);
+    auto anchor = [&pos](QTextDocument *doc, QPoint topLeft) {
+        return doc ? doc->documentLayout()->anchorAt(pos - topLeft) : QString();
+    };
+
+    QString url;
+    if (L.body && L.bodyRect.contains(pos))
+        url = anchor(L.body, L.bodyRect.topLeft());
+    for (int i = 0; url.isEmpty() && i < L.attachments.size(); ++i)
+        if (L.attachments.at(i).contains(pos))
+            url = m.attachments.at(i).url;
+    for (int i = 0; url.isEmpty() && i < L.embeds.size(); ++i) {
+        const EmbedLayout &el = L.embeds.at(i);
+        if (!el.rect.contains(pos))
+            continue;
+        const Embed &e = m.embeds.at(i);
+        if (el.title.contains(pos) && pos.x() < el.title.left() + QFontMetrics(theme::chatFont()).horizontalAdvance(e.title) + 8)
+            url = e.url;
+        else
+            url = anchor(el.desc, el.descPos);
+    }
+    return openable(url) ? url : QString();
 }
 
 QSize MessageDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const
@@ -440,6 +531,44 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
         ctx.palette.setColor(QPalette::Text, c.text);
         L.body->documentLayout()->draw(p, ctx);
         p->restore();
+    }
+
+    const qreal dpr = p->device()->devicePixelRatio();
+    for (int i = 0; i < L.attachments.size(); ++i) {
+        const Attachment &a = m.attachments.at(i);
+        const QRect ar = L.attachments.at(i).translated(o);
+        if (isImage(a)) {
+            QPixmap pm;
+            if (!isSpoiler(a))
+                if (ImageCache *images = avatars::imageCache())
+                    pm = images->get(thumbUrl(a, ar.size(), dpr), ar.size(), dpr);
+            if (!pm.isNull()) {
+                p->drawPixmap(ar, pm);
+                continue;
+            }
+            // still loading, or hidden: a box the size it'll be
+            p->fillRect(ar, isSpoiler(a) ? c.sectionBg : c.embedBg);
+            p->setPen(c.border);
+            p->drawRect(ar.adjusted(0, 0, -1, -1));
+            if (isSpoiler(a)) {
+                p->setFont(theme::smallFont());
+                p->setPen(c.textDim);
+                p->drawText(ar, Qt::AlignCenter, tr("Spoiler, click to open"));
+            }
+            continue;
+        }
+        p->fillRect(ar, c.embedBg);
+        p->setPen(c.border);
+        p->drawRect(ar.adjusted(0, 0, -1, -1));
+        const QRect inner = ar.adjusted(6, 0, -6, 0);
+        const QString size = sizeText(a.size);
+        p->setFont(theme::smallFont());
+        p->setPen(c.textMuted);
+        p->drawText(inner, Qt::AlignRight | Qt::AlignVCenter, size);
+        const int nameW = inner.width() - QFontMetrics(theme::smallFont()).horizontalAdvance(size) - 8;
+        p->setFont(font);
+        p->setPen(c.link);
+        p->drawText(inner, Qt::AlignLeft | Qt::AlignVCenter, fm.elidedText(a.filename, Qt::ElideMiddle, nameW));
     }
 
     for (int i = 0; i < L.embeds.size(); ++i) {
@@ -643,6 +772,43 @@ void MessageView::contextMenuEvent(QContextMenuEvent *e)
     const QModelIndex index = indexAt(e->pos());
     if (index.isValid())
         emit messageMenuRequested(model->at(index.row()).id, e->globalPos());
+}
+
+QString MessageView::urlAt(const QPoint &viewportPos) const
+{
+    const QModelIndex index = indexAt(viewportPos);
+    if (!index.isValid())
+        return {};
+    const QRect r = visualRect(index);
+    return delegate->urlAt(index.row(), r.width(), viewportPos - r.topLeft());
+}
+
+void MessageView::mouseMoveEvent(QMouseEvent *e)
+{
+    const QString url = urlAt(e->position().toPoint());
+    viewport()->setCursor(url.isEmpty() ? Qt::ArrowCursor : Qt::PointingHandCursor);
+    viewport()->setToolTip(url);
+    QListView::mouseMoveEvent(e);
+}
+
+void MessageView::mousePressEvent(QMouseEvent *e)
+{
+    pressedUrl = e->button() == Qt::LeftButton ? urlAt(e->position().toPoint()) : QString();
+    QListView::mousePressEvent(e);
+}
+
+void MessageView::mouseReleaseEvent(QMouseEvent *e)
+{
+    const QString url = std::exchange(pressedUrl, QString());
+    if (e->button() == Qt::LeftButton && !url.isEmpty() && urlAt(e->position().toPoint()) == url)
+        QDesktopServices::openUrl(QUrl(url));
+    QListView::mouseReleaseEvent(e);
+}
+
+void MessageView::leaveEvent(QEvent *e)
+{
+    viewport()->unsetCursor();
+    QListView::leaveEvent(e);
 }
 
 void MessageView::resizeEvent(QResizeEvent *e)

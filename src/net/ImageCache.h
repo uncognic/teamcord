@@ -22,6 +22,8 @@ public:
     // the image scaled to size logical px for a screen with this pixel ratio. null while it
     // downloads (loaded() fires when it's ready) or if it couldn't be fetched
     QPixmap get(const QString &url, int size, qreal dpr);
+    // same, stretched to this size, so pass one with the image's aspect ratio
+    QPixmap get(const QString &url, QSize size, qreal dpr);
 
 signals:
     void loaded(const QString &url);

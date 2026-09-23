@@ -55,10 +55,14 @@ public:
     void clearCache();
     // drop one message's rendered text after it changed
     void forget(Snowflake messageId);
+    // the link, attachment or embed title under pos (relative to the row), or empty
+    QString urlAt(int row, int width, const QPoint &pos) const;
 
 private:
     struct EmbedLayout {
         QRect rect;
+        QRect title;
+        QPoint descPos;
         QTextDocument *desc = nullptr;
     };
     struct Layout {
@@ -72,6 +76,7 @@ private:
         QRect headerRect;
         QRect bodyRect;
         QTextDocument *body = nullptr;
+        QList<QRect> attachments; // an image thumbnail or a file row each
         QList<EmbedLayout> embeds;
         QList<QRect> reactions;
     };
@@ -114,8 +119,13 @@ signals:
 protected:
     void resizeEvent(QResizeEvent *e) override;
     void contextMenuEvent(QContextMenuEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
+    void leaveEvent(QEvent *e) override;
 
 private:
+    QString urlAt(const QPoint &viewportPos) const;
     bool atBottom() const;
     // re-lay out after a change, following new messages only if we were at the bottom
     void settle(bool stickToBottom);
@@ -127,6 +137,7 @@ private:
     MessageDelegate *delegate;
     QToolButton *loadMoreBtn;
     bool loadingOlder = false;
+    QString pressedUrl; // opens on release over the same thing
 };
 
 } // namespace tc

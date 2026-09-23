@@ -107,6 +107,7 @@ struct Attachment {
     Snowflake id = 0;
     QString filename;
     QString url;
+    QString proxyUrl;   // media.discordapp.net, resizes images on request
     QString contentType;
     qint64 size = 0;
     int width = 0;

@@ -51,6 +51,7 @@ Attachment attachment(const QJsonObject &o)
     a.id = id(o.value(QStringLiteral("id")));
     a.filename = o.value(QStringLiteral("filename")).toString();
     a.url = o.value(QStringLiteral("url")).toString();
+    a.proxyUrl = o.value(QStringLiteral("proxy_url")).toString();
     a.contentType = o.value(QStringLiteral("content_type")).toString();
     a.size = o.value(QStringLiteral("size")).toInteger();
     a.width = o.value(QStringLiteral("width")).toInt();
