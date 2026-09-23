@@ -176,7 +176,11 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         if (c && c->guildId == guildId)
             pane->refreshMembers();
     });
-    connect(client, &Client::presenceChanged, this, [this](Snowflake) { pane->refreshMembers(); });
+    connect(client, &Client::presenceChanged, this, [this](Snowflake userId) {
+        nav->updatePresence(userId);
+        pane->refreshMembers();
+    });
+    connect(client, &Client::voiceChanged, nav, &NavTree::updateVoice);
     connect(client, &Client::loginFailed, this, [this](const QString &reason) {
         if (tokenIsSaved) {
             tokens::clear();

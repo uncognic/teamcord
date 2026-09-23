@@ -772,6 +772,66 @@ void Client::handleMemberListUpdate(const QJsonObject &d)
     emit memberListChanged(guildId);
 }
 
+void Client::handleReadySupplemental(const QJsonObject &d)
+{
+    const QJsonObject presences = d.value(str("merged_presences")).toObject();
+    for (const QJsonValue &v : presences.value(str("friends")).toArray()) {
+        const QJsonObject p = v.toObject();
+        storePresence(json::id(p.value(str("user_id"))), p);
+    }
+
+    // guilds, merged_members and merged_presences.guilds line up by index
+    const QJsonArray guilds = d.value(str("guilds")).toArray();
+    const QJsonArray members = d.value(str("merged_members")).toArray();
+    const QJsonArray guildPresences = presences.value(str("guilds")).toArray();
+    for (int i = 0; i < guilds.size(); ++i) {
+        const QJsonObject g = guilds.at(i).toObject();
+        const Snowflake guildId = json::id(g.value(str("id")));
+        if (!store->guilds.contains(guildId))
+            continue;
+        for (const QJsonValue &m : members.at(i).toArray())
+            storeMember(guildId, m.toObject());
+        for (const QJsonValue &p : guildPresences.at(i).toArray())
+            storePresence(json::id(p.toObject().value(str("user_id"))), p.toObject());
+        for (const QJsonValue &vs : g.value(str("voice_states")).toArray())
+            handleVoiceState(guildId, vs.toObject(), false);
+    }
+    store->users[store->selfId].presence = Presence::Online;
+
+    // voice users sit in the tree, and the dm dots too: one rebuild for all of it
+    emit structureChanged();
+    emit presenceChanged(0);
+}
+
+void Client::handleVoiceState(Snowflake guildId, const QJsonObject &vs, bool announce)
+{
+    const Snowflake userId = json::id(vs.value(str("user_id")));
+    // gone from the channel: null, missing or (for a dm call) not a server channel of ours
+    const Snowflake channelId = json::id(vs.value(str("channel_id")));
+    auto g = store->guilds.constFind(guildId);
+    if (!userId || g == store->guilds.constEnd())
+        return;
+    storeMember(guildId, vs.value(str("member")).toObject());
+
+    // a user is in at most one voice channel
+    QList<Snowflake> changed;
+    for (Snowflake cid : g->channels) {
+        auto c = store->channels.find(cid);
+        if (c != store->channels.end() && cid != channelId && c->voiceUsers.removeAll(userId))
+            changed << cid;
+    }
+    if (channelId) {
+        auto c = store->channels.find(channelId);
+        if (c != store->channels.end() && c->guildId == guildId && !c->voiceUsers.contains(userId)) {
+            c->voiceUsers << userId;
+            changed << channelId;
+        }
+    }
+    if (announce)
+        for (Snowflake cid : std::as_const(changed))
+            emit voiceChanged(cid);
+}
+
 void Client::handlePresenceUpdate(const QJsonObject &d)
 {
     const Snowflake userId = json::id(d.value(str("user")).toObject().value(str("id")));
@@ -811,6 +871,10 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
 {
     if (type == QLatin1String("READY")) {
         handleReady(d);
+    } else if (type == QLatin1String("READY_SUPPLEMENTAL")) {
+        handleReadySupplemental(d);
+    } else if (type == QLatin1String("VOICE_STATE_UPDATE")) {
+        handleVoiceState(json::id(d.value(str("guild_id"))), d, true);
     } else if (type == QLatin1String("MESSAGE_CREATE")) {
         handleMessageCreate(d);
     } else if (type == QLatin1String("MESSAGE_UPDATE")) {

@@ -110,7 +110,12 @@ QTreeWidgetItem *NavTree::addChannel(QTreeWidgetItem *parent, const Channel &c)
     item->setData(0, MentionRole, c.mentions);
     item->setData(0, MutedRole, c.muted);
     item->setText(0, c.name);
+    addVoiceUsers(item, c);
+    return item;
+}
 
+void NavTree::addVoiceUsers(QTreeWidgetItem *item, const Channel &c)
+{
     for (Snowflake uid : c.voiceUsers) {
         auto *u = new QTreeWidgetItem(item);
         u->setData(0, KindRole, VoiceUser);
@@ -118,7 +123,42 @@ QTreeWidgetItem *NavTree::addChannel(QTreeWidgetItem *parent, const Channel &c)
         u->setText(0, store->nameIn(c.guildId, uid));
         u->setFlags(Qt::ItemIsEnabled);
     }
-    return item;
+}
+
+void NavTree::updateVoice(Snowflake channelId)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c)
+        return;
+    for (QTreeWidgetItemIterator it(this); *it; ++it) {
+        QTreeWidgetItem *item = *it;
+        if (item->data(0, KindRole).toInt() != VoiceChannel || item->data(0, IdRole).toULongLong() != channelId)
+            continue;
+        // stays as the user left it, a channel that was empty opens like after a rebuild
+        const bool open = item->childCount() ? item->isExpanded() : true;
+        qDeleteAll(item->takeChildren());
+        addVoiceUsers(item, *c);
+        item->setExpanded(open);
+        return;
+    }
+}
+
+void NavTree::updatePresence(Snowflake userId)
+{
+    QTreeWidgetItem *dms = topLevelItem(0);
+    if (!dms || dms->data(0, KindRole).toInt() != Section)
+        return;
+    for (int i = 0; i < dms->childCount(); ++i) {
+        QTreeWidgetItem *item = dms->child(i);
+        const Channel *c = store->channel(item->data(0, IdRole).toULongLong());
+        if (!c || c->kind != ChannelKind::Dm || c->recipients.isEmpty())
+            continue;
+        const Snowflake other = c->recipients.first();
+        if (userId && other != userId)
+            continue;
+        const User *u = store->user(other);
+        item->setData(0, PresenceRole, u ? int(u->presence) : -1);
+    }
 }
 
 QTreeWidgetItem *NavTree::makeServer(const Guild &g)

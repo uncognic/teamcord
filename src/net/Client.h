@@ -65,8 +65,10 @@ signals:
     void membersChanged(Snowflake guildId);
     // store->memberLists for this guild changed
     void memberListChanged(Snowflake guildId);
-    // someone went online, idle, offline or changed their status text
+    // someone went online, idle, offline or changed their status text. 0 when many did at once
     void presenceChanged(Snowflake userId);
+    // who's sitting in this voice channel changed
+    void voiceChanged(Snowflake channelId);
     // live changes to a channel's messages, only for channels whose history is loaded
     void messageAdded(Snowflake channelId, Snowflake messageId);
     void messageChanged(Snowflake channelId, Snowflake messageId);
@@ -101,6 +103,9 @@ private:
     void handleMembersChunk(const QJsonObject &d);
     void handleMemberListUpdate(const QJsonObject &d);
     void handlePresenceUpdate(const QJsonObject &d);
+    // presences, voice states and the members they mention, sent right after READY
+    void handleReadySupplemental(const QJsonObject &d);
+    void handleVoiceState(Snowflake guildId, const QJsonObject &vs, bool announce);
     void storePresence(Snowflake userId, const QJsonObject &presence);
     // the member sidebar for the channel on screen, if it's in a server
     void subscribeMembers(Snowflake channelId);
