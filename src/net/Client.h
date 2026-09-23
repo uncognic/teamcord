@@ -87,6 +87,17 @@ private:
     void storeUser(const QJsonObject &u);
     void storeMember(Snowflake guildId, const QJsonObject &m);
     void addGuild(const QJsonObject &g, const QJsonArray &selfMember);
+    // live changes to servers, channels, roles and our own membership
+    void handleGuildCreate(const QJsonObject &d);
+    void handleGuildUpdate(const QJsonObject &d);
+    void removeGuild(Snowflake guildId);
+    void handleChannelCreate(const QJsonObject &d);
+    void handleChannelUpdate(const QJsonObject &d);
+    void handleChannelDelete(const QJsonObject &d);
+    void handleRole(const QJsonObject &d, bool removed);
+    void handleMemberUpdate(const QJsonObject &d);
+    // read state, mute and voice users aren't in channel objects, carry them over
+    static void keepLocalState(Channel &fresh, const Channel &old);
     void applyGuildSettings(const QJsonObject &entry);
     // the user's settings protobuf, base64. partial updates only carry what changed
     void applySettingsProto(const QString &base64, bool partial);

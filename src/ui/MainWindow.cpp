@@ -123,7 +123,10 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         nav->rebuild();
         showState(this->client->state());
     });
-    connect(client, &Client::structureChanged, nav, &NavTree::rebuild);
+    connect(client, &Client::structureChanged, this, [this] {
+        nav->rebuild();
+        syncTabs();
+    });
     connect(client, &Client::historyLoaded, this, [this](Snowflake channelId) {
         if (pane->channelId() == channelId)
             pane->reloadMessages();
@@ -463,6 +466,41 @@ void MainWindow::openChannel(Snowflake channelId, bool newTab)
     setTab(cur, channelId);
     showInPane(channelId);
     nav->selectChannel(channelId);
+}
+
+void MainWindow::syncTabs()
+{
+    for (int i = tabs->count() - 1; i >= 0; --i) {
+        const Snowflake id = tabs->tabData(i).toULongLong();
+        if (store->channel(id)) {
+            setTab(i, id);
+        } else if (tabs->count() > 1) {
+            closeTab(i);
+        } else {
+            // the last tab went away with its channel, put something that exists in it
+            Snowflake fallback = store->dmOrder.value(0);
+            for (Snowflake gid : std::as_const(store->guildOrder)) {
+                if (fallback)
+                    break;
+                for (Snowflake cid : store->guilds.value(gid).channels) {
+                    const Channel *c = store->channel(cid);
+                    if (c && c->isText() && !c->hidden) {
+                        fallback = cid;
+                        break;
+                    }
+                }
+            }
+            if (fallback) {
+                setTab(i, fallback);
+                showInPane(fallback);
+                nav->selectChannel(fallback);
+            }
+        }
+    }
+    if (const Channel *c = store->channel(pane->channelId())) {
+        pane->refreshHeader();
+        nav->selectChannel(c->id);
+    }
 }
 
 void MainWindow::closeTab(int index)

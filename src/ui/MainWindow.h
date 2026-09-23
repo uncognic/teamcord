@@ -35,6 +35,8 @@ private:
     int tabFor(Snowflake channelId) const;
     void setTab(int index, Snowflake channelId);
     void closeTab(int index);
+    // after servers or channels changed: retitle tabs, drop ones whose channel is gone
+    void syncTabs();
     void showLogin(const QString &error);
     // put a channel in the pane and have the client load it
     void showInPane(Snowflake channelId);

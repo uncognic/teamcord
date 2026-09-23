@@ -276,6 +276,15 @@ void ChannelPane::showChannel(Snowflake channelId)
         cancelCompose();
     current = channelId;
     setTyping(store->typingNames(channelId));
+    if (!store->channel(channelId))
+        return;
+    refreshHeader();
+    messages->setChannel(channelId);
+}
+
+void ChannelPane::refreshHeader()
+{
+    const Snowflake channelId = current;
     const Channel *ch = store->channel(channelId);
     const auto &c = theme::colors();
     if (!ch)
@@ -304,7 +313,6 @@ void ChannelPane::showChannel(Snowflake channelId)
     slowmodeLabel->setText(ch->slowmode ? tr("Slowmode: %1s").arg(ch->slowmode) : QString());
     compose->setPlaceholderText(dm ? tr("Message %1").arg(store->channelTitle(channelId))
                                    : tr("Message #%1").arg(ch->name));
-    messages->setChannel(channelId);
 }
 
 void ChannelPane::startReply(Snowflake messageId)

@@ -51,6 +51,8 @@ public:
     explicit ChannelPane(const Store *store, QWidget *parent = nullptr);
 
     void showChannel(Snowflake channelId);
+    // name, topic, slowmode and so on changed for the channel on screen
+    void refreshHeader();
     Snowflake channelId() const { return current; }
     void reloadMessages();
     void refreshMessages();

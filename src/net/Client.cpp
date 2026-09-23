@@ -873,6 +873,29 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         handleReady(d);
     } else if (type == QLatin1String("READY_SUPPLEMENTAL")) {
         handleReadySupplemental(d);
+    } else if (type == QLatin1String("GUILD_CREATE")) {
+        handleGuildCreate(d);
+    } else if (type == QLatin1String("GUILD_UPDATE")) {
+        handleGuildUpdate(d);
+    } else if (type == QLatin1String("GUILD_DELETE")) {
+        // unavailable means an outage, the server comes back with a GUILD_CREATE
+        if (!d.value(str("unavailable")).toBool())
+            removeGuild(json::id(d.value(str("id"))));
+    } else if (type == QLatin1String("CHANNEL_CREATE")) {
+        handleChannelCreate(d);
+    } else if (type == QLatin1String("CHANNEL_UPDATE")) {
+        handleChannelUpdate(d);
+    } else if (type == QLatin1String("CHANNEL_DELETE")) {
+        handleChannelDelete(d);
+    } else if (type == QLatin1String("GUILD_ROLE_CREATE") || type == QLatin1String("GUILD_ROLE_UPDATE")) {
+        handleRole(d, false);
+    } else if (type == QLatin1String("GUILD_ROLE_DELETE")) {
+        handleRole(d, true);
+    } else if (type == QLatin1String("GUILD_MEMBER_UPDATE")) {
+        handleMemberUpdate(d);
+    } else if (type == QLatin1String("USER_GUILD_SETTINGS_UPDATE")) {
+        applyGuildSettings(d);
+        emit structureChanged();
     } else if (type == QLatin1String("VOICE_STATE_UPDATE")) {
         handleVoiceState(json::id(d.value(str("guild_id"))), d, true);
     } else if (type == QLatin1String("MESSAGE_CREATE")) {
@@ -1071,6 +1094,10 @@ void Client::applyGuildSettings(const QJsonObject &e)
     auto g = store->guilds.find(gid);
     if (gid && g != store->guilds.end())
         g->muted = muteActive(e);
+    // the entry lists every override, one that's gone means unmuted (null guild_id is the dms)
+    for (Channel &c : store->channels)
+        if (c.guildId == gid)
+            c.muted = false;
     for (const QJsonValue &v : e.value(str("channel_overrides")).toArray()) {
         const QJsonObject o = v.toObject();
         auto c = store->channels.find(json::id(o.value(str("channel_id"))));
@@ -1111,6 +1138,187 @@ quint64 Client::permissions(const Guild &g, const Channel &c) const
         if (o.type == 1 && o.id == store->selfId)
             perms = (perms & ~o.deny) | o.allow;
     return perms;
+}
+
+void Client::keepLocalState(Channel &fresh, const Channel &old)
+{
+    fresh.lastReadId = old.lastReadId;
+    fresh.unread = old.unread;
+    fresh.mentions = old.mentions;
+    fresh.muted = old.muted;
+    fresh.voiceUsers = old.voiceUsers;
+    if (!fresh.lastMessageId)
+        fresh.lastMessageId = old.lastMessageId;
+}
+
+void Client::handleGuildCreate(const QJsonObject &d)
+{
+    // joined, or back after an outage: either way the whole guild, channels and all
+    const Snowflake guildId = json::id(d.value(str("id")));
+    if (!guildId || d.value(str("unavailable")).toBool())
+        return;
+    QHash<Snowflake, Channel> old;
+    for (auto it = store->channels.begin(); it != store->channels.end();) {
+        if (it->guildId == guildId && it->kind != ChannelKind::Thread) {
+            old.insert(it.key(), it.value());
+            it = store->channels.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    const bool known = store->guilds.contains(guildId);
+    const bool muted = store->guilds.value(guildId).muted;
+
+    addGuild(d, {});
+    if (!store->guilds.contains(guildId))
+        return;
+    store->guilds[guildId].muted = muted;
+    for (Channel &c : store->channels) {
+        if (c.guildId != guildId)
+            continue;
+        if (old.contains(c.id))
+            keepLocalState(c, old.value(c.id));
+        else
+            c.lastReadId = c.lastMessageId; // no read state for a server we just joined, start out read
+    }
+    for (const QJsonValue &vs : d.value(str("voice_states")).toArray())
+        handleVoiceState(guildId, vs.toObject(), false);
+    layoutGuild(guildId);
+    if (!known)
+        orderGuilds();
+    emit structureChanged();
+}
+
+void Client::handleGuildUpdate(const QJsonObject &d)
+{
+    auto g = store->guilds.find(json::id(d.value(str("id"))));
+    if (g == store->guilds.end())
+        return;
+    if (d.contains(str("name")))
+        g->name = d.value(str("name")).toString();
+    if (d.contains(str("icon")))
+        g->icon = d.value(str("icon")).toString();
+    if (d.contains(str("owner_id")))
+        g->ownerId = json::id(d.value(str("owner_id")));
+    if (d.contains(str("roles"))) {
+        g->roles.clear();
+        for (const QJsonValue &r : d.value(str("roles")).toArray())
+            g->roles << json::role(r.toObject());
+    }
+    // the owner and roles decide what we can see
+    layoutGuild(g.key());
+    emit structureChanged();
+}
+
+void Client::removeGuild(Snowflake guildId)
+{
+    if (!store->guilds.remove(guildId))
+        return;
+    store->guildOrder.removeAll(guildId);
+    for (auto it = store->channels.begin(); it != store->channels.end();) {
+        if (it->guildId == guildId) {
+            store->messages.remove(it.key());
+            store->historyLoaded.remove(it.key());
+            store->historyComplete.remove(it.key());
+            it = store->channels.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    store->members.remove(guildId);
+    store->memberLists.remove(guildId);
+    subscribedChannel.remove(guildId);
+    memberListIds.remove(guildId);
+    requestedMembers.remove(guildId);
+    emit structureChanged();
+}
+
+void Client::handleChannelCreate(const QJsonObject &d)
+{
+    const Snowflake guildId = json::id(d.value(str("guild_id")));
+    if (guildId && !store->guilds.contains(guildId))
+        return;
+    Channel c = json::channel(d, guildId);
+    if (!c.id || c.kind == ChannelKind::Thread)
+        return;
+    if (const Channel *old = store->channel(c.id))
+        keepLocalState(c, *old); // a dm we closed and someone wrote in again
+    else
+        c.lastReadId = c.lastMessageId;
+    for (const QJsonValue &r : d.value(str("recipients")).toArray())
+        storeUser(r.toObject());
+    store->channels.insert(c.id, c);
+    if (guildId) {
+        layoutGuild(guildId);
+    } else {
+        store->dmOrder.removeAll(c.id);
+        store->dmOrder.prepend(c.id);
+    }
+    emit structureChanged();
+}
+
+void Client::handleChannelUpdate(const QJsonObject &d)
+{
+    const Snowflake id = json::id(d.value(str("id")));
+    auto it = store->channels.find(id);
+    if (it == store->channels.end() || it->kind == ChannelKind::Thread)
+        return;
+    Channel c = json::channel(d, it->guildId);
+    keepLocalState(c, it.value());
+    for (const QJsonValue &r : d.value(str("recipients")).toArray())
+        storeUser(r.toObject());
+    *it = c;
+    if (c.guildId)
+        layoutGuild(c.guildId); // moved, renamed, or its overwrites changed
+    emit structureChanged();
+}
+
+void Client::handleChannelDelete(const QJsonObject &d)
+{
+    const Snowflake id = json::id(d.value(str("id")));
+    const Channel *c = store->channel(id);
+    if (!c)
+        return;
+    const Snowflake guildId = c->guildId;
+    store->channels.remove(id);
+    store->messages.remove(id);
+    store->historyLoaded.remove(id);
+    store->historyComplete.remove(id);
+    store->dmOrder.removeAll(id);
+    if (guildId)
+        layoutGuild(guildId);
+    emit structureChanged();
+}
+
+void Client::handleRole(const QJsonObject &d, bool removed)
+{
+    const Snowflake guildId = json::id(d.value(str("guild_id")));
+    auto g = store->guilds.find(guildId);
+    if (g == store->guilds.end())
+        return;
+    const Snowflake roleId = removed ? json::id(d.value(str("role_id")))
+                                     : json::id(d.value(str("role")).toObject().value(str("id")));
+    g->roles.removeIf([roleId](const Role &r) { return r.id == roleId; });
+    if (!removed)
+        g->roles << json::role(d.value(str("role")).toObject());
+    // permissions, colors and the hoisted groups may all have moved
+    layoutGuild(guildId);
+    emit structureChanged();
+    emit membersChanged(guildId);
+}
+
+void Client::handleMemberUpdate(const QJsonObject &d)
+{
+    const Snowflake guildId = json::id(d.value(str("guild_id")));
+    if (!store->guilds.contains(guildId))
+        return;
+    storeMember(guildId, d);
+    // our own roles decide which channels we see
+    if (json::id(d.value(str("user")).toObject().value(str("id"))) == store->selfId) {
+        layoutGuild(guildId);
+        emit structureChanged();
+    }
+    emit membersChanged(guildId);
 }
 
 void Client::layoutGuild(Snowflake guildId)
