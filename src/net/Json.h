@@ -51,6 +51,8 @@ Channel channel(const QJsonObject &o, Snowflake guildId);
 Role role(const QJsonObject &o);
 Member member(const QJsonObject &o);
 Message message(const QJsonObject &o, Snowflake selfId);
+// the emoji part of a reaction, from the {id, name} object events and messages carry
+Reaction reactionEmoji(const QJsonObject &emoji);
 // MESSAGE_UPDATE sends partial objects, only touch what's there
 void applyMessageUpdate(Message &m, const QJsonObject &o, Snowflake selfId);
 

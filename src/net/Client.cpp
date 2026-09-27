@@ -392,6 +392,97 @@ void Client::deleteMessage(Snowflake channelId, Snowflake messageId)
     });
 }
 
+void Client::toggleReaction(Snowflake channelId, Snowflake messageId, int index)
+{
+    Message *m = store->messageMut(channelId, messageId);
+    if (!m || m->pending || !m->sendError.isEmpty() || index < 0 || index >= m->reactions.size())
+        return;
+    const Reaction r = m->reactions.at(index);
+    const bool add = !r.me;
+    // shown right away, the gateway's echo of it is then a no-op
+    applyReaction(*m, r, add ? 1 : -1, true, false);
+    emit messageChanged(channelId, messageId);
+
+    const QString key = QString::fromLatin1(
+        QUrl::toPercentEncoding(r.emojiId ? r.name + QLatin1Char(':') + QString::number(r.emojiId) : r.name, ":"));
+    const QString base = QStringLiteral("/channels/%1/messages/%2/reactions/").arg(channelId).arg(messageId) + key;
+    const quint64 mine = attempt;
+    auto done = [this, mine, channelId, messageId, r, add](const RestReply &reply) {
+        if (attempt != mine || reply.ok())
+            return;
+        // put it back how it was
+        if (Message *m = store->messageMut(channelId, messageId); m && applyReaction(*m, r, add ? -1 : 1, true, false))
+            emit messageChanged(channelId, messageId);
+        emit requestFailed(add ? tr("Couldn't add the reaction: %1").arg(reply.error)
+                               : tr("Couldn't remove the reaction: %1").arg(reply.error));
+    };
+    if (add)
+        rest.put(base + QStringLiteral("/%40me?location=Message&type=0"), {}, done);
+    else
+        rest.del(base + QStringLiteral("/0/%40me?location=Message&burst=false"), done);
+}
+
+bool Client::applyReaction(Message &m, const Reaction &emoji, int delta, bool mine, bool burst)
+{
+    for (qsizetype i = 0; i < m.reactions.size(); ++i) {
+        Reaction &r = m.reactions[i];
+        if (!r.sameEmoji(emoji))
+            continue;
+        if (mine && !burst) {
+            if (r.me == (delta > 0))
+                return false;
+            r.me = delta > 0;
+        }
+        r.count += delta;
+        if (r.count <= 0)
+            m.reactions.removeAt(i);
+        return true;
+    }
+    if (delta < 0)
+        return false;
+    Reaction r = emoji;
+    r.count = 1;
+    r.me = mine && !burst;
+    m.reactions << r;
+    return true;
+}
+
+void Client::handleReaction(const QString &type, const QJsonObject &d)
+{
+    const Snowflake channelId = json::id(d.value(str("channel_id")));
+    const Snowflake messageId = json::id(d.value(str("message_id")));
+    Message *m = store->messageMut(channelId, messageId);
+    if (!m)
+        return;
+    const Reaction emoji = json::reactionEmoji(d.value(str("emoji")).toObject());
+    const bool mine = json::id(d.value(str("user_id"))) == store->selfId;
+    const bool burst = d.value(str("burst")).toBool() || d.value(str("type")).toInt() == 1;
+
+    bool changed = false;
+    if (type == QLatin1String("MESSAGE_REACTION_ADD")) {
+        changed = applyReaction(*m, emoji, 1, mine, burst);
+    } else if (type == QLatin1String("MESSAGE_REACTION_REMOVE")) {
+        changed = applyReaction(*m, emoji, -1, mine, burst);
+    } else if (type == QLatin1String("MESSAGE_REACTION_ADD_MANY")) {
+        // busy messages get their reactions batched
+        for (const QJsonValue &v : d.value(str("reactions")).toArray()) {
+            const QJsonObject batch = v.toObject();
+            const Reaction e = json::reactionEmoji(batch.value(str("emoji")).toObject());
+            for (const QJsonValue &u : batch.value(str("users")).toArray())
+                changed |= applyReaction(*m, e, 1, json::id(u) == store->selfId, false);
+            for (const QJsonValue &u : batch.value(str("burst_users")).toArray())
+                changed |= applyReaction(*m, e, 1, json::id(u) == store->selfId, true);
+        }
+    } else if (type == QLatin1String("MESSAGE_REACTION_REMOVE_ALL")) {
+        changed = !m->reactions.isEmpty();
+        m->reactions.clear();
+    } else if (type == QLatin1String("MESSAGE_REACTION_REMOVE_EMOJI")) {
+        changed = m->reactions.removeIf([&emoji](const Reaction &r) { return r.sameEmoji(emoji); }) > 0;
+    }
+    if (changed)
+        emit messageChanged(channelId, messageId);
+}
+
 void Client::startedTyping(Snowflake channelId)
 {
     if (!store->selfId || !store->channel(channelId))
@@ -902,6 +993,8 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         handleMessageCreate(d);
     } else if (type == QLatin1String("MESSAGE_UPDATE")) {
         handleMessageUpdate(d);
+    } else if (type.startsWith(QLatin1String("MESSAGE_REACTION_"))) {
+        handleReaction(type, d);
     } else if (type == QLatin1String("MESSAGE_DELETE")) {
         handleMessageDelete(json::id(d.value(str("channel_id"))), json::id(d.value(str("id"))));
     } else if (type == QLatin1String("MESSAGE_DELETE_BULK")) {

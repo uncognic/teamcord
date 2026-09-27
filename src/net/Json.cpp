@@ -61,12 +61,7 @@ Attachment attachment(const QJsonObject &o)
 
 Reaction reaction(const QJsonObject &o)
 {
-    Reaction r;
-    const QJsonObject e = o.value(QStringLiteral("emoji")).toObject();
-    r.emojiId = id(e.value(QStringLiteral("id")));
-    r.emoji = e.value(QStringLiteral("name")).toString();
-    if (r.emojiId)
-        r.emoji = QLatin1Char(':') + r.emoji + QLatin1Char(':');
+    Reaction r = reactionEmoji(o.value(QStringLiteral("emoji")).toObject());
     r.count = o.value(QStringLiteral("count")).toInt();
     r.me = o.value(QStringLiteral("me")).toBool();
     return r;
@@ -272,6 +267,15 @@ Member member(const QJsonObject &o)
     for (const QJsonValue &v : o.value(QStringLiteral("roles")).toArray())
         m.roles << id(v);
     return m;
+}
+
+Reaction reactionEmoji(const QJsonObject &e)
+{
+    Reaction r;
+    r.emojiId = id(e.value(QStringLiteral("id")));
+    r.name = e.value(QStringLiteral("name")).toString();
+    r.emoji = r.emojiId ? QLatin1Char(':') + r.name + QLatin1Char(':') : r.name;
+    return r;
 }
 
 Message message(const QJsonObject &o, Snowflake selfId)

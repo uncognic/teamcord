@@ -31,6 +31,7 @@ public:
     void get(const QString &path, Callback cb = {});
     void post(const QString &path, const QByteArray &json, Callback cb = {});
     void patch(const QString &path, const QByteArray &json, Callback cb = {});
+    void put(const QString &path, const QByteArray &json, Callback cb = {});
     void del(const QString &path, Callback cb = {});
 
 private:

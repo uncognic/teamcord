@@ -89,10 +89,12 @@ struct Member {
 };
 
 struct Reaction {
-    QString emoji;    // unicode emoji or custom emoji name
+    QString emoji;    // what's shown: the unicode emoji, or :name: for a custom one
+    QString name;     // as discord names it, the unicode emoji itself or the custom name
     Snowflake emojiId = 0;
-    int count = 0;
-    bool me = false;
+    int count = 0;    // everyone's, super reactions included
+    bool me = false;  // we added a normal one
+    bool sameEmoji(const Reaction &o) const { return emojiId || o.emojiId ? emojiId == o.emojiId : name == o.name; }
 };
 
 struct Embed {

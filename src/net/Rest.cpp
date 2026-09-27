@@ -44,6 +44,11 @@ void Rest::patch(const QString &path, const QByteArray &json, Callback cb)
     send("PATCH", path, json, std::move(cb), 1);
 }
 
+void Rest::put(const QString &path, const QByteArray &json, Callback cb)
+{
+    send("PUT", path, json, std::move(cb), 1);
+}
+
 void Rest::del(const QString &path, Callback cb)
 {
     send("DELETE", path, {}, std::move(cb), 1);

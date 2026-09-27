@@ -135,6 +135,9 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         if (pane->channelId() == channelId)
             pane->messageView()->olderLoaded();
     });
+    connect(pane->messageView(), &MessageView::reactionClicked, this, [this](Snowflake messageId, int index) {
+        this->client->toggleReaction(pane->channelId(), messageId, index);
+    });
     connect(pane->messageView(), &MessageView::olderWanted, this,
             [this] { this->client->loadOlder(pane->channelId()); });
     connect(client, &Client::messageAdded, this, [this](Snowflake channelId, Snowflake id) {

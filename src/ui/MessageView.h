@@ -57,6 +57,8 @@ public:
     void forget(Snowflake messageId);
     // the link, attachment or embed title under pos (relative to the row), or empty
     QString urlAt(int row, int width, const QPoint &pos) const;
+    // the index of the reaction under pos, or -1
+    int reactionAt(int row, int width, const QPoint &pos) const;
 
 private:
     struct EmbedLayout {
@@ -113,6 +115,8 @@ public:
 
 signals:
     void messageMenuRequested(Snowflake messageId, const QPoint &globalPos);
+    // a reaction was clicked, to add ours or take it back
+    void reactionClicked(Snowflake messageId, int index);
     // load more was clicked
     void olderWanted();
 
@@ -126,6 +130,8 @@ protected:
 
 private:
     QString urlAt(const QPoint &viewportPos) const;
+    // what a click at pos would do: the message and reaction index, or -1
+    std::pair<Snowflake, int> reactionAt(const QPoint &viewportPos) const;
     bool atBottom() const;
     // re-lay out after a change, following new messages only if we were at the bottom
     void settle(bool stickToBottom);
@@ -138,6 +144,7 @@ private:
     QToolButton *loadMoreBtn;
     bool loadingOlder = false;
     QString pressedUrl; // opens on release over the same thing
+    std::pair<Snowflake, int> pressedReaction { 0, -1 };
 };
 
 } // namespace tc

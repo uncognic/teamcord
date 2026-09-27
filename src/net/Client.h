@@ -43,6 +43,8 @@ public:
     void resendMessage(Snowflake channelId, Snowflake messageId);
     // deletes on discord, or only here for one that never went through
     void deleteMessage(Snowflake channelId, Snowflake messageId);
+    // adds ours to the message's reaction at index, or takes it back if it's there
+    void toggleReaction(Snowflake channelId, Snowflake messageId, int index);
     // whether we may delete other people's messages in this channel
     bool canManageMessages(Snowflake channelId) const;
     // the user is typing here. tells discord, which shows it to others for a few seconds
@@ -124,6 +126,10 @@ private:
     // our own message came back: the greyed out copy with this nonce gives way to it
     void dropPending(Snowflake channelId, const QString &nonce);
     void handleMessageUpdate(const QJsonObject &d);
+    // one person's reaction more (delta 1) or less (-1). false if that changed nothing, like
+    // our own coming back over the gateway after we already showed it
+    bool applyReaction(Message &m, const Reaction &emoji, int delta, bool mine, bool burst);
+    void handleReaction(const QString &type, const QJsonObject &d);
     void handleMessageDelete(Snowflake channelId, Snowflake messageId);
     // whether we keep this channel's messages in memory
     bool tracksMessages(Snowflake channelId) const;

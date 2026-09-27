@@ -419,6 +419,15 @@ QString MessageDelegate::urlAt(int row, int width, const QPoint &pos) const
     return openable(url) ? url : QString();
 }
 
+int MessageDelegate::reactionAt(int row, int width, const QPoint &pos) const
+{
+    const Layout L = layoutFor(row, width);
+    for (int i = 0; i < L.reactions.size(); ++i)
+        if (L.reactions.at(i).contains(pos))
+            return i;
+    return -1;
+}
+
 QSize MessageDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const
 {
     return QSize(viewWidth(), layoutFor(index.row(), viewWidth()).height);
@@ -783,25 +792,49 @@ QString MessageView::urlAt(const QPoint &viewportPos) const
     return delegate->urlAt(index.row(), r.width(), viewportPos - r.topLeft());
 }
 
+std::pair<Snowflake, int> MessageView::reactionAt(const QPoint &viewportPos) const
+{
+    const QModelIndex index = indexAt(viewportPos);
+    if (!index.isValid())
+        return { 0, -1 };
+    const QRect r = visualRect(index);
+    const int i = delegate->reactionAt(index.row(), r.width(), viewportPos - r.topLeft());
+    return { i >= 0 ? model->at(index.row()).id : 0, i };
+}
+
 void MessageView::mouseMoveEvent(QMouseEvent *e)
 {
-    const QString url = urlAt(e->position().toPoint());
-    viewport()->setCursor(url.isEmpty() ? Qt::ArrowCursor : Qt::PointingHandCursor);
-    viewport()->setToolTip(url);
+    const QPoint pos = e->position().toPoint();
+    const QString url = urlAt(pos);
+    const auto [msgId, reaction] = reactionAt(pos);
+    QString tip = url;
+    const Message *m = reaction >= 0 ? model->store()->message(model->channelId(), msgId) : nullptr;
+    if (m && reaction < m->reactions.size()) {
+        const Reaction &r = m->reactions.at(reaction);
+        tip = r.me ? tr("%1, click to remove yours").arg(r.emoji) : tr("%1, click to add yours").arg(r.emoji);
+    }
+    viewport()->setCursor(url.isEmpty() && reaction < 0 ? Qt::ArrowCursor : Qt::PointingHandCursor);
+    viewport()->setToolTip(tip);
     QListView::mouseMoveEvent(e);
 }
 
 void MessageView::mousePressEvent(QMouseEvent *e)
 {
-    pressedUrl = e->button() == Qt::LeftButton ? urlAt(e->position().toPoint()) : QString();
+    const bool left = e->button() == Qt::LeftButton;
+    pressedUrl = left ? urlAt(e->position().toPoint()) : QString();
+    pressedReaction = left ? reactionAt(e->position().toPoint()) : std::pair<Snowflake, int> { 0, -1 };
     QListView::mousePressEvent(e);
 }
 
 void MessageView::mouseReleaseEvent(QMouseEvent *e)
 {
     const QString url = std::exchange(pressedUrl, QString());
-    if (e->button() == Qt::LeftButton && !url.isEmpty() && urlAt(e->position().toPoint()) == url)
+    const auto reaction = std::exchange(pressedReaction, { 0, -1 });
+    const bool left = e->button() == Qt::LeftButton;
+    if (left && !url.isEmpty() && urlAt(e->position().toPoint()) == url)
         QDesktopServices::openUrl(QUrl(url));
+    else if (left && reaction.second >= 0 && reactionAt(e->position().toPoint()) == reaction)
+        emit reactionClicked(reaction.first, reaction.second);
     QListView::mouseReleaseEvent(e);
 }
 
