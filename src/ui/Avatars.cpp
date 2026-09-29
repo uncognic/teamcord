@@ -103,6 +103,12 @@ QPixmap guild(const Store &store, Snowflake guildId, int size, qreal dpr)
     return letter(guildId, it->name, size, dpr);
 }
 
+QPixmap emoji(Snowflake emojiId, int size, qreal dpr)
+{
+    // animated ones come as their first frame in png
+    return fromCdn(QStringLiteral("/emojis/%1.png").arg(emojiId), size, dpr);
+}
+
 QPixmap dm(const Store &store, Snowflake channelId, int size, qreal dpr)
 {
     const Channel *c = store.channel(channelId);

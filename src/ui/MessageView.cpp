@@ -6,14 +6,17 @@
 #include "ui/Theme.h"
 
 #include <QAbstractTextDocumentLayout>
+#include <QApplication>
 #include <QContextMenuEvent>
 #include <QDesktopServices>
 #include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QRegularExpression>
 #include <QScrollBar>
 #include <QToolButton>
 #include <QTextDocument>
+#include <QUrlQuery>
 #include <QtMath>
 
 namespace tc {
@@ -31,6 +34,7 @@ constexpr int EmbedMax = 440;
 constexpr int EmbedPad = 5;
 constexpr int GroupMinutes = 7; // runs break after this long
 constexpr int LoadMoreSpace = 28; // above the oldest message while there's more history
+constexpr int ReactionEmoji = 16;
 constexpr int ImageMaxW = 400;
 constexpr int ImageMaxH = 300;
 
@@ -40,6 +44,34 @@ bool hasMoreHistory(const Store *st, Snowflake channelId)
 }
 
 int textLeft() { return Pad + Avatar + AvatarGap; }
+
+// custom emoji are <img src="emoji:ID?size=N">. they're looked up in the image cache on every
+// paint rather than kept, so one still downloading appears as soon as it arrives
+class EmojiDocument : public QTextDocument
+{
+protected:
+    QVariant loadResource(int type, const QUrl &name) override
+    {
+        if (type != QTextDocument::ImageResource || name.scheme() != QLatin1String("emoji"))
+            return QTextDocument::loadResource(type, name);
+        const int size = qBound(1, QUrlQuery(name).queryItemValue(QStringLiteral("size")).toInt(), 128);
+        const qreal dpr = qApp->devicePixelRatio();
+        QPixmap pm = avatars::emoji(name.path().toULongLong(), size, dpr);
+        if (pm.isNull()) {
+            pm = QPixmap(qRound(size * dpr), qRound(size * dpr));
+            pm.setDevicePixelRatio(dpr);
+            pm.fill(Qt::transparent);
+        }
+        return pm;
+    }
+};
+
+// in one line previews custom emoji are just their name
+QString plainEmoji(QString text)
+{
+    static const QRegularExpression re(QStringLiteral("<a?:(\\w+):\\d+>"));
+    return text.replace(re, QStringLiteral(":\\1:"));
+}
 
 // shown inline when discord told us how big it is, everything else is a file row
 bool isImage(const Attachment &a)
@@ -233,7 +265,7 @@ int MessageDelegate::viewWidth() const
 
 static QTextDocument *makeDoc(const QString &html, const QFont &font, int width)
 {
-    auto *doc = new QTextDocument;
+    auto *doc = new EmojiDocument;
     doc->setDefaultFont(font);
     doc->setDocumentMargin(0);
     doc->setDefaultStyleSheet(markdown::documentCss());
@@ -374,7 +406,8 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width) const
         const int rh = fm.height() + 2;
         int x = textX;
         for (const Reaction &r : m.reactions) {
-            const int w = fm.horizontalAdvance(r.emoji + QLatin1Char(' ') + QString::number(r.count)) + 10;
+            const QString count = QLatin1Char(' ') + QString::number(r.count);
+            const int w = (r.emojiId ? ReactionEmoji : fm.horizontalAdvance(r.emoji)) + fm.horizontalAdvance(count) + 10;
             if (x + w > textX + textW && x > textX) {
                 x = textX;
                 y += rh + 2;
@@ -489,7 +522,7 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
             QString preview = orig ? orig->content
                               : origAuthor ? m.replyContent
                                            : QStringLiteral("original message was deleted");
-            preview.replace(QLatin1Char('\n'), QLatin1Char(' '));
+            preview = plainEmoji(preview.replace(QLatin1Char('\n'), QLatin1Char(' ')));
 
             p->setFont(theme::smallFont());
             const QFontMetrics sfm(theme::smallFont());
@@ -622,7 +655,16 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
         p->setPen(rc.me ? c.link : c.sectionBg);
         p->drawRect(rr.adjusted(0, 0, -1, -1));
         p->setPen(c.text);
-        p->drawText(rr, Qt::AlignCenter, rc.emoji + QLatin1Char(' ') + QString::number(rc.count));
+        const QString count = QLatin1Char(' ') + QString::number(rc.count);
+        if (!rc.emojiId) {
+            p->drawText(rr, Qt::AlignCenter, rc.emoji + count);
+            continue;
+        }
+        const QRect img(rr.left() + 5, rr.top() + (rr.height() - ReactionEmoji) / 2, ReactionEmoji, ReactionEmoji);
+        const QPixmap pm = avatars::emoji(rc.emojiId, ReactionEmoji, dpr);
+        if (!pm.isNull())
+            p->drawPixmap(img, pm);
+        p->drawText(QRect(img.right() + 1, rr.top(), rr.right() - img.right(), rr.height()), Qt::AlignLeft | Qt::AlignVCenter, count);
     }
 
     p->restore();

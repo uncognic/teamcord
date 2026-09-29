@@ -83,6 +83,16 @@ QString toHtml(const QString &src, const UserResolver &resolveUser)
         return stash.put(QStringLiteral("<a href=\"%1\">%1</a>").arg(u));
     });
 
+    static const QRegularExpression onlyEmoji(QStringLiteral("^\\s*(?:<a?:\\w+:\\d+>\\s*){1,30}$"));
+    const int emojiSize = onlyEmoji.match(src).hasMatch() ? JumboEmoji : InlineEmoji;
+    static const QRegularExpression customEmoji(QStringLiteral("&lt;a?:(\\w+):(\\d+)&gt;"));
+    s = replaceAll(s, customEmoji, [&](const auto &m) {
+        return stash.put(QStringLiteral("<img src=\"emoji:%1?size=%2\" width=\"%2\" height=\"%2\" align=\"middle\" title=\":%3:\">")
+                             .arg(m.captured(2))
+                             .arg(emojiSize)
+                             .arg(m.captured(1)));
+    });
+
     static const QRegularExpression mention(QStringLiteral("&lt;@!?(\\d+)&gt;"));
     s = replaceAll(s, mention, [&](const auto &m) {
         const QString name = resolveUser ? resolveUser(m.captured(1).toULongLong()) : m.captured(1);

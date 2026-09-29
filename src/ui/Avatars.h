@@ -24,6 +24,9 @@ QPixmap guild(const Store &store, Snowflake guildId, int size, qreal dpr);
 // the other person's avatar for a 1:1 dm, the group icon for a group dm
 QPixmap dm(const Store &store, Snowflake channelId, int size, qreal dpr);
 
+// a custom emoji, null while it downloads
+QPixmap emoji(Snowflake emojiId, int size, qreal dpr);
+
 // colored square with an initial, shown while nothing better is available
 QPixmap letter(Snowflake id, const QString &name, int size, qreal dpr);
 
