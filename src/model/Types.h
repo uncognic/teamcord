@@ -116,6 +116,17 @@ struct Attachment {
     int height = 0;
 };
 
+// how someone sits in a voice channel
+struct VoiceState {
+    bool selfMute = false;
+    bool selfDeaf = false;
+    bool mute = false;   // by a moderator
+    bool deaf = false;
+    bool streaming = false;
+    bool video = false;
+    bool operator==(const VoiceState &) const = default;
+};
+
 // a file going up with a message we send
 struct OutgoingFile {
     QString filename;

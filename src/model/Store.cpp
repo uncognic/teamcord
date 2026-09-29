@@ -19,6 +19,7 @@ void Store::clear()
     members.clear();
     memberLists.clear();
     typing.clear();
+    voiceStates.clear();
 }
 
 const User *Store::user(Snowflake id) const

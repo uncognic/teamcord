@@ -536,9 +536,35 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
     case NavTree::VoiceUser: {
         p->drawPixmap(QRect(x, cy - 7, 14, 14), avatars::user(*store, id, 14, p->device()->devicePixelRatio()));
         x += 18;
+        // from the right: deafened or muted (red when a moderator did it), then live
+        int right = r.right() - 3;
+        const VoiceState vs = store->voiceStates.value(id);
+        const QColor iconColor = selected ? c.highlightText : c.textDim;
+        if (vs.deaf || vs.selfDeaf) {
+            p->drawPixmap(right - 12, cy - 6, icons::pixmap(QStringLiteral("headphones-off"), 12, vs.deaf ? c.dnd : iconColor));
+            right -= 15;
+        }
+        if (vs.mute || vs.selfMute) {
+            p->drawPixmap(right - 12, cy - 6, icons::pixmap(QStringLiteral("mic-off"), 12, vs.mute ? c.dnd : iconColor));
+            right -= 15;
+        }
+        if (vs.streaming) {
+            QFont tag = theme::smallFont();
+            tag.setBold(true);
+            tag.setPixelSize(9);
+            const QString live = QStringLiteral("LIVE");
+            const int w = QFontMetrics(tag).horizontalAdvance(live) + 6;
+            const QRect box(right - w, cy - 6, w, 12);
+            p->fillRect(box, c.dnd);
+            p->setFont(tag);
+            p->setPen(Qt::white);
+            p->drawText(box, Qt::AlignCenter, live);
+            right -= w + 3;
+        }
         p->setFont(font);
         p->setPen(c.text);
-        p->drawText(QRect(x, r.top(), r.right() - x, r.height()), Qt::AlignLeft | Qt::AlignVCenter, text);
+        p->drawText(QRect(x, r.top(), right - x, r.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                    fm.elidedText(text, Qt::ElideRight, right - x));
         break;
     }
     case NavTree::Dm: {

@@ -1104,12 +1104,33 @@ void Client::handleVoiceState(Snowflake guildId, const QJsonObject &vs, bool ann
         if (c != store->channels.end() && cid != channelId && c->voiceUsers.removeAll(userId))
             changed << cid;
     }
+    bool inChannel = false;
     if (channelId) {
         auto c = store->channels.find(channelId);
-        if (c != store->channels.end() && c->guildId == guildId && !c->voiceUsers.contains(userId)) {
-            c->voiceUsers << userId;
-            changed << channelId;
+        if (c != store->channels.end() && c->guildId == guildId) {
+            inChannel = true;
+            if (!c->voiceUsers.contains(userId)) {
+                c->voiceUsers << userId;
+                changed << channelId;
+            }
         }
+    }
+
+    // muting or going live changes their row, not who's there
+    if (inChannel) {
+        VoiceState s;
+        s.selfMute = vs.value(str("self_mute")).toBool();
+        s.selfDeaf = vs.value(str("self_deaf")).toBool();
+        s.mute = vs.value(str("mute")).toBool();
+        s.deaf = vs.value(str("deaf")).toBool();
+        s.streaming = vs.value(str("self_stream")).toBool();
+        s.video = vs.value(str("self_video")).toBool();
+        auto old = store->voiceStates.constFind(userId);
+        if ((old == store->voiceStates.constEnd() || *old != s) && !changed.contains(channelId))
+            changed << channelId;
+        store->voiceStates.insert(userId, s);
+    } else {
+        store->voiceStates.remove(userId);
     }
     if (announce)
         for (Snowflake cid : std::as_const(changed))

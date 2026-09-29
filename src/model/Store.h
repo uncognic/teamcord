@@ -42,6 +42,7 @@ public:
     QSet<Snowflake> historyLoaded;                       // channels whose recent history was fetched
     QSet<Snowflake> historyComplete;                     // channels scrolled back to the very first message
     QHash<Snowflake, QHash<Snowflake, Member>> members;  // per guild
+    QHash<Snowflake, VoiceState> voiceStates;            // per user in a server voice channel
     QHash<Snowflake, QList<MemberListRow>> memberLists;  // per guild, the list for the viewed channel
     QHash<Snowflake, QHash<Snowflake, qint64>> typing;   // channel -> user -> expiry (ms since epoch)
 
