@@ -73,6 +73,7 @@ private:
         bool group = false;
         bool day = false;
         QRect dayRect;
+        QRect startRect; // "this is the start of..." above the first message ever
         QRect replyRect;
         QRect avatarRect;
         QRect headerRect;

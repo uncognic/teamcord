@@ -38,6 +38,12 @@ constexpr int ReactionEmoji = 16;
 constexpr int ImageMaxW = 400;
 constexpr int ImageMaxH = 300;
 
+// the first message there is, nothing older to load
+bool atStart(const Store *st, Snowflake channelId)
+{
+    return channelId && st->historyComplete.contains(channelId);
+}
+
 bool hasMoreHistory(const Store *st, Snowflake channelId)
 {
     return channelId && st->historyLoaded.contains(channelId) && !st->historyComplete.contains(channelId);
@@ -335,8 +341,13 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width) const
     int y = 0;
 
     // room for the load more button, which the view puts there
-    if (row == 0 && hasMoreHistory(model->store(), model->channelId()))
+    if (row == 0 && hasMoreHistory(model->store(), model->channelId())) {
         y += LoadMoreSpace;
+    } else if (row == 0 && atStart(model->store(), model->channelId())) {
+        y += 10;
+        L.startRect = QRect(textLeft(), y, textW, fm.height() + 2 + sfm.height());
+        y = L.startRect.bottom() + 1 + 6;
+    }
 
     if (L.day) {
         y += 4;
@@ -483,6 +494,25 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
     p->save();
     p->setClipRect(r);
     p->fillRect(r, c.chatBg);
+
+    if (!L.startRect.isNull()) {
+        const QRect sr = L.startRect.translated(o);
+        const Channel *chan = st->channel(model->channelId());
+        const QString title = st->channelTitle(model->channelId());
+        const bool dm = chan && (chan->kind == ChannelKind::Dm || chan->kind == ChannelKind::GroupDm);
+        QFont big = theme::chatFont();
+        big.setBold(true);
+        p->setFont(big);
+        p->setPen(c.textBright);
+        p->drawText(QRect(sr.left(), sr.top(), sr.width(), QFontMetrics(big).height()), Qt::AlignLeft | Qt::AlignVCenter, title);
+        p->setFont(theme::smallFont());
+        p->setPen(c.textMuted);
+        const QFontMetrics sfm(theme::smallFont());
+        const QString line = dm ? tr("This is the start of your conversation with %1.").arg(title)
+                                : tr("This is the start of %1.").arg(title);
+        p->drawText(QRect(sr.left(), sr.bottom() + 1 - sfm.height(), sr.width(), sfm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                    sfm.elidedText(line, Qt::ElideRight, sr.width()));
+    }
 
     // day divider: thin rule with the date in the middle
     if (L.day) {
