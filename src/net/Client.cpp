@@ -167,6 +167,8 @@ void Client::login(const QString &token)
     memberListIds.clear();
     active = 0;
     lastAck.clear();
+    bulkAcks.clear();
+    bulkAckInFlight = false;
     lastTypingSent.clear();
     typingTimer.stop();
     rest.setToken(token);
@@ -192,6 +194,8 @@ void Client::logout()
     memberListIds.clear();
     active = 0;
     lastAck.clear();
+    bulkAcks.clear();
+    bulkAckInFlight = false;
     lastTypingSent.clear();
     typingTimer.stop();
 }
@@ -235,6 +239,57 @@ void Client::markRead(Snowflake channelId)
                 sendAck(channelId);
         });
     }
+}
+
+void Client::markAllRead(const QList<Snowflake> &channelIds)
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (Snowflake id : channelIds) {
+        auto c = store->channels.find(id);
+        if (c == store->channels.end() || !c->lastMessageId || (!c->hasUnread() && !c->mentions && !c->unread))
+            continue;
+        c->lastReadId = c->lastMessageId;
+        c->mentions = 0;
+        c->unread = 0;
+        lastAck.insert(id, now);
+        bulkAcks.append({ id, c->lastMessageId });
+        emit channelStateChanged(id);
+    }
+    if (!bulkAckInFlight)
+        sendBulkAcks();
+}
+
+void Client::sendBulkAcks()
+{
+    constexpr int PerRequest = 100;
+    constexpr int GapMs = 1000;
+    bulkAckInFlight = !bulkAcks.isEmpty();
+    if (!bulkAckInFlight)
+        return;
+
+    QList<json::Raw> states;
+    for (const auto &[channelId, messageId] : bulkAcks.mid(0, PerRequest))
+        states << json::object({ { "channel_id", json::idString(channelId) }, { "message_id", json::idString(messageId) },
+                                 { "read_state_type", 0 } });
+    bulkAcks.remove(0, states.size());
+
+    const quint64 mine = attempt;
+    rest.post(QStringLiteral("/read-states/ack-bulk"), json::object({ { "read_states", json::array(states) } }).text,
+              [this, mine](const RestReply &r) {
+                  if (attempt != mine)
+                      return;
+                  if (!r.ok()) {
+                      // shown as read here anyway, the next ack or a restart sorts it out
+                      bulkAcks.clear();
+                      bulkAckInFlight = false;
+                      emit requestFailed(tr("Couldn't mark as read: %1").arg(r.error));
+                      return;
+                  }
+                  QTimer::singleShot(GapMs, this, [this, mine] {
+                      if (attempt == mine)
+                          sendBulkAcks();
+                  });
+              });
 }
 
 void Client::sendAck(Snowflake channelId)

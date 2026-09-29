@@ -197,6 +197,7 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     });
 
     connect(nav, &NavTree::channelActivated, this, &MainWindow::openChannel);
+    connect(nav, &NavTree::markReadRequested, client, &Client::markAllRead);
     connect(tabs, &QTabBar::currentChanged, this, [this](int i) {
         if (i < 0)
             return;
@@ -242,7 +243,16 @@ void MainWindow::setupMenus()
     view->addAction(tr("&Reset Zoom"), QKeySequence(Qt::CTRL | Qt::Key_0));
 
     QMenu *server = mb->addMenu(tr("&Server"));
-    server->addAction(tr("Mark as &Read"));
+    serverReadAct = server->addAction(tr("Mark as &Read"), QKeySequence(Qt::SHIFT | Qt::Key_Escape), this, [this] {
+        const Channel *c = store->channel(pane->channelId());
+        if (c && c->guildId)
+            client->markAllRead(nav->guildChannels(c->guildId));
+    });
+    // only means something with a server channel open
+    connect(server, &QMenu::aboutToShow, this, [this] {
+        const Channel *c = store->channel(pane->channelId());
+        serverReadAct->setEnabled(c && c->guildId);
+    });
     server->addAction(tr("&Mute Server"));
     server->addAction(tr("&Notification Settings..."));
     server->addSeparator();

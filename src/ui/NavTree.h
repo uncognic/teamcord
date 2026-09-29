@@ -34,18 +34,24 @@ public:
     void updateVoice(Snowflake channelId);
     // the status dot of dms with this user, or of every dm for 0
     void updatePresence(Snowflake userId);
+    // the text channels the tree shows for a server, so the ones we can see
+    QList<Snowflake> guildChannels(Snowflake guildId) const;
 
 signals:
     void channelActivated(Snowflake channelId, bool newTab);
+    void markReadRequested(const QList<Snowflake> &channelIds);
 
 protected:
     void drawRow(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
     void mousePressEvent(QMouseEvent *e) override;
+    void contextMenuEvent(QContextMenuEvent *e) override;
 
 private:
     QTreeWidgetItem *addChannel(QTreeWidgetItem *parent, const Channel &c);
     void addVoiceUsers(QTreeWidgetItem *item, const Channel &c);
     QTreeWidgetItem *makeServer(const Guild &g);
+    // text channels and dms at or under item
+    static QList<Snowflake> channelsUnder(QTreeWidgetItem *item);
     // server, folder and section totals from what's under them
     void updateTotals(QTreeWidgetItem *item);
 

@@ -29,6 +29,8 @@ public:
     void openChannel(Snowflake channelId);
     // read up to the newest message, here and on discord
     void markRead(Snowflake channelId);
+    // a whole server, category or the dm list at once, in as few requests as discord allows
+    void markAllRead(const QList<Snowflake> &channelIds);
     // while the window isn't focused, new messages in the open channel count as unread
     void setWindowActive(bool active);
     bool isLoading(Snowflake channelId) const { return loading.contains(channelId); }
@@ -151,6 +153,9 @@ private:
     bool windowActive = true;
     QHash<Snowflake, qint64> lastAck; // msecs since epoch, per channel
     QSet<Snowflake> ackQueued;
+    QList<std::pair<Snowflake, Snowflake>> bulkAcks; // channel, message, waiting for their batch
+    bool bulkAckInFlight = false;
+    void sendBulkAcks();
     quint32 nonceSeq = 0;
     QHash<Snowflake, qint64> lastTypingSent; // msecs since epoch, per channel
     QTimer typingTimer;                      // runs while anyone is shown typing

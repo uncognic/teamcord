@@ -54,6 +54,7 @@ private:
     QAction *channelListAct = nullptr;
     QAction *memberListAct = nullptr;
     QAction *loginAct = nullptr;
+    QAction *serverReadAct = nullptr;
     QAction *logoutAct = nullptr;
     QLabel *statusLeft = nullptr;
     QLabel *statusRight = nullptr;

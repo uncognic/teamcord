@@ -5,6 +5,8 @@
 #include "ui/Icons.h"
 #include "ui/Theme.h"
 
+#include <QContextMenuEvent>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 
@@ -97,6 +99,56 @@ void NavTree::mousePressEvent(QMouseEvent *e)
         }
     }
     QTreeWidget::mousePressEvent(e);
+}
+
+QList<Snowflake> NavTree::channelsUnder(QTreeWidgetItem *item)
+{
+    QList<Snowflake> ids;
+    const int kind = item->data(0, KindRole).toInt();
+    if (kind == TextChannel || kind == Dm)
+        ids << item->data(0, IdRole).toULongLong();
+    for (int i = 0; i < item->childCount(); ++i)
+        ids << channelsUnder(item->child(i));
+    return ids;
+}
+
+QList<Snowflake> NavTree::guildChannels(Snowflake guildId) const
+{
+    for (QTreeWidgetItemIterator it(const_cast<NavTree *>(this)); *it; ++it)
+        if ((*it)->data(0, KindRole).toInt() == Server && (*it)->data(0, IdRole).toULongLong() == guildId)
+            return channelsUnder(*it);
+    return {};
+}
+
+void NavTree::contextMenuEvent(QContextMenuEvent *e)
+{
+    QTreeWidgetItem *item = itemAt(viewport()->mapFromGlobal(e->globalPos()));
+    if (!item)
+        return;
+    const int kind = item->data(0, KindRole).toInt();
+    if (kind == VoiceChannel || kind == VoiceUser)
+        return;
+    const Snowflake id = item->data(0, IdRole).toULongLong();
+    const QList<Snowflake> ids = channelsUnder(item);
+
+    QMenu menu(this);
+    if (kind == TextChannel || kind == Dm) {
+        menu.addAction(tr("&Open"), this, [this, id] { emit channelActivated(id, false); });
+        menu.addAction(tr("Open in New &Tab"), this, [this, id] { emit channelActivated(id, true); });
+        menu.addSeparator();
+    }
+    bool unread = false;
+    for (Snowflake cid : ids)
+        if (const Channel *c = store->channel(cid); c && (c->hasUnread() || c->mentions))
+            unread = true;
+    QAction *read = menu.addAction(tr("Mark as &Read"), this, [this, ids] { emit markReadRequested(ids); });
+    read->setEnabled(unread);
+    if (kind == Server || kind == Category || kind == Folder) {
+        menu.addSeparator();
+        menu.addAction(item->isExpanded() ? tr("&Collapse") : tr("&Expand"), this,
+                       [item] { item->setExpanded(!item->isExpanded()); });
+    }
+    menu.exec(e->globalPos());
 }
 
 QTreeWidgetItem *NavTree::addChannel(QTreeWidgetItem *parent, const Channel &c)
