@@ -116,6 +116,15 @@ struct Attachment {
     int height = 0;
 };
 
+// a file going up with a message we send
+struct OutgoingFile {
+    QString filename;
+    QString path;     // read when it's sent, or
+    QByteArray data;  // a pasted image, already in memory
+    QString mimeType;
+    qint64 size = 0;
+};
+
 struct Message {
     Snowflake id = 0;
     Snowflake channelId = 0;

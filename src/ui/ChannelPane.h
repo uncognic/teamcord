@@ -6,6 +6,7 @@
 #include <QWidget>
 
 class QFrame;
+class QMimeData;
 class QLabel;
 class QLineEdit;
 class QSplitter;
@@ -26,6 +27,8 @@ public:
     QSize sizeHint() const override;
     // while replying or editing, esc cancels that instead of marking the channel read
     void setCancellable(bool on) { cancellable = on; }
+    // files are waiting, so enter sends even with nothing typed
+    void setSendEmpty(bool on) { sendEmpty = on; }
 
 signals:
     void submitted(const QString &text);
@@ -34,14 +37,19 @@ signals:
     void editLastRequested();
     // a key press changed the text (and left some)
     void typed();
+    // files or an image pasted or dropped in, instead of text
+    void filesAdded(const QList<OutgoingFile> &files);
 
 protected:
     bool event(QEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
+    bool canInsertFromMimeData(const QMimeData *source) const override;
+    void insertFromMimeData(const QMimeData *source) override;
 
 private:
     void fitHeight();
     bool cancellable = false;
+    bool sendEmpty = false;
 };
 
 class ChannelPane : public QWidget
@@ -67,15 +75,24 @@ public:
     void startReply(Snowflake messageId);
     void startEdit(Snowflake messageId);
     void cancelCompose();
+    // goes with the next message sent, up to discord's ten
+    void addFiles(const QList<OutgoingFile> &files);
 
 signals:
-    void sendRequested(Snowflake channelId, const QString &text, Snowflake replyTo, bool mentionReplied);
+    void sendRequested(Snowflake channelId, const QString &text, Snowflake replyTo, bool mentionReplied,
+                       const QList<OutgoingFile> &files);
     void editRequested(Snowflake channelId, Snowflake messageId, const QString &text);
     // the user is writing a new message here, not editing one
     void typingStarted(Snowflake channelId);
     void memberListToggled(bool visible);
 
+protected:
+    void dragEnterEvent(QDragEnterEvent *e) override;
+    void dropEvent(QDropEvent *e) override;
+
 private:
+    void refreshFiles();
+
     const Store *store;
     Snowflake current = 0;
 
@@ -97,6 +114,8 @@ private:
     QLabel *modeLabel;
     QToolButton *mentionBtn;
     ComposeEdit *compose;
+    QFrame *filesBar;
+    QList<OutgoingFile> staged;
 
     QTimer *membersTimer;
 

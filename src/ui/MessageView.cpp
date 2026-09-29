@@ -282,7 +282,8 @@ static QTextDocument *makeDoc(const QString &html, const QFont &font, int width)
 
 QTextDocument *MessageDelegate::bodyDoc(const Message &m, Snowflake guildId, int width) const
 {
-    if (m.content.isEmpty())
+    const bool uploading = m.pending && !m.attachments.isEmpty();
+    if (m.content.isEmpty() && m.sendError.isEmpty() && !uploading)
         return nullptr;
     if (QTextDocument *doc = docs.value(m.id)) {
         if (doc->textWidth() != width)
@@ -295,6 +296,8 @@ QTextDocument *MessageDelegate::bodyDoc(const Message &m, Snowflake guildId, int
     QString html = markdown::toHtml(m.content, [st, guildId](Snowflake id) { return st->nameIn(guildId, id); });
     if (m.edited)
         html += QStringLiteral(" <span style=\"color:%1;font-size:8pt\">(edited)</span>").arg(c.textMuted.name());
+    if (uploading)
+        html += QStringLiteral(" <span style=\"color:%1;font-size:8pt\">(uploading...)</span>").arg(c.textMuted.name());
     if (!m.sendError.isEmpty())
         html += QStringLiteral(" <span style=\"color:%1;font-size:8pt\">(not sent: %2)</span>")
                     .arg(c.dnd.name(), m.sendError.toHtmlEscaped());

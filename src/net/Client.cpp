@@ -1,10 +1,12 @@
 #include "net/Client.h"
 
+#include "net/Http.h"
 #include "net/Identity.h"
 #include "net/Json.h"
 #include "net/Protobuf.h"
 
 #include <QDateTime>
+#include <QFile>
 #include <QJsonObject>
 #include <QPointer>
 #include <QTimeZone>
@@ -169,6 +171,7 @@ void Client::login(const QString &token)
     lastAck.clear();
     bulkAcks.clear();
     bulkAckInFlight = false;
+    outgoingFiles.clear();
     lastTypingSent.clear();
     typingTimer.stop();
     rest.setToken(token);
@@ -196,6 +199,7 @@ void Client::logout()
     lastAck.clear();
     bulkAcks.clear();
     bulkAckInFlight = false;
+    outgoingFiles.clear();
     lastTypingSent.clear();
     typingTimer.stop();
 }
@@ -319,12 +323,11 @@ void Client::handleAck(const QJsonObject &d)
     emit channelStateChanged(c->id);
 }
 
-void Client::sendMessage(Snowflake channelId, const QString &text, Snowflake replyTo, bool mentionReplied)
+void Client::sendMessage(Snowflake channelId, const QString &text, Snowflake replyTo, bool mentionReplied,
+                         const QList<OutgoingFile> &files)
 {
-    const Channel *c = store->channel(channelId);
-    if (!c || text.isEmpty())
+    if (!store->channel(channelId) || (text.isEmpty() && files.isEmpty()))
         return;
-    const Snowflake guildId = c->guildId;
 
     const Snowflake localId = snowflakeNow(nonceSeq++);
     const QString nonce = QString::number(localId);
@@ -348,10 +351,31 @@ void Client::sendMessage(Snowflake channelId, const QString &text, Snowflake rep
                 m.replyContent = orig->content;
             }
         }
+        // shown as file rows until discord's copy with the real links replaces it
+        for (const OutgoingFile &f : files) {
+            Attachment a;
+            a.filename = f.filename;
+            a.size = f.size;
+            a.contentType = f.mimeType;
+            m.attachments << a;
+        }
         store->messages[channelId] << m;
         emit messageAdded(channelId, localId);
     }
 
+    if (files.isEmpty()) {
+        postMessage(channelId, localId, nonce, text, replyTo, mentionReplied, {});
+    } else {
+        outgoingFiles.insert(localId, files);
+        uploadAndSend(channelId, localId, nonce, text, replyTo, mentionReplied, files);
+    }
+}
+
+void Client::postMessage(Snowflake channelId, Snowflake localId, const QString &nonce, const QString &text, Snowflake replyTo,
+                         bool mentionReplied, const QByteArray &attachments)
+{
+    const Channel *c = store->channel(channelId);
+    const Snowflake guildId = c ? c->guildId : 0;
     const quint64 mine = attempt;
     QList<json::Field> fields { { "mobile_network_type", "unknown" },
                                 { "content", text },
@@ -369,6 +393,8 @@ void Client::sendMessage(Snowflake channelId, const QString &text, Snowflake rep
                                     json::object({ { "parse", json::array({ "users", "roles", "everyone" }) },
                                                    { "replied_user", false } }) };
     }
+    if (!attachments.isEmpty())
+        fields << json::Field { "attachments", json::Raw::verbatim(attachments) };
     fields << json::Field { "flags", 0 };
     const QByteArray body = json::object(fields).text;
     rest.post(QStringLiteral("/channels/%1/messages").arg(channelId), body,
@@ -376,16 +402,126 @@ void Client::sendMessage(Snowflake channelId, const QString &text, Snowflake rep
                   if (attempt != mine)
                       return;
                   if (r.ok()) {
+                      outgoingFiles.remove(localId);
                       // usually the gateway was faster, this is a no-op then
                       handleMessageCreate(r.json.object());
                       return;
                   }
-                  Message *m = store->messageMut(channelId, localId);
-                  if (!m || !m->pending)
+                  failSend(channelId, localId, r.error);
+              });
+}
+
+void Client::failSend(Snowflake channelId, Snowflake localId, const QString &error)
+{
+    Message *m = store->messageMut(channelId, localId);
+    if (!m || !m->pending) {
+        // nowhere to show it or resend from
+        outgoingFiles.remove(localId);
+        return;
+    }
+    m->pending = false;
+    m->sendError = error;
+    emit messageChanged(channelId, localId);
+}
+
+void Client::uploadAndSend(Snowflake channelId, Snowflake localId, const QString &nonce, const QString &text, Snowflake replyTo,
+                           bool mentionReplied, const QList<OutgoingFile> &files)
+{
+    // read everything up front, a file that's gone fails before anything is sent
+    QList<QByteArray> data;
+    for (const OutgoingFile &f : files) {
+        if (!f.data.isEmpty()) {
+            data << f.data;
+            continue;
+        }
+        QFile file(f.path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            failSend(channelId, localId, tr("couldn't read %1").arg(f.filename));
+            return;
+        }
+        data << file.readAll();
+    }
+
+    QList<json::Raw> wanted;
+    for (qsizetype i = 0; i < files.size(); ++i)
+        wanted << json::object({ { "filename", files.at(i).filename }, { "file_size", qint64(data.at(i).size()) },
+                                { "id", QString::number(i) }, { "is_clip", false } });
+    const quint64 mine = attempt;
+    rest.post(QStringLiteral("/channels/%1/attachments").arg(channelId), json::object({ { "files", json::array(wanted) } }).text,
+              [=, this](const RestReply &r) {
+                  if (attempt != mine)
                       return;
-                  m->pending = false;
-                  m->sendError = r.error;
-                  emit messageChanged(channelId, localId);
+                  if (!r.ok()) {
+                      failSend(channelId, localId, r.error);
+                      return;
+                  }
+                  struct Upload {
+                      qsizetype left = 0;
+                      QString error;
+                      QStringList names; // where discord put each one
+                      QList<bool> done;
+                  };
+                  auto up = std::make_shared<Upload>();
+                  up->left = files.size();
+                  up->names.resize(files.size());
+                  up->done.resize(files.size());
+                  QStringList urls(files.size());
+                  for (const QJsonValue &v : r.json.object().value(str("attachments")).toArray()) {
+                      const QJsonObject s = v.toObject();
+                      const qsizetype i = s.value(str("id")).toVariant().toLongLong();
+                      if (i < 0 || i >= files.size())
+                          continue;
+                      urls[i] = s.value(str("upload_url")).toString();
+                      up->names[i] = s.value(str("upload_filename")).toString();
+                  }
+                  if (urls.contains(QString())) {
+                      failSend(channelId, localId, tr("discord didn't say where to upload"));
+                      return;
+                  }
+
+                  const Identity &id = Identity::instance();
+                  for (qsizetype i = 0; i < files.size(); ++i) {
+                      HttpRequest req;
+                      req.method = "PUT";
+                      req.url = urls.at(i).toUtf8();
+                      req.body = data.at(i);
+                      req.timeoutMs = 30 * 60 * 1000; // big files on slow links
+                      req.headers = {
+                          "User-Agent: " + id.userAgent().toUtf8(),
+                          "Content-Type: "
+                              + (files.at(i).mimeType.isEmpty() ? QByteArray("application/octet-stream") : files.at(i).mimeType.toUtf8()),
+                          "Accept: */*",
+                          "Origin: https://discord.com",
+                          "Sec-Fetch-Site: cross-site",
+                          "Sec-Fetch-Mode: cors",
+                          "Sec-Fetch-Dest: empty",
+                          "Referer: https://discord.com/",
+                          "Accept-Language: " + id.acceptLanguage().toUtf8(),
+                      };
+                      rest.http()->send(std::move(req), [=, this](const HttpResponse &resp) {
+                          if (attempt != mine)
+                              return;
+                          const bool ok = resp.error.isEmpty() && resp.status >= 200 && resp.status < 300;
+                          up->done[i] = ok;
+                          if (!ok && up->error.isEmpty())
+                              up->error = resp.error.isEmpty() ? tr("upload failed (HTTP %1)").arg(resp.status) : resp.error;
+                          if (--up->left > 0)
+                              return;
+                          if (!up->error.isEmpty()) {
+                              // the ones that made it would sit there unused
+                              for (qsizetype j = 0; j < files.size(); ++j)
+                                  if (up->done.at(j))
+                                      rest.del(QStringLiteral("/attachments/") + up->names.at(j));
+                              failSend(channelId, localId, up->error);
+                              return;
+                          }
+                          QList<json::Raw> uploaded;
+                          for (qsizetype j = 0; j < files.size(); ++j)
+                              uploaded << json::object({ { "id", QString::number(j) }, { "filename", files.at(j).filename },
+                                                         { "uploaded_filename", up->names.at(j) } });
+                          postMessage(channelId, localId, nonce, text, replyTo, mentionReplied, json::array(uploaded).text);
+                      });
+                  }
               });
 }
 
@@ -397,8 +533,9 @@ void Client::resendMessage(Snowflake channelId, Snowflake messageId)
     const QString text = m->content;
     const Snowflake replyTo = m->replyTo;
     const bool ping = m->replyPing;
+    const QList<OutgoingFile> files = outgoingFiles.take(messageId);
     handleMessageDelete(channelId, messageId);
-    sendMessage(channelId, text, replyTo, ping);
+    sendMessage(channelId, text, replyTo, ping, files);
 }
 
 void Client::editMessage(Snowflake channelId, Snowflake messageId, const QString &text)
@@ -435,6 +572,7 @@ void Client::deleteMessage(Snowflake channelId, Snowflake messageId)
         if (m->pending)
             return; // in flight, nothing to take back yet
         if (!m->sendError.isEmpty()) {
+            outgoingFiles.remove(messageId);
             handleMessageDelete(channelId, messageId);
             return;
         }

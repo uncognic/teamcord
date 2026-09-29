@@ -6,8 +6,17 @@
 #include "ui/Theme.h"
 
 #include <QAction>
+#include <QBuffer>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QKeyEvent>
+#include <QLocale>
+#include <QMimeData>
+#include <QMimeDatabase>
 #include <QLabel>
 #include <QLineEdit>
 #include <QScrollBar>
@@ -35,6 +44,43 @@ QToolButton *toolButton(const QString &icon, const QString &tip, QWidget *parent
 } // namespace
 
 // ---- compose ----
+
+namespace {
+
+constexpr int MaxFiles = 10; // per message, discord's limit
+
+bool hasLocalFiles(const QMimeData *md)
+{
+    for (const QUrl &u : md->urls())
+        if (u.isLocalFile())
+            return true;
+    return false;
+}
+
+// files from a drop or paste. a copied image only counts when there's no text with it,
+// office puts a picture of the text next to the text itself
+QList<OutgoingFile> filesFrom(const QMimeData *md)
+{
+    QList<OutgoingFile> files;
+    static const QMimeDatabase mimes;
+    for (const QUrl &u : md->urls()) {
+        const QFileInfo fi(u.toLocalFile());
+        if (!u.isLocalFile() || !fi.isFile())
+            continue;
+        files << OutgoingFile { fi.fileName(), fi.absoluteFilePath(), {}, mimes.mimeTypeForFile(fi).name(), fi.size() };
+    }
+    if (files.isEmpty() && md->hasImage() && !md->hasText()) {
+        const QImage img = qvariant_cast<QImage>(md->imageData());
+        QByteArray png;
+        QBuffer buf(&png);
+        buf.open(QIODevice::WriteOnly);
+        if (!img.isNull() && img.save(&buf, "PNG"))
+            files << OutgoingFile { QStringLiteral("image.png"), {}, png, QStringLiteral("image/png"), png.size() };
+    }
+    return files;
+}
+
+} // namespace
 
 ComposeEdit::ComposeEdit(QWidget *parent)
     : QPlainTextEdit(parent)
@@ -77,7 +123,7 @@ void ComposeEdit::keyPressEvent(QKeyEvent *e)
 {
     if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !(e->modifiers() & Qt::ShiftModifier)) {
         const QString text = toPlainText().trimmed();
-        if (!text.isEmpty()) {
+        if (!text.isEmpty() || sendEmpty) {
             // cleared first, a finished edit puts the earlier draft back
             clear();
             emit submitted(text);
@@ -97,6 +143,20 @@ void ComposeEdit::keyPressEvent(QKeyEvent *e)
     const QString after = toPlainText();
     if (after != before && !after.isEmpty())
         emit typed();
+}
+
+bool ComposeEdit::canInsertFromMimeData(const QMimeData *source) const
+{
+    return hasLocalFiles(source) || source->hasImage() || QPlainTextEdit::canInsertFromMimeData(source);
+}
+
+void ComposeEdit::insertFromMimeData(const QMimeData *source)
+{
+    const QList<OutgoingFile> files = filesFrom(source);
+    if (files.isEmpty())
+        QPlainTextEdit::insertFromMimeData(source);
+    else
+        emit filesAdded(files);
 }
 
 // ---- pane ----
@@ -219,6 +279,18 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
             [this](bool on) { mentionBtn->setText(on ? tr("@ On") : tr("@ Off")); });
     connect(cancelBtn, &QToolButton::clicked, this, &ChannelPane::cancelCompose);
 
+    // files waiting to go with the next message, each one a button that takes it off
+    filesBar = new QFrame(bottom);
+    filesBar->setObjectName(QStringLiteral("composeFiles"));
+    filesBar->setStyleSheet(QStringLiteral("#composeFiles { background: %1; border: 1px solid %2; }"
+                                           "#composeFiles QToolButton { color: %3; padding: 0 2px; }")
+                                .arg(c.sidebar.name(), c.border.name(), c.text.name()));
+    auto *fl = new QHBoxLayout(filesBar);
+    fl->setContentsMargins(2, 0, 2, 0);
+    fl->setSpacing(2);
+    filesBar->hide();
+    bl->addWidget(filesBar);
+
     auto *composeRow = new QHBoxLayout;
     composeRow->setSpacing(2);
     auto *attach = toolButton(QStringLiteral("clip"), tr("Upload a file"), bottom);
@@ -233,12 +305,27 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     connect(compose, &ComposeEdit::submitted, this, [this](const QString &text) {
         if (!current)
             return;
-        if (editing)
+        if (editing) {
             emit editRequested(current, editing, text);
-        else
-            emit sendRequested(current, text, replyingTo, mentionBtn->isChecked());
+        } else {
+            emit sendRequested(current, text, replyingTo, mentionBtn->isChecked(), staged);
+            staged.clear();
+            refreshFiles();
+        }
         cancelCompose();
     });
+    connect(compose, &ComposeEdit::filesAdded, this, &ChannelPane::addFiles);
+    connect(attach, &QToolButton::clicked, this, [this] {
+        const QStringList paths = QFileDialog::getOpenFileNames(this, tr("Upload Files"));
+        static const QMimeDatabase mimes;
+        QList<OutgoingFile> files;
+        for (const QString &p : paths) {
+            const QFileInfo fi(p);
+            files << OutgoingFile { fi.fileName(), fi.absoluteFilePath(), {}, mimes.mimeTypeForFile(fi).name(), fi.size() };
+        }
+        addFiles(files);
+    });
+    setAcceptDrops(true);
     connect(compose, &ComposeEdit::cancelled, this, &ChannelPane::cancelCompose);
     connect(compose, &ComposeEdit::typed, this, [this] {
         if (current && !editing)
@@ -270,10 +357,66 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     });
 }
 
+void ChannelPane::addFiles(const QList<OutgoingFile> &files)
+{
+    if (!current || files.isEmpty())
+        return;
+    for (const OutgoingFile &f : files)
+        if (staged.size() < MaxFiles)
+            staged << f;
+    refreshFiles();
+    compose->setFocus();
+}
+
+void ChannelPane::refreshFiles()
+{
+    QLayout *fl = filesBar->layout();
+    while (QLayoutItem *item = fl->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    for (qsizetype i = 0; i < staged.size(); ++i) {
+        const OutgoingFile &f = staged.at(i);
+        auto *b = new QToolButton(filesBar);
+        b->setFont(theme::smallFont());
+        b->setAutoRaise(true);
+        b->setIcon(icons::get(QStringLiteral("close")));
+        b->setIconSize(QSize(8, 8));
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        b->setText(QStringLiteral("%1 (%2)").arg(f.filename, QLocale().formattedDataSize(f.size, 1, QLocale::DataSizeTraditionalFormat)));
+        b->setToolTip(tr("Don't send %1").arg(f.filename));
+        connect(b, &QToolButton::clicked, this, [this, i] {
+            if (i < staged.size())
+                staged.removeAt(i);
+            refreshFiles();
+        });
+        fl->addWidget(b);
+    }
+    static_cast<QHBoxLayout *>(fl)->addStretch(1);
+    filesBar->setVisible(!staged.isEmpty());
+    compose->setSendEmpty(!staged.isEmpty());
+}
+
+void ChannelPane::dragEnterEvent(QDragEnterEvent *e)
+{
+    if (current && (hasLocalFiles(e->mimeData()) || e->mimeData()->hasImage()))
+        e->acceptProposedAction();
+}
+
+void ChannelPane::dropEvent(QDropEvent *e)
+{
+    addFiles(filesFrom(e->mimeData()));
+    e->acceptProposedAction();
+}
+
 void ChannelPane::showChannel(Snowflake channelId)
 {
-    if (channelId != current)
+    if (channelId != current) {
         cancelCompose();
+        // they were picked for the other channel
+        staged.clear();
+        refreshFiles();
+    }
     current = channelId;
     setTyping(store->typingNames(channelId));
     if (!store->channel(channelId))

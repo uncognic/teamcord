@@ -38,7 +38,8 @@ public:
     void loadOlder(Snowflake channelId);
     // posts as us. it shows at once, greyed out until discord confirms it
     // replyTo makes it a reply, mentionReplied pings that message's author
-    void sendMessage(Snowflake channelId, const QString &text, Snowflake replyTo = 0, bool mentionReplied = true);
+    void sendMessage(Snowflake channelId, const QString &text, Snowflake replyTo = 0, bool mentionReplied = true,
+                     const QList<OutgoingFile> &files = {});
     // shows the new text at once, puts the old one back if discord refuses
     void editMessage(Snowflake channelId, Snowflake messageId, const QString &text);
     // tries a refused message again
@@ -127,6 +128,15 @@ private:
     void handleMessageCreate(const QJsonObject &d);
     // our own message came back: the greyed out copy with this nonce gives way to it
     void dropPending(Snowflake channelId, const QString &nonce);
+    // the message itself, attachments (a json array) already uploaded if there are any
+    void postMessage(Snowflake channelId, Snowflake localId, const QString &nonce, const QString &text, Snowflake replyTo,
+                     bool mentionReplied, const QByteArray &attachments);
+    // files up to discord's storage first, then the message that points at them
+    void uploadAndSend(Snowflake channelId, Snowflake localId, const QString &nonce, const QString &text, Snowflake replyTo,
+                       bool mentionReplied, const QList<OutgoingFile> &files);
+    // our message in flight didn't make it, it stays with the reason
+    void failSend(Snowflake channelId, Snowflake localId, const QString &error);
+    QHash<Snowflake, QList<OutgoingFile>> outgoingFiles; // by local id, kept until sent so a failed one can go again
     void handleMessageUpdate(const QJsonObject &d);
     // one person's reaction more (delta 1) or less (-1). false if that changed nothing, like
     // our own coming back over the gateway after we already showed it
