@@ -121,6 +121,8 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
             unsavedToken.clear();
         }
         nav->rebuild();
+        // after a reconnect: servers or channels may be gone, tabs follow
+        syncTabs();
         showState(this->client->state());
     });
     connect(client, &Client::structureChanged, this, [this] {

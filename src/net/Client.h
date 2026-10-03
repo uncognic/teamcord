@@ -166,6 +166,8 @@ private:
     quint64 attempt = 0; // a logout or new login drops the pending start of an older one
     QSet<Snowflake> loading;
     QSet<Snowflake> loadingOlder;
+    // bumped by every READY. a history page asked for before one describes a store that's gone
+    quint64 session = 0;
     Snowflake active = 0; // the channel on screen
     bool windowActive = true;
     QHash<Snowflake, qint64> lastAck; // msecs since epoch, per channel

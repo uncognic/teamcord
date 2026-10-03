@@ -871,10 +871,11 @@ void Client::fetchHistory(Snowflake channelId)
         return;
     loading.insert(channelId);
     const quint64 mine = attempt;
+    const quint64 ourSession = session;
     const QString path = QStringLiteral("/channels/%1/messages?limit=%2").arg(channelId).arg(HistoryPage);
-    rest.get(path, [this, channelId, mine](const RestReply &r) {
-        // logged out or into another account since, this belongs to the old session
-        if (attempt != mine)
+    rest.get(path, [this, channelId, mine, ourSession](const RestReply &r) {
+        // logged out or into another account since, or a new session started and asked again
+        if (attempt != mine || session != ourSession)
             return;
         loading.remove(channelId);
         if (!r.ok())
@@ -937,10 +938,12 @@ void Client::loadOlder(Snowflake channelId)
 
     loadingOlder.insert(channelId);
     const quint64 mine = attempt;
+    const quint64 ourSession = session;
     const QString path =
         QStringLiteral("/channels/%1/messages?before=%2&limit=%3").arg(channelId).arg(before).arg(HistoryPage);
-    rest.get(path, [this, channelId, before, mine](const RestReply &r) {
-        if (attempt != mine)
+    rest.get(path, [this, channelId, before, mine, ourSession](const RestReply &r) {
+        // a new session cleared the list this page would go in front of, and answered the view
+        if (attempt != mine || session != ourSession)
             return;
         loadingOlder.remove(channelId);
         if (!r.ok()) {
@@ -1318,6 +1321,10 @@ void Client::storeMember(Snowflake guildId, const QJsonObject &m)
 void Client::handleReady(const QJsonObject &d)
 {
     store->clear();
+    // pages still in flight belong to the store that was just cleared
+    ++session;
+    loading.clear();
+    const QSet<Snowflake> olderPending = std::exchange(loadingOlder, {});
     const QJsonObject self = d.value(str("user")).toObject();
     storeUser(self);
     store->selfId = json::id(self.value(str("id")));
@@ -1381,7 +1388,15 @@ void Client::handleReady(const QJsonObject &d)
     memberListIds.clear();
     if (active)
         subscribeMembers(active);
+    // a new session after one that couldn't resume: the messages we had went with the old
+    // store, and more may have come in meanwhile. the channel on screen loads again, others
+    // do when they're opened
+    if (active && store->channels.contains(active))
+        fetchHistory(active);
     emit ready();
+    // their load more buttons stop waiting
+    for (Snowflake id : olderPending)
+        emit olderLoaded(id);
 }
 
 void Client::applySettingsProto(const QString &base64, bool partial)
