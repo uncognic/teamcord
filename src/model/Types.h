@@ -71,6 +71,13 @@ struct Role {
     quint64 permissions = 0;
 };
 
+struct GuildEmoji {
+    Snowflake id = 0;
+    QString name;
+    bool animated = false;
+    bool available = true; // false when the server lost the boost level that allowed it
+};
+
 struct Guild {
     Snowflake id = 0;
     QString name;
@@ -78,6 +85,7 @@ struct Guild {
     Snowflake ownerId = 0;
     QList<Snowflake> channels; // display order, categories included
     QList<Role> roles;
+    QList<GuildEmoji> emojis;
     int memberCount = 0;
     bool muted = false;
 };

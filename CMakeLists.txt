@@ -15,7 +15,8 @@ target_include_directories(teamcord PRIVATE src)
 qt_add_resources(teamcord "ui"
     PREFIX "/ui"
     BASE resources
-    FILES resources/arrow-down.svg resources/arrow-up.svg resources/check.svg resources/radio.svg)
+    FILES resources/arrow-down.svg resources/arrow-up.svg resources/check.svg resources/radio.svg
+          resources/emoji.txt)
 target_link_libraries(teamcord PRIVATE Qt6::Widgets Qt6::Svg Qt6::Network Qt6::WebSockets)
 
 if(MSVC)

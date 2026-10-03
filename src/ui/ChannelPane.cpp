@@ -1,5 +1,6 @@
 #include "ui/ChannelPane.h"
 
+#include "ui/EmojiPicker.h"
 #include "ui/Icons.h"
 #include "ui/MemberList.h"
 #include "ui/MessageView.h"
@@ -320,6 +321,17 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
         cancelCompose();
     });
     connect(compose, &ComposeEdit::filesAdded, this, &ChannelPane::addFiles);
+    connect(emoji, &QToolButton::clicked, this, [this, emoji] {
+        const Channel *ch = this->store->channel(current);
+        if (!ch)
+            return;
+        auto *picker = new EmojiPicker(this->store, ch->guildId, this);
+        connect(picker, &EmojiPicker::picked, this, [this](const Reaction &, const QString &markup) {
+            compose->insertPlainText(markup);
+            compose->setFocus();
+        });
+        picker->popup(emoji->mapToGlobal(QPoint(emoji->width(), 0)));
+    });
     connect(attach, &QToolButton::clicked, this, [this] {
         const QStringList paths = QFileDialog::getOpenFileNames(this, tr("Upload Files"));
         static const QMimeDatabase mimes;

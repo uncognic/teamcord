@@ -3,6 +3,7 @@
 #include "model/Store.h"
 #include "net/Client.h"
 #include "ui/ChannelPane.h"
+#include "ui/EmojiPicker.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -10,6 +11,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
+#include <QTimer>
 
 namespace tc::messagemenu {
 
@@ -54,6 +56,18 @@ void show(Client *client, const Store *store, ChannelPane *pane, Snowflake messa
         menu.addAction(tr("Reply"), [=] { pane->startReply(messageId); });
         if (m.authorId == store->selfId)
             menu.addAction(tr("Edit Message"), [=] { pane->startEdit(messageId); });
+        menu.addAction(tr("Add Reaction..."), [=] {
+            if (!owner)
+                return;
+            // after the menu is gone, a popup opened while it closes gets closed along with it
+            QTimer::singleShot(0, owner, [=] {
+                auto *picker = new EmojiPicker(store, guildId, owner);
+                QObject::connect(picker, &EmojiPicker::picked, client, [=](const Reaction &emoji, const QString &) {
+                    client->addReaction(channelId, messageId, emoji);
+                });
+                picker->popup(globalPos);
+            });
+        });
         menu.addSeparator();
     }
 

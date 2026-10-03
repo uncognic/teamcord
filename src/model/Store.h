@@ -32,6 +32,7 @@ public:
     using QObject::QObject;
 
     Snowflake selfId = 0;
+    bool selfPremium = false; // nitro: custom emoji from any server, animated ones too
     QHash<Snowflake, User> users;
     QHash<Snowflake, Guild> guilds;
     QList<Snowflake> guildOrder;     // sidebar order, folders flattened

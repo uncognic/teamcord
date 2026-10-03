@@ -50,6 +50,8 @@ public:
     void deleteMessage(Snowflake channelId, Snowflake messageId);
     // adds ours to the message's reaction at index, or takes it back if it's there
     void toggleReaction(Snowflake channelId, Snowflake messageId, int index);
+    // reacts with this emoji, nothing if we already did
+    void addReaction(Snowflake channelId, Snowflake messageId, const Reaction &emoji);
     // whether we may delete other people's messages in this channel
     bool canManageMessages(Snowflake channelId) const;
     // the user is typing here. tells discord, which shows it to others for a few seconds
@@ -143,6 +145,9 @@ private:
     // one person's reaction more (delta 1) or less (-1). false if that changed nothing, like
     // our own coming back over the gateway after we already showed it
     bool applyReaction(Message &m, const Reaction &emoji, int delta, bool mine, bool burst);
+    // ours on or off: shown at once, sent, put back if discord says no
+    void setReaction(Snowflake channelId, Snowflake messageId, const Reaction &emoji, bool add);
+    void readGuildEmojis(Guild &guild, const QJsonArray &emojis);
     void handleReaction(const QString &type, const QJsonObject &d);
     void handleMessageDelete(Snowflake channelId, Snowflake messageId);
     // whether we keep this channel's messages in memory

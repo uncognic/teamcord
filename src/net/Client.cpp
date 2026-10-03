@@ -589,11 +589,29 @@ void Client::deleteMessage(Snowflake channelId, Snowflake messageId)
 
 void Client::toggleReaction(Snowflake channelId, Snowflake messageId, int index)
 {
-    Message *m = store->messageMut(channelId, messageId);
-    if (!m || m->pending || !m->sendError.isEmpty() || index < 0 || index >= m->reactions.size())
+    const Message *m = store->message(channelId, messageId);
+    if (!m || index < 0 || index >= m->reactions.size())
         return;
     const Reaction r = m->reactions.at(index);
-    const bool add = !r.me;
+    setReaction(channelId, messageId, r, !r.me);
+}
+
+void Client::addReaction(Snowflake channelId, Snowflake messageId, const Reaction &emoji)
+{
+    const Message *m = store->message(channelId, messageId);
+    if (!m)
+        return;
+    for (const Reaction &r : m->reactions)
+        if (r.sameEmoji(emoji) && r.me)
+            return;
+    setReaction(channelId, messageId, emoji, true);
+}
+
+void Client::setReaction(Snowflake channelId, Snowflake messageId, const Reaction &r, bool add)
+{
+    Message *m = store->messageMut(channelId, messageId);
+    if (!m || m->pending || !m->sendError.isEmpty() || r.name.isEmpty())
+        return;
     // shown right away, the gateway's echo of it is then a no-op
     applyReaction(*m, r, add ? 1 : -1, true, false);
     emit messageChanged(channelId, messageId);
@@ -1207,6 +1225,10 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         handleReadySupplemental(d);
     } else if (type == QLatin1String("GUILD_CREATE")) {
         handleGuildCreate(d);
+    } else if (type == QLatin1String("GUILD_EMOJIS_UPDATE")) {
+        auto g = store->guilds.find(json::id(d.value(str("guild_id"))));
+        if (g != store->guilds.end())
+            readGuildEmojis(*g, d.value(str("emojis")).toArray());
     } else if (type == QLatin1String("GUILD_UPDATE")) {
         handleGuildUpdate(d);
     } else if (type == QLatin1String("GUILD_DELETE")) {
@@ -1299,6 +1321,7 @@ void Client::handleReady(const QJsonObject &d)
     const QJsonObject self = d.value(str("user")).toObject();
     storeUser(self);
     store->selfId = json::id(self.value(str("id")));
+    store->selfPremium = self.value(str("premium_type")).toInt() > 0;
     store->users[store->selfId].presence = Presence::Online;
 
     // everyone READY mentions, listed once and referred to by id elsewhere
@@ -1409,6 +1432,7 @@ void Client::addGuild(const QJsonObject &g, const QJsonArray &selfMember)
     guild.memberCount = g.value(str("member_count")).toInt();
     for (const QJsonValue &r : g.value(str("roles")).toArray())
         guild.roles << json::role(r.toObject());
+    readGuildEmojis(guild, g.value(str("emojis")).toArray());
     store->guilds.insert(guild.id, guild);
     if (!store->guildOrder.contains(guild.id))
         store->guildOrder << guild.id;
@@ -1421,6 +1445,21 @@ void Client::addGuild(const QJsonObject &g, const QJsonArray &selfMember)
         storeMember(guild.id, m.toObject());
     for (const QJsonValue &m : g.value(str("members")).toArray())
         storeMember(guild.id, m.toObject());
+}
+
+void Client::readGuildEmojis(Guild &guild, const QJsonArray &emojis)
+{
+    guild.emojis.clear();
+    for (const QJsonValue &v : emojis) {
+        const QJsonObject o = v.toObject();
+        GuildEmoji e;
+        e.id = json::id(o.value(str("id")));
+        e.name = o.value(str("name")).toString();
+        e.animated = o.value(str("animated")).toBool();
+        e.available = o.value(str("available")).toBool(true);
+        if (e.id && !e.name.isEmpty())
+            guild.emojis << e;
+    }
 }
 
 void Client::applyGuildSettings(const QJsonObject &e)

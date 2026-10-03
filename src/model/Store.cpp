@@ -7,6 +7,7 @@ namespace tc {
 void Store::clear()
 {
     selfId = 0;
+    selfPremium = false;
     users.clear();
     guilds.clear();
     guildOrder.clear();
