@@ -2,29 +2,43 @@
 
 #include "model/Store.h"
 
-#include <QListWidget>
+#include <QListView>
 #include <QStyledItemDelegate>
+
+class QTimer;
 
 namespace tc {
 
-// one line per member, grouped by hoisted role like the official client but much denser
-class MemberList : public QListWidget
+class MemberModel;
+
+// one line per member, grouped by hoisted role like the official client but much denser.
+// big servers have more people than discord sends at once: rows not sent yet are placeholders,
+// and scrolling to them asks for them
+class MemberList : public QListView
 {
     Q_OBJECT
 public:
-    enum Roles { HeaderRole = Qt::UserRole + 1, IdRole, ColorRole, PresenceRole, ActivityRole };
+    enum Roles { HeaderRole = Qt::UserRole + 1, IdRole, ColorRole, PresenceRole, ActivityRole, PlaceholderRole };
 
     explicit MemberList(const Store *store, QWidget *parent = nullptr);
     void showGuild(Snowflake guildId);
     void showRecipients(Snowflake channelId);
 
+signals:
+    // these rows are on screen, discord should send them if it hasn't
+    void rowsWanted(int first, int last);
+
+protected:
+    void resizeEvent(QResizeEvent *e) override;
+
 private:
-    void addHeader(const QString &title, int count);
-    void addMember(Snowflake guildId, Snowflake userId);
     // before discord's list arrives: whoever we know, bucketed the same way
     void showKnownMembers(Snowflake guildId);
+    void visibleRowsMoved();
 
     const Store *store;
+    MemberModel *listModel;
+    QTimer *rowsTimer;
 };
 
 class MemberDelegate : public QStyledItemDelegate

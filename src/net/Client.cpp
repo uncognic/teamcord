@@ -166,6 +166,7 @@ void Client::login(const QString &token)
     loadingOlder.clear();
     requestedMembers.clear();
     subscribedChannel.clear();
+    subscribedRows.clear();
     memberListIds.clear();
     active = 0;
     lastAck.clear();
@@ -194,6 +195,7 @@ void Client::logout()
     loadingOlder.clear();
     requestedMembers.clear();
     subscribedChannel.clear();
+    subscribedRows.clear();
     memberListIds.clear();
     active = 0;
     lastAck.clear();
@@ -953,7 +955,24 @@ void Client::subscribeMembers(Snowflake channelId)
     if (!c || !c->guildId || subscribedChannel.value(c->guildId) == channelId)
         return;
     subscribedChannel.insert(c->guildId, channelId);
+    subscribedRows.insert(c->guildId, { { 0, 99 } });
     gateway.subscribeChannel(c->guildId, channelId);
+}
+
+void Client::requestMemberRows(Snowflake channelId, int first, int last)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || !c->guildId || subscribedChannel.value(c->guildId) != channelId || first < 0 || last < first)
+        return;
+    // like the web client: the top hundred always, plus the hundreds on screen, three at most
+    QList<std::pair<int, int>> ranges { { 0, 99 } };
+    for (int chunk = first / 100; chunk <= last / 100 && ranges.size() < 3; ++chunk)
+        if (chunk > 0)
+            ranges.append({ chunk * 100, chunk * 100 + 99 });
+    if (ranges == subscribedRows.value(c->guildId))
+        return;
+    subscribedRows.insert(c->guildId, ranges);
+    gateway.subscribeChannel(c->guildId, channelId, ranges);
 }
 
 void Client::storePresence(Snowflake userId, const QJsonObject &p)
@@ -1043,12 +1062,20 @@ void Client::handleMemberListUpdate(const QJsonObject &d)
         }
     }
 
-    // headers carry the full counts, also for groups whose rows we don't have
+    // headers carry the full counts, also for groups whose rows we don't have. every group
+    // with people in it is a header plus its people, which is how long the whole list is
     QHash<QString, int> counts;
-    for (const QJsonValue &v : d.value(str("groups")).toArray()) {
+    int total = 0;
+    const QJsonArray groups = d.value(str("groups")).toArray();
+    for (const QJsonValue &v : groups) {
         const QJsonObject g = v.toObject();
-        counts.insert(g.value(str("id")).toString(), g.value(str("count")).toInt());
+        const int count = g.value(str("count")).toInt();
+        counts.insert(g.value(str("id")).toString(), count);
+        if (count > 0)
+            total += count + 1;
     }
+    if (!groups.isEmpty())
+        rows.resize(total);
     for (MemberListRow &row : rows)
         if (row.group && counts.contains(row.groupId))
             row.count = counts.value(row.groupId);
@@ -1327,6 +1354,7 @@ void Client::handleReady(const QJsonObject &d)
 
     // a new session follows nothing yet
     subscribedChannel.clear();
+    subscribedRows.clear();
     memberListIds.clear();
     if (active)
         subscribeMembers(active);
@@ -1535,6 +1563,7 @@ void Client::removeGuild(Snowflake guildId)
     store->members.remove(guildId);
     store->memberLists.remove(guildId);
     subscribedChannel.remove(guildId);
+    subscribedRows.remove(guildId);
     memberListIds.remove(guildId);
     requestedMembers.remove(guildId);
     emit structureChanged();

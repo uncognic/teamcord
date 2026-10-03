@@ -223,6 +223,11 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     messages = new MessageView(store, split);
     members = new MemberList(store, split);
     members->setMinimumWidth(120);
+    connect(members, &MemberList::rowsWanted, this, [this](int first, int last) {
+        const Channel *ch = this->store->channel(current);
+        if (ch && !ch->isDm())
+            emit memberRowsWanted(current, first, last);
+    });
     split->addWidget(messages);
     split->addWidget(members);
     split->setStretchFactor(0, 1);

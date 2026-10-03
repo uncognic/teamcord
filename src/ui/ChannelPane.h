@@ -85,6 +85,8 @@ signals:
     // the user is writing a new message here, not editing one
     void typingStarted(Snowflake channelId);
     void memberListToggled(bool visible);
+    // the member list shows these rows of the channel's list
+    void memberRowsWanted(Snowflake channelId, int first, int last);
 
 protected:
     void dragEnterEvent(QDragEnterEvent *e) override;

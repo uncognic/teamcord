@@ -273,9 +273,12 @@ void Gateway::updatePresence(const QString &status)
     sendOp(PresenceUpdate, presence(status).text);
 }
 
-void Gateway::subscribeChannel(Snowflake guildId, Snowflake channelId)
+void Gateway::subscribeChannel(Snowflake guildId, Snowflake channelId, const QList<std::pair<int, int>> &ranges)
 {
-    const json::Raw firstRows = json::array({ json::array({ 0, 99 }) });
+    QList<json::Raw> chunks;
+    for (const auto &[first, last] : ranges)
+        chunks << json::array({ first, last });
+    const json::Raw firstRows = json::array(chunks);
     const QByteArray cid = json::idString(channelId).toUtf8();
     const json::Raw guild = json::object({ { "typing", true },
                                            { "threads", true },

@@ -29,6 +29,8 @@ public:
     void openChannel(Snowflake channelId);
     // read up to the newest message, here and on discord
     void markRead(Snowflake channelId);
+    // the member list for this channel is scrolled to these rows, have discord send them
+    void requestMemberRows(Snowflake channelId, int first, int last);
     // a whole server, category or the dm list at once, in as few requests as discord allows
     void markAllRead(const QList<Snowflake> &channelIds);
     // while the window isn't focused, new messages in the open channel count as unread
@@ -171,6 +173,7 @@ private:
     QTimer typingTimer;                      // runs while anyone is shown typing
     QHash<Snowflake, QSet<Snowflake>> requestedMembers; // per guild
     QHash<Snowflake, Snowflake> subscribedChannel;      // per guild, whose member list we follow
+    QHash<Snowflake, QList<std::pair<int, int>>> subscribedRows; // per guild, the chunks of it
     QHash<Snowflake, QString> memberListIds;            // per guild, the list those updates are for
 };
 

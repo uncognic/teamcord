@@ -198,6 +198,7 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
 
     connect(nav, &NavTree::channelActivated, this, &MainWindow::openChannel);
     connect(nav, &NavTree::markReadRequested, client, &Client::markAllRead);
+    connect(pane, &ChannelPane::memberRowsWanted, client, &Client::requestMemberRows);
     connect(tabs, &QTabBar::currentChanged, this, [this](int i) {
         if (i < 0)
             return;
