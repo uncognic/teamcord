@@ -19,6 +19,8 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
+#include <QCloseEvent>
+#include <QSettings>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTabBar>
@@ -215,6 +217,36 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         if (memberListAct)
             memberListAct->setChecked(on);
     });
+    restoreLayout();
+}
+
+void MainWindow::restoreLayout()
+{
+    QSettings s;
+    if (!restoreGeometry(s.value(QStringLiteral("window/geometry")).toByteArray()))
+        resize(1100, 700); // first run
+    restoreState(s.value(QStringLiteral("window/state")).toByteArray());
+    split->restoreState(s.value(QStringLiteral("window/split")).toByteArray());
+    pane->restoreSplitState(s.value(QStringLiteral("window/paneSplit")).toByteArray());
+    channelListAct->setChecked(s.value(QStringLiteral("view/channelList"), true).toBool());
+    memberListAct->setChecked(s.value(QStringLiteral("view/memberList"), true).toBool());
+}
+
+void MainWindow::saveLayout() const
+{
+    QSettings s;
+    s.setValue(QStringLiteral("window/geometry"), saveGeometry());
+    s.setValue(QStringLiteral("window/state"), saveState());
+    s.setValue(QStringLiteral("window/split"), split->saveState());
+    s.setValue(QStringLiteral("window/paneSplit"), pane->splitState());
+    s.setValue(QStringLiteral("view/channelList"), channelListAct->isChecked());
+    s.setValue(QStringLiteral("view/memberList"), memberListAct->isChecked());
+}
+
+void MainWindow::closeEvent(QCloseEvent *e)
+{
+    saveLayout();
+    QMainWindow::closeEvent(e);
 }
 
 void MainWindow::setupMenus()
@@ -227,7 +259,8 @@ void MainWindow::setupMenus()
     logoutAct = file->addAction(tr("Log &Out"), this, &MainWindow::logout);
     logoutAct->setEnabled(false);
     file->addSeparator();
-    file->addAction(tr("&Quit"), QKeySequence::Quit, qApp, &QApplication::quit);
+    // through close(), so the layout gets saved the same way as with the window button
+    file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
 
     QMenu *view = mb->addMenu(tr("&View"));
     channelListAct = view->addAction(tr("&Channel List"));
@@ -288,6 +321,7 @@ void MainWindow::setupToolBar()
 {
     const auto &c = theme::colors();
     QToolBar *tb = addToolBar(tr("Main"));
+    tb->setObjectName(QStringLiteral("mainToolBar")); // saveState() goes by name
     tb->setMovable(false);
     tb->setIconSize(QSize(16, 16));
     tb->setToolButtonStyle(Qt::ToolButtonIconOnly);

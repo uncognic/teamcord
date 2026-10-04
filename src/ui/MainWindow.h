@@ -28,7 +28,13 @@ public:
     void openChannel(Snowflake channelId, bool newTab);
     ChannelPane *channelPane() const { return pane; }
 
+protected:
+    void closeEvent(QCloseEvent *e) override;
+
 private:
+    // size, position, pane widths and which lists show, as they were last time
+    void restoreLayout();
+    void saveLayout() const;
     void setupMenus();
     void setupToolBar();
     void setupStatusBar();

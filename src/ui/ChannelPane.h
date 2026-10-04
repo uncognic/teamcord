@@ -69,6 +69,9 @@ public:
     MessageView *messageView() const { return messages; }
     void setMemberListVisible(bool visible);
     bool memberListVisible() const;
+    // the member list's width, to keep between runs
+    QByteArray splitState() const;
+    void restoreSplitState(const QByteArray &state);
     void setTyping(const QStringList &names);
 
     // the compose box answers this message, or holds one of ours to edit

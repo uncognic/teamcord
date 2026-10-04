@@ -542,6 +542,16 @@ void ChannelPane::refreshMembers()
         membersTimer->start();
 }
 
+QByteArray ChannelPane::splitState() const
+{
+    return split->saveState();
+}
+
+void ChannelPane::restoreSplitState(const QByteArray &state)
+{
+    split->restoreState(state);
+}
+
 void ChannelPane::setMemberListVisible(bool visible)
 {
     membersBtn->setChecked(visible);
