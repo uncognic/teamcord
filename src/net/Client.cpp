@@ -973,6 +973,11 @@ void Client::loadOlder(Snowflake channelId)
 void Client::subscribeMembers(Snowflake channelId)
 {
     const Channel *c = store->channel(channelId);
+    // a thread's people are its channel's
+    if (c && c->kind == ChannelKind::Thread && c->parentId) {
+        channelId = c->parentId;
+        c = store->channel(channelId);
+    }
     if (!c || !c->guildId || subscribedChannel.value(c->guildId) == channelId)
         return;
     subscribedChannel.insert(c->guildId, channelId);
@@ -983,6 +988,10 @@ void Client::subscribeMembers(Snowflake channelId)
 void Client::requestMemberRows(Snowflake channelId, int first, int last)
 {
     const Channel *c = store->channel(channelId);
+    if (c && c->kind == ChannelKind::Thread && c->parentId) {
+        channelId = c->parentId;
+        c = store->channel(channelId);
+    }
     if (!c || !c->guildId || subscribedChannel.value(c->guildId) != channelId || first < 0 || last < first)
         return;
     // like the web client: the top hundred always, plus the hundreds on screen, three at most
@@ -1228,6 +1237,8 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         handleReadySupplemental(d);
     } else if (type == QLatin1String("GUILD_CREATE")) {
         handleGuildCreate(d);
+    } else if (type.startsWith(QLatin1String("THREAD_"))) {
+        handleThreadEvent(type, d);
     } else if (type == QLatin1String("GUILD_EMOJIS_UPDATE")) {
         auto g = store->guilds.find(json::id(d.value(str("guild_id"))));
         if (g != store->guilds.end())
@@ -1460,6 +1471,84 @@ void Client::addGuild(const QJsonObject &g, const QJsonArray &selfMember)
         storeMember(guild.id, m.toObject());
     for (const QJsonValue &m : g.value(str("members")).toArray())
         storeMember(guild.id, m.toObject());
+    // the active threads we're in
+    for (const QJsonValue &t : g.value(str("threads")).toArray())
+        storeThread(guild.id, t.toObject());
+}
+
+void Client::storeThread(Snowflake guildId, const QJsonObject &t, std::optional<bool> joined)
+{
+    Channel c = json::channel(t, guildId);
+    if (!c.id || c.kind != ChannelKind::Thread)
+        return;
+    if (const Channel *old = store->channel(c.id)) {
+        keepLocalState(c, *old);
+        // updates leave the member out, that doesn't mean we left
+        if (!t.contains(str("member")))
+            c.joined = old->joined;
+    } else {
+        // new to us: nothing in it is unread yet
+        c.lastReadId = c.lastMessageId;
+    }
+    if (joined)
+        c.joined = *joined;
+    store->channels.insert(c.id, c);
+}
+
+void Client::handleThreadEvent(const QString &type, const QJsonObject &d)
+{
+    const Snowflake guildId = json::id(d.value(str("guild_id")));
+    if (!store->guilds.contains(guildId))
+        return;
+    const Snowflake id = json::id(d.value(str("id")));
+    if (type == QLatin1String("THREAD_CREATE")) {
+        // ours when we started it, or discord says we were added
+        const bool mine = json::id(d.value(str("owner_id"))) == store->selfId;
+        storeThread(guildId, d, mine || d.contains(str("member")) ? std::optional<bool>(true) : std::nullopt);
+    } else if (type == QLatin1String("THREAD_UPDATE")) {
+        if (!store->channels.contains(id))
+            return; // one we don't follow
+        storeThread(guildId, d);
+    } else if (type == QLatin1String("THREAD_DELETE")) {
+        if (!store->channels.remove(id))
+            return;
+        store->messages.remove(id);
+        store->historyLoaded.remove(id);
+        store->historyComplete.remove(id);
+    } else if (type == QLatin1String("THREAD_LIST_SYNC")) {
+        // after gaining access to channels: their active threads, and our memberships in them
+        QSet<Snowflake> ours;
+        for (const QJsonValue &m : d.value(str("members")).toArray())
+            ours.insert(json::id(m.toObject().value(str("id"))));
+        for (const QJsonValue &v : d.value(str("threads")).toArray()) {
+            const QJsonObject t = v.toObject();
+            const Snowflake tid = json::id(t.value(str("id")));
+            storeThread(guildId, t, ours.contains(tid) ? std::optional<bool>(true) : std::nullopt);
+        }
+    } else if (type == QLatin1String("THREAD_MEMBER_UPDATE")) {
+        // our own membership, sent when we join
+        auto c = store->channels.find(id);
+        if (c == store->channels.end() || c->joined)
+            return;
+        c->joined = true;
+    } else if (type == QLatin1String("THREAD_MEMBERS_UPDATE")) {
+        auto c = store->channels.find(id);
+        if (c == store->channels.end())
+            return;
+        bool changed = false;
+        for (const QJsonValue &v : d.value(str("added_members")).toArray())
+            if (json::id(v.toObject().value(str("user_id"))) == store->selfId && !c->joined)
+                c->joined = changed = true;
+        for (const QJsonValue &v : d.value(str("removed_member_ids")).toArray())
+            if (json::id(v) == store->selfId && c->joined) {
+                c->joined = false;
+                changed = true;
+            }
+        if (!changed)
+            return;
+    }
+    layoutGuild(guildId);
+    emit structureChanged();
 }
 
 void Client::readGuildEmojis(Guild &guild, const QJsonArray &emojis)
@@ -1745,6 +1834,14 @@ void Client::layoutGuild(Snowflake guildId)
     std::sort(cats.begin(), cats.end(), [](const Channel *a, const Channel *b) {
         return a->position != b->position ? a->position < b->position : a->id < b->id;
     });
+
+    // a thread is as visible as the channel it's in
+    for (auto it = store->channels.begin(); it != store->channels.end(); ++it) {
+        if (it->guildId != guildId || it->kind != ChannelKind::Thread)
+            continue;
+        const Channel *parent = store->channel(it->parentId);
+        it->hidden = !parent || parent->hidden;
+    }
 
     g.channels.clear();
     for (const Channel *c : std::as_const(top))

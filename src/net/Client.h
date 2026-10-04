@@ -9,6 +9,8 @@
 #include <QSet>
 #include <QTimer>
 
+#include <optional>
+
 namespace tc {
 
 class Http;
@@ -103,6 +105,10 @@ private:
     void handleChannelCreate(const QJsonObject &d);
     void handleChannelUpdate(const QJsonObject &d);
     void handleChannelDelete(const QJsonObject &d);
+    // a thread object from READY, GUILD_CREATE or a THREAD_ event. joined overrides what the
+    // object says, for the events that report membership on their own
+    void storeThread(Snowflake guildId, const QJsonObject &t, std::optional<bool> joined = {});
+    void handleThreadEvent(const QString &type, const QJsonObject &d);
     void handleRole(const QJsonObject &d, bool removed);
     void handleMemberUpdate(const QJsonObject &d);
     // read state, mute and voice users aren't in channel objects, carry them over

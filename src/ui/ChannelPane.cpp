@@ -456,11 +456,16 @@ void ChannelPane::refreshHeader()
         icon = ch->kind == ChannelKind::Dm ? QStringLiteral("user") : QStringLiteral("users");
     else if (ch->kind == ChannelKind::Announcement)
         icon = QStringLiteral("announce");
+    else if (ch->kind == ChannelKind::Thread)
+        icon = QStringLiteral("thread");
     iconLabel->setPixmap(icons::pixmap(icon, 14, c.textDim));
 
     titleLabel->setText(dm ? store->channelTitle(channelId) : ch->name);
-    topicLabel->setText(ch->topic);
-    topicLabel->setToolTip(ch->topic);
+    // a thread has no topic, say where it is instead
+    const Channel *parent = ch->kind == ChannelKind::Thread ? store->channel(ch->parentId) : nullptr;
+    const QString topic = parent ? tr("Thread in #%1%2").arg(parent->name, ch->archived ? tr(", archived") : QString()) : ch->topic;
+    topicLabel->setText(topic);
+    topicLabel->setToolTip(topic);
 
     if (dm) {
         members->showRecipients(channelId);
@@ -471,8 +476,8 @@ void ChannelPane::refreshHeader()
     }
 
     slowmodeLabel->setText(ch->slowmode ? tr("Slowmode: %1s").arg(ch->slowmode) : QString());
-    compose->setPlaceholderText(dm ? tr("Message %1").arg(store->channelTitle(channelId))
-                                   : tr("Message #%1").arg(ch->name));
+    compose->setPlaceholderText(dm || parent ? tr("Message %1").arg(store->channelTitle(channelId))
+                                             : tr("Message #%1").arg(ch->name));
 }
 
 void ChannelPane::startReply(Snowflake messageId)

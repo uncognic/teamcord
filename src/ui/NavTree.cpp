@@ -6,12 +6,13 @@
 #include "ui/Theme.h"
 
 #include <QContextMenuEvent>
-#include <QSettings>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QSettings>
 
 #include <algorithm>
+#include <functional>
 
 namespace tc {
 
@@ -35,6 +36,7 @@ QString channelIcon(ChannelKind k)
     case ChannelKind::Announcement: return QStringLiteral("announce");
     case ChannelKind::Forum: return QStringLiteral("forum");
     case ChannelKind::Voice: return QStringLiteral("speaker");
+    case ChannelKind::Thread: return QStringLiteral("thread");
     default: return QStringLiteral("hash");
     }
 }
@@ -227,6 +229,14 @@ QTreeWidgetItem *NavTree::makeServer(const Guild &g)
     gi->setData(0, IdRole, QVariant::fromValue<qulonglong>(g.id));
     gi->setText(0, g.name);
 
+    // threads we're in sit under their channel, oldest first
+    QHash<Snowflake, QList<const Channel *>> threads;
+    for (const Channel &t : store->channels)
+        if (t.guildId == g.id && t.kind == ChannelKind::Thread && t.joined && !t.archived && !t.hidden)
+            threads[t.parentId] << &t;
+    for (auto &list : threads)
+        std::sort(list.begin(), list.end(), [](const Channel *a, const Channel *b) { return a->id < b->id; });
+
     int unreadChannels = 0, mentions = 0;
     QHash<Snowflake, QTreeWidgetItem *> cats;
     for (Snowflake cid : g.channels) {
@@ -242,10 +252,16 @@ QTreeWidgetItem *NavTree::makeServer(const Guild &g)
             continue;
         }
         QTreeWidgetItem *parent = cats.value(c->parentId, gi);
-        addChannel(parent, *c);
+        QTreeWidgetItem *item = addChannel(parent, *c);
         if (!c->muted && c->hasUnread())
             ++unreadChannels;
         mentions += c->mentions;
+        for (const Channel *t : threads.value(c->id)) {
+            addChannel(item, *t);
+            if (!t->muted && t->hasUnread())
+                ++unreadChannels;
+            mentions += t->mentions;
+        }
     }
     gi->setData(0, UnreadRole, unreadChannels);
     gi->setData(0, MentionRole, mentions);
@@ -369,13 +385,17 @@ void NavTree::updateTotals(QTreeWidgetItem *item)
         int unread = 0, mentions = 0;
         if (kind == Server) {
             // channels sit directly under the server or one category down
-            const auto count = [&](QTreeWidgetItem *ch) {
+            // threads hang one more level down, under their channel
+            const std::function<void(QTreeWidgetItem *)> count = [&](QTreeWidgetItem *ch) {
                 const int k = ch->data(0, KindRole).toInt();
                 if (k != TextChannel && k != VoiceChannel)
                     return;
                 if (ch->data(0, UnreadRole).toInt() && !ch->data(0, MutedRole).toBool())
                     ++unread;
                 mentions += ch->data(0, MentionRole).toInt();
+                if (k == TextChannel)
+                    for (int t = 0; t < ch->childCount(); ++t)
+                        count(ch->child(t));
             };
             for (int i = 0; i < item->childCount(); ++i) {
                 QTreeWidgetItem *child = item->child(i);

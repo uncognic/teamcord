@@ -224,6 +224,12 @@ Channel channel(const QJsonObject &o, Snowflake guildId)
     c.position = o.value(QStringLiteral("position")).toInt();
     c.lastMessageId = id(o.value(QStringLiteral("last_message_id")));
     c.slowmode = o.value(QStringLiteral("rate_limit_per_user")).toInt();
+    c.ownerId = id(o.value(QStringLiteral("owner_id")));
+    const QJsonObject meta = o.value(QStringLiteral("thread_metadata")).toObject();
+    c.archived = meta.value(QStringLiteral("archived")).toBool();
+    c.locked = meta.value(QStringLiteral("locked")).toBool();
+    // a thread object carries our thread member when we're in it
+    c.joined = o.contains(QStringLiteral("member"));
 
     // with DEDUPE_USER_OBJECTS dms carry recipient_ids, older payloads carry full users
     for (const QJsonValue &v : o.value(QStringLiteral("recipient_ids")).toArray())

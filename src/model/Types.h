@@ -36,7 +36,7 @@ enum class ChannelKind { Text, Voice, Category, Announcement, Forum, Dm, GroupDm
 struct Channel {
     Snowflake id = 0;
     Snowflake guildId = 0;  // 0 for dms
-    Snowflake parentId = 0; // category
+    Snowflake parentId = 0; // category, or for a thread the channel it's in
     ChannelKind kind = ChannelKind::Text;
     QString name;
     QString topic;
@@ -52,6 +52,11 @@ struct Channel {
     QList<Snowflake> recipients; // dms
     QList<Snowflake> voiceUsers; // users sitting in a voice channel
     QList<Overwrite> overwrites;
+    // threads
+    Snowflake ownerId = 0;
+    bool joined = false;   // we're a member, so it shows in the tree
+    bool archived = false;
+    bool locked = false;
 
     bool isDm() const { return kind == ChannelKind::Dm || kind == ChannelKind::GroupDm; }
     bool isText() const

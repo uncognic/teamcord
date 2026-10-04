@@ -142,7 +142,7 @@ QString Store::channelTitle(Snowflake channelId) const
                 names << u->shownName();
         return names.join(QStringLiteral(", "));
     }
-    if (c->kind == ChannelKind::Voice)
+    if (c->kind == ChannelKind::Voice || c->kind == ChannelKind::Thread)
         return c->name;
     return QLatin1Char('#') + c->name;
 }
