@@ -6,6 +6,7 @@
 #include "ui/Theme.h"
 
 #include <QContextMenuEvent>
+#include <QSettings>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -64,6 +65,12 @@ int paintBadge(QPainter *p, const QRect &row, int count, bool mention)
 NavTree::NavTree(const Store *store, QWidget *parent)
     : QTreeWidget(parent), store(store)
 {
+    const QVariantMap saved = QSettings().value(QStringLiteral("nav/open")).toMap();
+    for (auto it = saved.cbegin(); it != saved.cend(); ++it)
+        openState.insert(it.key(), it.value().toBool());
+    connect(this, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *item) { remember(item, true); });
+    connect(this, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem *item) { remember(item, false); });
+
     setHeaderHidden(true);
     setIndentation(10);
     setRootIsDecorated(true);
@@ -254,6 +261,20 @@ QString expandKey(const QTreeWidgetItem *item)
 
 } // namespace
 
+void NavTree::remember(QTreeWidgetItem *item, bool open)
+{
+    if (building)
+        return;
+    const QString key = expandKey(item);
+    if (openState.value(key, !open) == open)
+        return;
+    openState.insert(key, open);
+    QVariantMap saved;
+    for (auto it = openState.cbegin(); it != openState.cend(); ++it)
+        saved.insert(it.key(), it.value());
+    QSettings().setValue(QStringLiteral("nav/open"), saved);
+}
+
 void NavTree::rebuild()
 {
     // a rebuild shouldn't undo what the user opened and closed
@@ -262,6 +283,7 @@ void NavTree::rebuild()
         if ((*it)->childCount())
             expanded.insert(expandKey(*it), (*it)->isExpanded());
 
+    building = true;
     clear();
 
     // direct messages
@@ -328,13 +350,16 @@ void NavTree::rebuild()
         addTopLevelItem(fi);
     }
 
-    // everything open by default except folders, whose point is to tuck servers away
+    // as it was, else as the user last left it (also in an earlier run), else open, except
+    // folders, whose point is to tuck servers away
     for (QTreeWidgetItemIterator it(this); *it; ++it) {
         if (!(*it)->childCount())
             continue;
+        const QString key = expandKey(*it);
         const bool folder = (*it)->data(0, KindRole).toInt() == Folder;
-        (*it)->setExpanded(expanded.value(expandKey(*it), !folder));
+        (*it)->setExpanded(expanded.value(key, openState.value(key, !folder)));
     }
+    building = false;
 }
 
 void NavTree::updateTotals(QTreeWidgetItem *item)

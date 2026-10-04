@@ -54,8 +54,12 @@ private:
     static QList<Snowflake> channelsUnder(QTreeWidgetItem *item);
     // server, folder and section totals from what's under them
     void updateTotals(QTreeWidgetItem *item);
+    // opened or closed by the user, kept for next time
+    void remember(QTreeWidgetItem *item, bool open);
 
     const Store *store;
+    QHash<QString, bool> openState; // "kind:id" -> open, what the user last chose, from the settings
+    bool building = false;
 };
 
 class NavDelegate : public QStyledItemDelegate
