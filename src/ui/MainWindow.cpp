@@ -10,6 +10,7 @@
 #include "ui/MessageMenu.h"
 #include "ui/MessageView.h"
 #include "ui/NavTree.h"
+#include "ui/ThreadBrowser.h"
 #include "ui/Theme.h"
 
 #include <QApplication>
@@ -17,6 +18,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenuBar>
+#include <QPointer>
 #include <QMessageBox>
 #include <QPainter>
 #include <QCloseEvent>
@@ -203,6 +205,13 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     connect(nav, &NavTree::channelActivated, this, &MainWindow::openChannel);
     connect(nav, &NavTree::markReadRequested, client, &Client::markAllRead);
     connect(pane, &ChannelPane::memberRowsWanted, client, &Client::requestMemberRows);
+    connect(pane, &ChannelPane::threadOpenRequested, this, &MainWindow::openThread);
+    connect(pane->messageView(), &MessageView::threadClicked, this, &MainWindow::openThread);
+    connect(pane, &ChannelPane::threadsWanted, this, [this](Snowflake channelId, const QPoint &pos) {
+        auto *browser = new ThreadBrowser(this->store, this->client, channelId, this);
+        connect(browser, &ThreadBrowser::threadChosen, this, &MainWindow::openThread);
+        browser->popup(pos);
+    });
     connect(tabs, &QTabBar::currentChanged, this, [this](int i) {
         if (i < 0)
             return;
@@ -218,6 +227,19 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
             memberListAct->setChecked(on);
     });
     restoreLayout();
+}
+
+void MainWindow::openThread(Snowflake threadId, bool newTab)
+{
+    if (store->channel(threadId)) {
+        openChannel(threadId, newTab);
+        return;
+    }
+    QPointer<MainWindow> self(this);
+    client->fetchThread(threadId, [self, threadId, newTab](bool ok) {
+        if (self && ok)
+            self->openChannel(threadId, newTab);
+    });
 }
 
 void MainWindow::restoreLayout()
@@ -301,7 +323,7 @@ void MainWindow::setupMenus()
             client->markRead(pane->channelId());
     });
     channel->addAction(icons::get(QStringLiteral("pin")), tr("&Pinned Messages"));
-    channel->addAction(icons::get(QStringLiteral("thread")), tr("&Threads"));
+    channel->addAction(icons::get(QStringLiteral("thread")), tr("&Threads"), this, [this] { pane->browseThreads(); });
     channel->addSeparator();
     channel->addAction(tr("&Close Tab"), QKeySequence(Qt::CTRL | Qt::Key_W), this, [this] { closeTab(tabs->currentIndex()); });
 

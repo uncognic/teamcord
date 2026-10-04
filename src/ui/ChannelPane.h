@@ -78,6 +78,8 @@ public:
     void startReply(Snowflake messageId);
     void startEdit(Snowflake messageId);
     void cancelCompose();
+    // what the threads button does, for the menu item too
+    void browseThreads();
     // goes with the next message sent, up to discord's ten
     void addFiles(const QList<OutgoingFile> &files);
 
@@ -90,6 +92,10 @@ signals:
     void memberListToggled(bool visible);
     // the member list shows these rows of the channel's list
     void memberRowsWanted(Snowflake channelId, int first, int last);
+    // a thread line or the message menu: open this thread
+    void threadOpenRequested(Snowflake threadId, bool newTab);
+    // the threads button: browse this channel's threads, the popup goes at pos
+    void threadsWanted(Snowflake channelId, const QPoint &globalPos);
 
 protected:
     void dragEnterEvent(QDragEnterEvent *e) override;

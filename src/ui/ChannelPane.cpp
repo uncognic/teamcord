@@ -343,6 +343,7 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
         addFiles(files);
     });
     setAcceptDrops(true);
+    connect(threadsBtn, &QToolButton::clicked, this, &ChannelPane::browseThreads);
     connect(compose, &ComposeEdit::cancelled, this, &ChannelPane::cancelCompose);
     connect(compose, &ComposeEdit::typed, this, [this] {
         if (current && !editing)
@@ -372,6 +373,16 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
         members->setVisible(on);
         emit memberListToggled(on);
     });
+}
+
+void ChannelPane::browseThreads()
+{
+    const Channel *ch = store->channel(current);
+    if (!ch || ch->isDm())
+        return;
+    // from inside a thread: the threads of the channel it's in
+    const Snowflake channelId = ch->kind == ChannelKind::Thread ? ch->parentId : ch->id;
+    emit threadsWanted(channelId, threadsBtn->mapToGlobal(QPoint(threadsBtn->width(), threadsBtn->height())));
 }
 
 void ChannelPane::addFiles(const QList<OutgoingFile> &files)
@@ -476,6 +487,7 @@ void ChannelPane::refreshHeader()
     }
 
     slowmodeLabel->setText(ch->slowmode ? tr("Slowmode: %1s").arg(ch->slowmode) : QString());
+    threadsBtn->setEnabled(!dm);
     compose->setPlaceholderText(dm || parent ? tr("Message %1").arg(store->channelTitle(channelId))
                                              : tr("Message #%1").arg(ch->name));
 }

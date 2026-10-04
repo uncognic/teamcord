@@ -275,6 +275,20 @@ Member member(const QJsonObject &o)
     return m;
 }
 
+void readThread(Message &m, const QJsonObject &o)
+{
+    const QJsonObject t = o.value(QStringLiteral("thread")).toObject();
+    if (!t.isEmpty()) {
+        m.threadId = id(t.value(QStringLiteral("id")));
+        m.threadName = t.value(QStringLiteral("name")).toString();
+        m.threadCount = t.value(QStringLiteral("message_count")).toInt();
+    } else if (m.type == 18) {
+        // "started a thread": the thread is in the reference, its name is the content
+        m.threadId = id(o.value(QStringLiteral("message_reference")).toObject().value(QStringLiteral("channel_id")));
+        m.threadName = o.value(QStringLiteral("content")).toString();
+    }
+}
+
 Reaction reactionEmoji(const QJsonObject &e)
 {
     Reaction r;
@@ -310,6 +324,7 @@ Message message(const QJsonObject &o, Snowflake selfId)
             m.replyContent = orig.value(QStringLiteral("content")).toString();
         }
     }
+    readThread(m, o);
 
     for (const QJsonValue &v : o.value(QStringLiteral("embeds")).toArray()) {
         Embed e = embed(v.toObject());
@@ -346,6 +361,8 @@ void applyMessageUpdate(Message &m, const QJsonObject &o, Snowflake selfId)
                 m.embeds << e;
         }
     }
+    if (o.contains(QStringLiteral("thread")))
+        readThread(m, o);
     if (o.contains(QStringLiteral("attachments"))) {
         m.attachments.clear();
         for (const QJsonValue &v : o.value(QStringLiteral("attachments")).toArray())

@@ -9,11 +9,19 @@
 #include <QSet>
 #include <QTimer>
 
+#include <functional>
 #include <optional>
 
 namespace tc {
 
 class Http;
+
+// one page of a channel's threads, found with searchThreads
+struct ThreadPage {
+    QList<Snowflake> threads; // newest activity first, all in the store now
+    bool hasMore = false;
+    QString error;
+};
 
 // one logged in account: talks to discord and keeps the Store up to date
 class Client : public QObject
@@ -52,6 +60,10 @@ public:
     void deleteMessage(Snowflake channelId, Snowflake messageId);
     // adds ours to the message's reaction at index, or takes it back if it's there
     void toggleReaction(Snowflake channelId, Snowflake messageId, int index);
+    // a channel's active or archived threads, 25 a page
+    void searchThreads(Snowflake channelId, bool archived, int offset, std::function<void(const ThreadPage &)> done);
+    // a thread we only know the id of, put in the store so it can be opened
+    void fetchThread(Snowflake threadId, std::function<void(bool ok)> done);
     // reacts with this emoji, nothing if we already did
     void addReaction(Snowflake channelId, Snowflake messageId, const Reaction &emoji);
     // whether we may delete other people's messages in this channel
@@ -109,6 +121,9 @@ private:
     // object says, for the events that report membership on their own
     void storeThread(Snowflake guildId, const QJsonObject &t, std::optional<bool> joined = {});
     void handleThreadEvent(const QString &type, const QJsonObject &d);
+    // the thread object a message carries, if it started one
+    void storeMessageThread(const QJsonObject &message);
+    void runThreadSearch(Snowflake channelId, bool archived, int offset, std::function<void(const ThreadPage &)> done, int tries);
     void handleRole(const QJsonObject &d, bool removed);
     void handleMemberUpdate(const QJsonObject &d);
     // read state, mute and voice users aren't in channel objects, carry them over

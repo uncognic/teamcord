@@ -168,6 +168,10 @@ struct Message {
     QList<Embed> embeds;
     QList<Attachment> attachments;
     QList<Reaction> reactions;
+    // a thread started from this message, or the one a "started a thread" message points at
+    Snowflake threadId = 0;
+    QString threadName;
+    int threadCount = 0; // messages in it, when discord said
 };
 
 } // namespace tc

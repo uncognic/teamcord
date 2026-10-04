@@ -802,6 +802,7 @@ void Client::handleMessageCreate(const QJsonObject &d)
         storeMember(c->guildId, member);
     }
 
+    storeMessageThread(d);
     const Message m = json::message(d, store->selfId);
     // their message is what they were typing
     stopTyping(channelId, m.authorId);
@@ -847,6 +848,7 @@ void Client::handleMessageUpdate(const QJsonObject &d)
     if (!m)
         return;
     storeUser(d.value(str("author")).toObject());
+    storeMessageThread(d);
     json::applyMessageUpdate(*m, d, store->selfId);
     emit messageChanged(channelId, id);
 }
@@ -918,6 +920,7 @@ QList<Message> Client::readPage(const QJsonArray &arr, QList<Snowflake> &people)
         const QJsonObject replied = o.value(str("referenced_message")).toObject().value(str("author")).toObject();
         storeUser(replied);
         people << json::id(replied.value(str("id")));
+        storeMessageThread(o);
         page.prepend(json::message(o, store->selfId)); // the api sends newest first
     }
     return page;
@@ -1493,6 +1496,95 @@ void Client::storeThread(Snowflake guildId, const QJsonObject &t, std::optional<
     if (joined)
         c.joined = *joined;
     store->channels.insert(c.id, c);
+}
+
+void Client::storeMessageThread(const QJsonObject &message)
+{
+    const QJsonObject t = message.value(str("thread")).toObject();
+    if (t.isEmpty())
+        return;
+    Snowflake guildId = json::id(t.value(str("guild_id")));
+    if (!guildId)
+        if (const Channel *c = store->channel(json::id(message.value(str("channel_id")))))
+            guildId = c->guildId;
+    if (store->guilds.contains(guildId))
+        storeThread(guildId, t);
+}
+
+void Client::searchThreads(Snowflake channelId, bool archived, int offset, std::function<void(const ThreadPage &)> done)
+{
+    runThreadSearch(channelId, archived, offset, std::move(done), 0);
+}
+
+void Client::runThreadSearch(Snowflake channelId, bool archived, int offset, std::function<void(const ThreadPage &)> done,
+                             int tries)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || !c->guildId) {
+        done(ThreadPage { {}, false, tr("Not a server channel.") });
+        return;
+    }
+    const Snowflake guildId = c->guildId;
+    QString path = QStringLiteral("/channels/%1/threads/search?archived=%2&sort_by=last_message_time&sort_order=desc&limit=25")
+                       .arg(channelId)
+                       .arg(archived ? QStringLiteral("true") : QStringLiteral("false"));
+    if (offset > 0)
+        path += QStringLiteral("&offset=%1").arg(offset);
+    const quint64 mine = attempt;
+    rest.get(path, [=, this](const RestReply &r) {
+        if (attempt != mine)
+            return;
+        ThreadPage page;
+        // 202: discord is still building its index for the channel, and says when to ask again
+        if (r.status == 202) {
+            if (tries < 3) {
+                const double wait = qBound(1.0, r.json.object().value(str("retry_after")).toDouble(1.0), 10.0);
+                QTimer::singleShot(int(wait * 1000), this,
+                                   [=, this] { runThreadSearch(channelId, archived, offset, done, tries + 1); });
+                return;
+            }
+            page.error = tr("Discord is still indexing this channel's threads, try again in a bit.");
+            done(page);
+            return;
+        }
+        if (!r.ok()) {
+            page.error = r.error;
+            done(page);
+            return;
+        }
+        const QJsonObject o = r.json.object();
+        QSet<Snowflake> ours;
+        for (const QJsonValue &m : o.value(str("members")).toArray())
+            ours.insert(json::id(m.toObject().value(str("id"))));
+        for (const QJsonValue &v : o.value(str("threads")).toArray()) {
+            const QJsonObject t = v.toObject();
+            const Snowflake id = json::id(t.value(str("id")));
+            storeThread(guildId, t, ours.contains(id) ? std::optional<bool>(true) : std::nullopt);
+            page.threads << id;
+        }
+        page.hasMore = o.value(str("has_more")).toBool();
+        layoutGuild(guildId);
+        done(page);
+    });
+}
+
+void Client::fetchThread(Snowflake threadId, std::function<void(bool ok)> done)
+{
+    const quint64 mine = attempt;
+    rest.get(QStringLiteral("/channels/%1").arg(threadId), [=, this](const RestReply &r) {
+        if (attempt != mine)
+            return;
+        const QJsonObject t = r.json.object();
+        const Snowflake guildId = json::id(t.value(str("guild_id")));
+        if (!r.ok() || !store->guilds.contains(guildId) || json::channelKind(t.value(str("type")).toInt()) != ChannelKind::Thread) {
+            emit requestFailed(tr("Couldn't open the thread: %1").arg(r.ok() ? tr("not a thread") : r.error));
+            done(false);
+            return;
+        }
+        storeThread(guildId, t);
+        layoutGuild(guildId);
+        done(true);
+    });
 }
 
 void Client::handleThreadEvent(const QString &type, const QJsonObject &d)

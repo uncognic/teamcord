@@ -71,6 +71,10 @@ void show(Client *client, const Store *store, ChannelPane *pane, Snowflake messa
         menu.addSeparator();
     }
 
+    if (m.threadId) {
+        menu.addAction(tr("Open Thread"), [=] { emit pane->threadOpenRequested(m.threadId, false); });
+        menu.addSeparator();
+    }
     menu.addAction(tr("Copy Text"), [text = m.content] { copy(text); })->setEnabled(!m.content.isEmpty());
     if (!m.pending && !failed) {
         menu.addAction(tr("Copy Message Link"), [=] {

@@ -59,6 +59,8 @@ public:
     QString urlAt(int row, int width, const QPoint &pos) const;
     // the index of the reaction under pos, or -1
     int reactionAt(int row, int width, const QPoint &pos) const;
+    // the thread line under pos, or 0
+    Snowflake threadAt(int row, int width, const QPoint &pos) const;
 
 private:
     struct EmbedLayout {
@@ -82,6 +84,7 @@ private:
         QList<QRect> attachments; // an image thumbnail or a file row each
         QList<EmbedLayout> embeds;
         QList<QRect> reactions;
+        QRect thread; // "thread name, 12 messages" under a message that started one
     };
 
     Layout layoutFor(int row, int width) const;
@@ -118,6 +121,8 @@ signals:
     void messageMenuRequested(Snowflake messageId, const QPoint &globalPos);
     // a reaction was clicked, to add ours or take it back
     void reactionClicked(Snowflake messageId, int index);
+    // the line of a thread started from a message
+    void threadClicked(Snowflake threadId, bool newTab);
     // load more was clicked
     void olderWanted();
 
@@ -133,6 +138,7 @@ private:
     QString urlAt(const QPoint &viewportPos) const;
     // what a click at pos would do: the message and reaction index, or -1
     std::pair<Snowflake, int> reactionAt(const QPoint &viewportPos) const;
+    Snowflake threadAt(const QPoint &viewportPos) const;
     bool atBottom() const;
     // re-lay out after a change, following new messages only if we were at the bottom
     void settle(bool stickToBottom);
@@ -146,6 +152,7 @@ private:
     bool loadingOlder = false;
     QString pressedUrl; // opens on release over the same thing
     std::pair<Snowflake, int> pressedReaction { 0, -1 };
+    Snowflake pressedThread = 0;
 };
 
 } // namespace tc

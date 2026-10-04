@@ -26,6 +26,8 @@ public:
     void startSession();
 
     void openChannel(Snowflake channelId, bool newTab);
+    // a thread, fetched first if we don't know it yet
+    void openThread(Snowflake threadId, bool newTab);
     ChannelPane *channelPane() const { return pane; }
 
 protected:

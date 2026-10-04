@@ -2,6 +2,7 @@
 
 #include "net/ImageCache.h"
 #include "ui/Avatars.h"
+#include "ui/Icons.h"
 #include "ui/Markdown.h"
 #include "ui/Theme.h"
 
@@ -432,6 +433,12 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width) const
         y += rh;
     }
 
+    if (m.threadId) {
+        y += 3;
+        L.thread = QRect(textX, y, qMin(EmbedMax, textW), fm.height() + 6);
+        y += L.thread.height();
+    }
+
     if (L.group)
         y = qMax(y, L.avatarRect.bottom() + 1);
     y += Bottom;
@@ -464,6 +471,12 @@ QString MessageDelegate::urlAt(int row, int width, const QPoint &pos) const
             url = anchor(el.desc, el.descPos);
     }
     return openable(url) ? url : QString();
+}
+
+Snowflake MessageDelegate::threadAt(int row, int width, const QPoint &pos) const
+{
+    const Layout L = layoutFor(row, width);
+    return L.thread.contains(pos) ? model->at(row).threadId : 0;
 }
 
 int MessageDelegate::reactionAt(int row, int width, const QPoint &pos) const
@@ -700,6 +713,30 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
         p->drawText(QRect(img.right() + 1, rr.top(), rr.right() - img.right(), rr.height()), Qt::AlignLeft | Qt::AlignVCenter, count);
     }
 
+    if (!L.thread.isNull()) {
+        const QRect box = L.thread.translated(o);
+        p->fillRect(box, c.embedBg);
+        p->setPen(c.border);
+        p->drawRect(box.adjusted(0, 0, -1, -1));
+        p->drawPixmap(box.left() + 6, box.center().y() - 6, icons::pixmap(QStringLiteral("thread"), 12, c.textDim));
+        // how many messages on the right, the name gets the rest
+        const Channel *t = st->channel(m.threadId);
+        const QString countText = m.threadCount == 1 ? tr("1 message")
+                                  : m.threadCount  ? tr("%1 messages").arg(m.threadCount)
+                                                   : tr("Open thread");
+        const QFontMetrics sfm(theme::smallFont());
+        const int countW = sfm.horizontalAdvance(countText);
+        p->setFont(theme::smallFont());
+        p->setPen(c.textMuted);
+        p->drawText(QRect(box.right() - 6 - countW, box.top(), countW, box.height()), Qt::AlignRight | Qt::AlignVCenter, countText);
+        const QString name = t ? t->name : m.threadName;
+        const int x = box.left() + 24;
+        const int w = box.right() - 12 - countW - x;
+        p->setFont(bold);
+        p->setPen(c.link);
+        p->drawText(QRect(x, box.top(), w, box.height()), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(bold).elidedText(name, Qt::ElideRight, w));
+    }
+
     p->restore();
 }
 
@@ -877,18 +914,28 @@ std::pair<Snowflake, int> MessageView::reactionAt(const QPoint &viewportPos) con
     return { i >= 0 ? model->at(index.row()).id : 0, i };
 }
 
+Snowflake MessageView::threadAt(const QPoint &viewportPos) const
+{
+    const QModelIndex index = indexAt(viewportPos);
+    if (!index.isValid())
+        return 0;
+    const QRect r = visualRect(index);
+    return delegate->threadAt(index.row(), r.width(), viewportPos - r.topLeft());
+}
+
 void MessageView::mouseMoveEvent(QMouseEvent *e)
 {
     const QPoint pos = e->position().toPoint();
     const QString url = urlAt(pos);
     const auto [msgId, reaction] = reactionAt(pos);
-    QString tip = url;
+    const Snowflake thread = threadAt(pos);
+    QString tip = thread ? tr("Open the thread, middle click for a new tab") : url;
     const Message *m = reaction >= 0 ? model->store()->message(model->channelId(), msgId) : nullptr;
     if (m && reaction < m->reactions.size()) {
         const Reaction &r = m->reactions.at(reaction);
         tip = r.me ? tr("%1, click to remove yours").arg(r.emoji) : tr("%1, click to add yours").arg(r.emoji);
     }
-    viewport()->setCursor(url.isEmpty() && reaction < 0 ? Qt::ArrowCursor : Qt::PointingHandCursor);
+    viewport()->setCursor(url.isEmpty() && reaction < 0 && !thread ? Qt::ArrowCursor : Qt::PointingHandCursor);
     viewport()->setToolTip(tip);
     QListView::mouseMoveEvent(e);
 }
@@ -898,6 +945,7 @@ void MessageView::mousePressEvent(QMouseEvent *e)
     const bool left = e->button() == Qt::LeftButton;
     pressedUrl = left ? urlAt(e->position().toPoint()) : QString();
     pressedReaction = left ? reactionAt(e->position().toPoint()) : std::pair<Snowflake, int> { 0, -1 };
+    pressedThread = left || e->button() == Qt::MiddleButton ? threadAt(e->position().toPoint()) : 0;
     QListView::mousePressEvent(e);
 }
 
@@ -910,6 +958,8 @@ void MessageView::mouseReleaseEvent(QMouseEvent *e)
         QDesktopServices::openUrl(QUrl(url));
     else if (left && reaction.second >= 0 && reactionAt(e->position().toPoint()) == reaction)
         emit reactionClicked(reaction.first, reaction.second);
+    else if (const Snowflake thread = std::exchange(pressedThread, 0); thread && threadAt(e->position().toPoint()) == thread)
+        emit threadClicked(thread, e->button() == Qt::MiddleButton);
     QListView::mouseReleaseEvent(e);
 }
 
