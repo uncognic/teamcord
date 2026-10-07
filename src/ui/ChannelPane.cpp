@@ -199,6 +199,17 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     topicLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     hl->addWidget(topicLabel, 1);
 
+    joinBtn = new QToolButton(header);
+    joinBtn->setText(tr("Join Thread"));
+    joinBtn->setToolTip(tr("Show it in the channel list and get its notifications"));
+    joinBtn->setFont(theme::smallFont());
+    joinBtn->setCursor(Qt::PointingHandCursor);
+    joinBtn->setStyleSheet(QStringLiteral("QToolButton { background: %1; color: %2; border: 1px solid %3; padding: 1px 8px; }"
+                                          "QToolButton:hover { background: %4; }")
+                               .arg(c.embedBg.name(), c.textBright.name(), c.border.name(), c.chatHover.name()));
+    joinBtn->hide();
+    hl->addWidget(joinBtn);
+    connect(joinBtn, &QToolButton::clicked, this, [this] { emit joinThreadRequested(current); });
     threadsBtn = toolButton(QStringLiteral("thread"), tr("Threads"), header);
     pinsBtn = toolButton(QStringLiteral("pin"), tr("Pinned messages"), header);
     membersBtn = toolButton(QStringLiteral("users"), tr("Member list"), header);
@@ -488,6 +499,7 @@ void ChannelPane::refreshHeader()
 
     slowmodeLabel->setText(ch->slowmode ? tr("Slowmode: %1s").arg(ch->slowmode) : QString());
     threadsBtn->setEnabled(!dm);
+    joinBtn->setVisible(ch->kind == ChannelKind::Thread && !ch->joined && !ch->archived);
     compose->setPlaceholderText(dm || parent ? tr("Message %1").arg(store->channelTitle(channelId))
                                              : tr("Message #%1").arg(ch->name));
 }

@@ -206,6 +206,8 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     connect(nav, &NavTree::markReadRequested, client, &Client::markAllRead);
     connect(pane, &ChannelPane::memberRowsWanted, client, &Client::requestMemberRows);
     connect(pane, &ChannelPane::threadOpenRequested, this, &MainWindow::openThread);
+    connect(pane, &ChannelPane::joinThreadRequested, client, [this](Snowflake id) { this->client->setThreadJoined(id, true); });
+    connect(nav, &NavTree::leaveThreadRequested, client, [this](Snowflake id) { this->client->setThreadJoined(id, false); });
     connect(pane->messageView(), &MessageView::threadClicked, this, &MainWindow::openThread);
     connect(pane, &ChannelPane::threadsWanted, this, [this](Snowflake channelId, const QPoint &pos) {
         auto *browser = new ThreadBrowser(this->store, this->client, channelId, this);

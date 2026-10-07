@@ -1568,6 +1568,35 @@ void Client::runThreadSearch(Snowflake channelId, bool archived, int offset, std
     });
 }
 
+void Client::setThreadJoined(Snowflake threadId, bool join)
+{
+    auto c = store->channels.find(threadId);
+    if (c == store->channels.end() || c->kind != ChannelKind::Thread || c->joined == join)
+        return;
+    // shown at once, the THREAD_MEMBER(S)_UPDATE that follows changes nothing then
+    c->joined = join;
+    const Snowflake guildId = c->guildId;
+    layoutGuild(guildId);
+    emit structureChanged();
+
+    const quint64 mine = attempt;
+    auto done = [this, mine, threadId, join, guildId](const RestReply &r) {
+        if (attempt != mine || r.ok())
+            return;
+        if (auto c = store->channels.find(threadId); c != store->channels.end() && c->joined == join) {
+            c->joined = !join;
+            layoutGuild(guildId);
+            emit structureChanged();
+        }
+        emit requestFailed(join ? tr("Couldn't join the thread: %1").arg(r.error) : tr("Couldn't leave the thread: %1").arg(r.error));
+    };
+    const QString path = QStringLiteral("/channels/%1/thread-members/@me").arg(threadId);
+    if (join)
+        rest.put(path, {}, done);
+    else
+        rest.del(path, done);
+}
+
 void Client::fetchThread(Snowflake threadId, std::function<void(bool ok)> done)
 {
     const quint64 mine = attempt;

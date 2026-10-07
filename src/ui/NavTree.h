@@ -40,6 +40,7 @@ public:
 signals:
     void channelActivated(Snowflake channelId, bool newTab);
     void markReadRequested(const QList<Snowflake> &channelIds);
+    void leaveThreadRequested(Snowflake threadId);
 
 protected:
     void drawRow(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;

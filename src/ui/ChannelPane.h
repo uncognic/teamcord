@@ -92,6 +92,8 @@ signals:
     void memberListToggled(bool visible);
     // the member list shows these rows of the channel's list
     void memberRowsWanted(Snowflake channelId, int first, int last);
+    // the join button on a thread we're not in
+    void joinThreadRequested(Snowflake threadId);
     // a thread line or the message menu: open this thread
     void threadOpenRequested(Snowflake threadId, bool newTab);
     // the threads button: browse this channel's threads, the popup goes at pos
@@ -113,6 +115,7 @@ private:
     QLabel *titleLabel;
     QLabel *topicLabel;
     QToolButton *threadsBtn;
+    QToolButton *joinBtn; // on threads we're not in
     QToolButton *pinsBtn;
     QToolButton *membersBtn;
     QLineEdit *search;

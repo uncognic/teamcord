@@ -62,6 +62,8 @@ public:
     void toggleReaction(Snowflake channelId, Snowflake messageId, int index);
     // a channel's active or archived threads, 25 a page
     void searchThreads(Snowflake channelId, bool archived, int offset, std::function<void(const ThreadPage &)> done);
+    // join or leave a thread: it shows in the tree or stops showing
+    void setThreadJoined(Snowflake threadId, bool join);
     // a thread we only know the id of, put in the store so it can be opened
     void fetchThread(Snowflake threadId, std::function<void(bool ok)> done);
     // reacts with this emoji, nothing if we already did

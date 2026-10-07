@@ -152,6 +152,10 @@ void NavTree::contextMenuEvent(QContextMenuEvent *e)
             unread = true;
     QAction *read = menu.addAction(tr("Mark as &Read"), this, [this, ids] { emit markReadRequested(ids); });
     read->setEnabled(unread);
+    if (item->data(0, SubKindRole).toInt() == int(ChannelKind::Thread)) {
+        menu.addSeparator();
+        menu.addAction(tr("&Leave Thread"), this, [this, id] { emit leaveThreadRequested(id); });
+    }
     if (kind == Server || kind == Category || kind == Folder) {
         menu.addSeparator();
         menu.addAction(item->isExpanded() ? tr("&Collapse") : tr("&Expand"), this,
