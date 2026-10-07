@@ -209,11 +209,10 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     connect(pane, &ChannelPane::joinThreadRequested, client, [this](Snowflake id) { this->client->setThreadJoined(id, true); });
     connect(nav, &NavTree::leaveThreadRequested, client, [this](Snowflake id) { this->client->setThreadJoined(id, false); });
     connect(pane->messageView(), &MessageView::threadClicked, this, &MainWindow::openThread);
-    connect(pane, &ChannelPane::threadsWanted, this, [this](Snowflake channelId, const QPoint &pos) {
-        auto *browser = new ThreadBrowser(this->store, this->client, channelId, this);
-        connect(browser, &ThreadBrowser::threadChosen, this, &MainWindow::openThread);
-        browser->popup(pos);
-    });
+    connect(pane, &ChannelPane::threadsWanted, this,
+            [this](Snowflake channelId, const QPoint &pos) { browseThreads(channelId, {}, pos); });
+    connect(nav, &NavTree::forumActivated, this,
+            [this](Snowflake forumId, const QRect &item) { browseThreads(forumId, item, {}); });
     connect(tabs, &QTabBar::currentChanged, this, [this](int i) {
         if (i < 0)
             return;
@@ -229,6 +228,16 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
             memberListAct->setChecked(on);
     });
     restoreLayout();
+}
+
+void MainWindow::browseThreads(Snowflake channelId, const QRect &besideGlobal, const QPoint &orAtGlobal)
+{
+    auto *browser = new ThreadBrowser(store, client, channelId, this);
+    connect(browser, &ThreadBrowser::threadChosen, this, &MainWindow::openThread);
+    if (besideGlobal.isValid())
+        browser->popupBeside(besideGlobal);
+    else
+        browser->popup(orAtGlobal);
 }
 
 void MainWindow::openThread(Snowflake threadId, bool newTab)
@@ -506,6 +515,12 @@ void MainWindow::setTab(int index, Snowflake channelId)
 
 void MainWindow::openChannel(Snowflake channelId, bool newTab)
 {
+    // a forum has no messages of its own, only posts
+    if (const Channel *c = store->channel(channelId); c && c->kind == ChannelKind::Forum) {
+        const QRect r = pane->rect();
+        browseThreads(channelId, {}, pane->mapToGlobal(QPoint(r.center().x() + 160, r.top() + 40)));
+        return;
+    }
     const int existing = tabFor(channelId);
     if (existing >= 0) {
         tabs->setCurrentIndex(existing);

@@ -41,6 +41,8 @@ signals:
     void channelActivated(Snowflake channelId, bool newTab);
     void markReadRequested(const QList<Snowflake> &channelIds);
     void leaveThreadRequested(Snowflake threadId);
+    // a forum has posts, not messages: browse them, beside this rect of the tree
+    void forumActivated(Snowflake forumId, const QRect &globalItemRect);
 
 protected:
     void drawRow(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
@@ -51,6 +53,8 @@ private:
     QTreeWidgetItem *addChannel(QTreeWidgetItem *parent, const Channel &c);
     void addVoiceUsers(QTreeWidgetItem *item, const Channel &c);
     QTreeWidgetItem *makeServer(const Guild &g);
+    // a channel item opening: forums show their posts, the rest open as tabs
+    void activate(QTreeWidgetItem *item, bool newTab);
     // text channels and dms at or under item
     static QList<Snowflake> channelsUnder(QTreeWidgetItem *item);
     // server, folder and section totals from what's under them

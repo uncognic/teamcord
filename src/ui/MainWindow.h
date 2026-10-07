@@ -28,6 +28,8 @@ public:
     void openChannel(Snowflake channelId, bool newTab);
     // a thread, fetched first if we don't know it yet
     void openThread(Snowflake threadId, bool newTab);
+    // the thread or post list of a channel, as a popup
+    void browseThreads(Snowflake channelId, const QRect &besideGlobal, const QPoint &orAtGlobal);
     ChannelPane *channelPane() const { return pane; }
 
 protected:

@@ -117,7 +117,9 @@ ThreadBrowser::ThreadBrowser(const Store *store, Client *client, Snowflake chann
 
     auto *top = new QHBoxLayout;
     top->setSpacing(0);
-    auto *title = new QLabel(tr("Threads in #%1").arg(store->channel(channelId) ? store->channel(channelId)->name : QString()), this);
+    const Channel *ch = store->channel(channelId);
+    const bool forum = ch && ch->kind == ChannelKind::Forum;
+    auto *title = new QLabel((forum ? tr("Posts in #%1") : tr("Threads in #%1")).arg(ch ? ch->name : QString()), this);
     QFont bold = theme::uiFont();
     bold.setBold(true);
     title->setFont(bold);
@@ -222,10 +224,19 @@ void ThreadBrowser::load(bool more)
             auto *more = new QListWidgetItem(tr("Load more"), self->list);
             more->setData(MoreRole, true);
         }
+        const Channel *ch = self->store->channel(self->channelId);
+        const bool forum = ch && ch->kind == ChannelKind::Forum;
         self->status->setText(self->list->count() ? QString()
-                                                  : self->archived ? tr("No archived threads.") : tr("No active threads."));
+                              : self->archived ? (forum ? tr("No archived posts.") : tr("No archived threads."))
+                                               : (forum ? tr("No posts.") : tr("No active threads.")));
         self->status->setVisible(!self->status->text().isEmpty());
     });
+}
+
+void ThreadBrowser::popupBeside(const QRect &globalRect)
+{
+    adjustSize();
+    popup(QPoint(globalRect.right() + 1 + width(), globalRect.top()));
 }
 
 void ThreadBrowser::popup(const QPoint &globalPos)

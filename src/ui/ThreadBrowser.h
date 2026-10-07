@@ -22,6 +22,8 @@ public:
 
     // shows it with its top right corner at pos, kept on screen. deletes itself when closed
     void popup(const QPoint &globalPos);
+    // the same, just right of this rect (a tree item), top aligned
+    void popupBeside(const QRect &globalRect);
 
 signals:
     void threadChosen(Snowflake threadId, bool newTab);

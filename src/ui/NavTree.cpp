@@ -89,10 +89,21 @@ NavTree::NavTree(const Store *store, QWidget *parent)
     connect(this, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item) {
         const int kind = item->data(0, KindRole).toInt();
         if (kind == TextChannel || kind == Dm)
-            emit channelActivated(item->data(0, IdRole).toULongLong(), false);
+            activate(item, false);
         else if (kind == Server || kind == Folder || kind == Category || kind == Section)
             item->setExpanded(!item->isExpanded());
     });
+}
+
+void NavTree::activate(QTreeWidgetItem *item, bool newTab)
+{
+    const Snowflake id = item->data(0, IdRole).toULongLong();
+    if (item->data(0, SubKindRole).toInt() == int(ChannelKind::Forum)) {
+        const QRect r = visualItemRect(item);
+        emit forumActivated(id, QRect(viewport()->mapToGlobal(r.topLeft()), r.size()));
+        return;
+    }
+    emit channelActivated(id, newTab);
 }
 
 void NavTree::mousePressEvent(QMouseEvent *e)
@@ -102,7 +113,7 @@ void NavTree::mousePressEvent(QMouseEvent *e)
         if (QTreeWidgetItem *item = itemAt(e->pos())) {
             const int kind = item->data(0, KindRole).toInt();
             if (kind == TextChannel || kind == Dm) {
-                emit channelActivated(item->data(0, IdRole).toULongLong(), true);
+                activate(item, true);
                 return;
             }
         }
@@ -141,7 +152,10 @@ void NavTree::contextMenuEvent(QContextMenuEvent *e)
     const QList<Snowflake> ids = channelsUnder(item);
 
     QMenu menu(this);
-    if (kind == TextChannel || kind == Dm) {
+    if (item->data(0, SubKindRole).toInt() == int(ChannelKind::Forum)) {
+        menu.addAction(tr("&Browse Posts"), this, [this, item] { activate(item, false); });
+        menu.addSeparator();
+    } else if (kind == TextChannel || kind == Dm) {
         menu.addAction(tr("&Open"), this, [this, id] { emit channelActivated(id, false); });
         menu.addAction(tr("Open in New &Tab"), this, [this, id] { emit channelActivated(id, true); });
         menu.addSeparator();
