@@ -1,5 +1,6 @@
 #include "ui/MessageView.h"
 
+#include "model/Prefs.h"
 #include "net/ImageCache.h"
 #include "ui/Avatars.h"
 #include "ui/Icons.h"
@@ -51,7 +52,13 @@ bool hasMoreHistory(const Store *st, Snowflake channelId)
     return channelId && st->historyLoaded.contains(channelId) && !st->historyComplete.contains(channelId);
 }
 
-int textLeft() { return Pad + Avatar + AvatarGap; }
+// without avatars the gutter is just wide enough for the hover time
+int textLeft()
+{
+    if (pref(Prefs::ShowChatAvatars))
+        return Pad + Avatar + AvatarGap;
+    return Pad + QFontMetrics(theme::smallFont()).horizontalAdvance(QStringLiteral("00:00 PM")) + 6;
+}
 
 // custom emoji are <img src="emoji:ID?size=N">. they're looked up in the image cache on every
 // paint rather than kept, so one still downloading appears as soon as it arrives
@@ -81,10 +88,16 @@ QString plainEmoji(QString text)
     return text.replace(re, QStringLiteral(":\\1:"));
 }
 
-// shown inline when discord told us how big it is, everything else is a file row
+// shown inline when discord told us how big it is (and images are on), everything else is a file row
 bool isImage(const Attachment &a)
 {
-    return a.contentType.startsWith(QLatin1String("image/")) && a.width > 0 && a.height > 0;
+    return pref(Prefs::ShowImages) && a.contentType.startsWith(QLatin1String("image/")) && a.width > 0 && a.height > 0;
+}
+
+// custom emoji in reactions drawn as their image, or as :name: like in the text
+bool emojiImage(const Reaction &r)
+{
+    return r.emojiId && pref(Prefs::CustomEmojiImages);
 }
 
 bool isSpoiler(const Attachment &a)
@@ -126,7 +139,10 @@ bool openable(const QString &url)
 QString timeText(const QDateTime &ts)
 {
     // the day dividers already carry the date
-    return ts.toLocalTime().toString(QStringLiteral("HH:mm"));
+    const bool seconds = pref(Prefs::ShowSeconds);
+    if (pref(Prefs::Clock24h))
+        return ts.toLocalTime().toString(seconds ? QStringLiteral("HH:mm:ss") : QStringLiteral("HH:mm"));
+    return ts.toLocalTime().toString(seconds ? QStringLiteral("h:mm:ss AP") : QStringLiteral("h:mm AP"));
 }
 
 QString dayText(const QDate &d)
@@ -357,7 +373,7 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
 
     Layout L;
     L.group = model->startsGroup(row);
-    L.day = model->startsDay(row);
+    L.day = model->startsDay(row) && pref(Prefs::DayDividers);
     int y = 0;
 
     // room for the load more button, which the view puts there
@@ -376,17 +392,19 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
     }
     L.top = L.day ? L.dayRect.bottom() + 3 : y;
 
+    const int extra = prefInt(Prefs::ExtraSpacing);
     if (L.group) {
-        y += GroupTop;
+        y += GroupTop + extra;
         if (m.replyTo) {
             L.replyRect = QRect(textX, y, textW, sfm.height());
             y += sfm.height() + 1;
         }
-        L.avatarRect = QRect(Pad, y, Avatar, Avatar);
+        if (pref(Prefs::ShowChatAvatars))
+            L.avatarRect = QRect(Pad, y, Avatar, Avatar);
         L.headerRect = QRect(textX, y, textW, fm.height());
         y += fm.height();
     } else {
-        y += ContTop;
+        y += ContTop + extra / 2;
     }
 
     if (hasBody(m)) {
@@ -409,7 +427,7 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
         }
     }
 
-    for (int i = 0; i < m.embeds.size(); ++i) {
+    for (int i = 0; i < m.embeds.size() && pref(Prefs::ShowEmbeds); ++i) {
         const Embed &e = m.embeds.at(i);
         const int ew = qMin(EmbedMax, textW);
         const int innerW = ew - 3 - EmbedPad * 2;
@@ -444,7 +462,7 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
         int x = textX;
         for (const Reaction &r : m.reactions) {
             const QString count = QLatin1Char(' ') + QString::number(r.count);
-            const int w = (r.emojiId ? ReactionEmoji : fm.horizontalAdvance(r.emoji)) + fm.horizontalAdvance(count) + 10;
+            const int w = (emojiImage(r) ? ReactionEmoji : fm.horizontalAdvance(r.emoji)) + fm.horizontalAdvance(count) + 10;
             if (x + w > textX + textW && x > textX) {
                 x = textX;
                 y += rh + 2;
@@ -611,8 +629,8 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
                         sfm.elidedText(preview, Qt::ElideRight, rr.right() - x));
         }
 
-        const QRect ar = L.avatarRect.translated(o);
-        p->drawPixmap(ar, avatars::user(*st, m.authorId, Avatar, p->device()->devicePixelRatio()));
+        if (!L.avatarRect.isNull())
+            p->drawPixmap(L.avatarRect.translated(o), avatars::user(*st, m.authorId, Avatar, p->device()->devicePixelRatio()));
 
         const QRect hr = L.headerRect.translated(o);
         const QString name = st->nameIn(guildId, m.authorId);
@@ -629,8 +647,10 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
         p->setFont(theme::smallFont());
         p->setPen(c.textMuted);
         const QRect gutter(r.left(), L.bodyRect.translated(o).top(), textLeft() - 4, fm.height());
+        // the gutter fits the time, not the seconds
+        const QString t = timeText(m.timestamp);
         p->drawText(gutter, Qt::AlignRight | Qt::AlignVCenter,
-                    m.timestamp.toLocalTime().toString(QStringLiteral("HH:mm")));
+                    pref(Prefs::ShowSeconds) ? QFontMetrics(theme::smallFont()).elidedText(t, Qt::ElideLeft, gutter.width()) : t);
     }
 
     if (L.body) {
@@ -724,7 +744,7 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
         p->drawRect(rr.adjusted(0, 0, -1, -1));
         p->setPen(c.text);
         const QString count = QLatin1Char(' ') + QString::number(rc.count);
-        if (!rc.emojiId) {
+        if (!emojiImage(rc)) {
             p->drawText(rr, Qt::AlignCenter, rc.emoji + count);
             continue;
         }
@@ -767,6 +787,8 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
 MessageView::MessageView(const Store *store, QWidget *parent)
     : QListView(parent)
 {
+    // any display preference changes how every message looks
+    connect(&Prefs::instance(), &Prefs::changed, this, [this] { refresh(); });
     model = new MessageModel(store, this);
     delegate = new MessageDelegate(model, this);
     setModel(model);

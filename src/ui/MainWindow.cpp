@@ -10,6 +10,7 @@
 #include "ui/MessageMenu.h"
 #include "ui/MessageView.h"
 #include "ui/NavTree.h"
+#include "ui/PreferencesDialog.h"
 #include "ui/ThreadBrowser.h"
 #include "ui/Theme.h"
 
@@ -253,6 +254,18 @@ void MainWindow::openThread(Snowflake threadId, bool newTab)
     });
 }
 
+void MainWindow::showPreferences()
+{
+    // one at a time, it isn't modal so chat stays usable while it's open
+    if (preferences) {
+        preferences->raise();
+        preferences->activateWindow();
+        return;
+    }
+    preferences = new PreferencesDialog(this);
+    preferences->show();
+}
+
 void MainWindow::restoreLayout()
 {
     QSettings s;
@@ -339,7 +352,8 @@ void MainWindow::setupMenus()
     channel->addAction(tr("&Close Tab"), QKeySequence(Qt::CTRL | Qt::Key_W), this, [this] { closeTab(tabs->currentIndex()); });
 
     QMenu *tools = mb->addMenu(tr("&Tools"));
-    tools->addAction(icons::get(QStringLiteral("gear")), tr("&Settings..."), QKeySequence::Preferences);
+    tools->addAction(icons::get(QStringLiteral("gear")), tr("&Preferences..."), QKeySequence::Preferences, this,
+                     &MainWindow::showPreferences);
     tools->addAction(tr("&Voice Settings..."));
 
     QMenu *help = mb->addMenu(tr("&Help"));
@@ -360,7 +374,7 @@ void MainWindow::setupToolBar()
     tb->setToolButtonStyle(Qt::ToolButtonIconOnly);
 
     tb->addAction(icons::get(QStringLiteral("accounts")), tr("Accounts"));
-    tb->addAction(icons::get(QStringLiteral("gear")), tr("Settings"));
+    tb->addAction(icons::get(QStringLiteral("gear")), tr("Preferences"), this, &MainWindow::showPreferences);
     tb->addSeparator();
 
     QAction *mute = tb->addAction(icons::get(QStringLiteral("mic")), tr("Mute microphone"));

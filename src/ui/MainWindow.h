@@ -3,7 +3,9 @@
 #include "model/Store.h"
 #include "net/Gateway.h"
 
+#include <QDialog>
 #include <QMainWindow>
+#include <QPointer>
 
 class QAction;
 class QLabel;
@@ -28,6 +30,7 @@ public:
     void openChannel(Snowflake channelId, bool newTab);
     // a thread, fetched first if we don't know it yet
     void openThread(Snowflake threadId, bool newTab);
+    void showPreferences();
     // the thread or post list of a channel, as a popup
     void browseThreads(Snowflake channelId, const QRect &besideGlobal, const QPoint &orAtGlobal);
     ChannelPane *channelPane() const { return pane; }
@@ -61,6 +64,7 @@ private:
     QTabBar *tabs;
     ChannelPane *pane;
     QSplitter *split;
+    QPointer<QDialog> preferences;
     QAction *channelListAct = nullptr;
     QAction *memberListAct = nullptr;
     QAction *loginAct = nullptr;

@@ -1,0 +1,68 @@
+#include "model/Prefs.h"
+
+#include <QMetaEnum>
+#include <QSettings>
+
+namespace tc {
+
+namespace {
+
+QString settingsKey(Prefs::Key k)
+{
+    // the enum name is the key on disk, so renaming one forgets it
+    return QStringLiteral("prefs/") + QString::fromLatin1(QMetaEnum::fromType<Prefs::Key>().valueToKey(k));
+}
+
+} // namespace
+
+Prefs &Prefs::instance()
+{
+    static Prefs prefs;
+    return prefs;
+}
+
+QVariant Prefs::defaultValue(Key k)
+{
+    switch (k) {
+    case ShowImages: return true;
+    case ShowEmbeds: return true;
+    case ShowChatAvatars: return true;
+    case CustomEmojiImages: return true;
+    case JumboEmoji: return true;
+    case ExtraSpacing: return 0;
+    case Clock24h: return true;
+    case ShowSeconds: return false;
+    case DayDividers: return true;
+    case KeyCount: break;
+    }
+    return {};
+}
+
+Prefs::Prefs()
+{
+    QSettings s;
+    values.reserve(KeyCount);
+    for (int k = 0; k < KeyCount; ++k) {
+        const QVariant def = defaultValue(Key(k));
+        QVariant v = s.value(settingsKey(Key(k)), def);
+        // what's on disk comes back as text, give it the default's type again
+        if (def.isValid() && v.metaType() != def.metaType())
+            v.convert(def.metaType());
+        values << v;
+    }
+}
+
+void Prefs::set(Key k, const QVariant &v)
+{
+    QVariant typed = v;
+    const QVariant def = defaultValue(k);
+    if (def.isValid() && typed.metaType() != def.metaType())
+        typed.convert(def.metaType());
+    if (values.at(k) == typed)
+        return;
+    values[k] = typed;
+    QSettings().setValue(settingsKey(k), typed);
+    emit changed(k);
+}
+
+} // namespace tc

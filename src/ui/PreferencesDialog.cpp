@@ -1,0 +1,199 @@
+#include "ui/PreferencesDialog.h"
+
+#include "ui/Icons.h"
+#include "ui/Theme.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QStackedWidget>
+#include <QVBoxLayout>
+
+namespace tc {
+
+PreferencesDialog::PreferencesDialog(QWidget *parent)
+    : QDialog(parent)
+{
+    setWindowTitle(tr("Preferences"));
+    setAttribute(Qt::WA_DeleteOnClose);
+
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(6, 6, 6, 6);
+    root->setSpacing(6);
+    auto *body = new QHBoxLayout;
+    body->setSpacing(6);
+    root->addLayout(body, 1);
+
+    pageList = new QListWidget(this);
+    pageList->setFixedWidth(120);
+    pageList->setIconSize(QSize(14, 14));
+    body->addWidget(pageList);
+    stack = new QStackedWidget(this);
+    body->addWidget(stack, 1);
+    connect(pageList, &QListWidget::currentRowChanged, stack, &QStackedWidget::setCurrentIndex);
+
+    buildPages();
+    pageList->setCurrentRow(0);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Apply
+                                             | QDialogButtonBox::RestoreDefaults,
+                                         this);
+    buttons->button(QDialogButtonBox::RestoreDefaults)->setToolTip(tr("Put this page's options back to how they start out"));
+    root->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, this, [this] {
+        apply();
+        accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this, &PreferencesDialog::apply);
+    connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, this,
+            &PreferencesDialog::restoreDefaults);
+}
+
+PreferencesDialog::Page &PreferencesDialog::addPage(const QString &title, const QString &icon)
+{
+    Page page;
+    page.widget = new QWidget;
+    auto *cols = new QHBoxLayout(page.widget);
+    cols->setContentsMargins(0, 0, 0, 0);
+    cols->setSpacing(8);
+    for (QVBoxLayout *&col : page.columns) {
+        col = new QVBoxLayout;
+        col->setSpacing(6);
+        cols->addLayout(col, 1);
+    }
+    stack->addWidget(page.widget);
+    new QListWidgetItem(icons::get(icon), title, pageList);
+    pages.push_back(page);
+    return pages.back();
+}
+
+QGroupBox *PreferencesDialog::addGroup(Page &page, int column, const QString &title)
+{
+    auto *box = new QGroupBox(title, page.widget);
+    auto *form = new QFormLayout(box);
+    form->setContentsMargins(8, 6, 8, 6);
+    form->setVerticalSpacing(3);
+    form->setLabelAlignment(Qt::AlignLeft);
+    form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+    page.columns[column]->addWidget(box);
+    return box;
+}
+
+void PreferencesDialog::check(Page &page, QGroupBox *group, Prefs::Key key, const QString &label, const QString &tip)
+{
+    auto *box = new QCheckBox(label, group);
+    box->setToolTip(tip);
+    box->setChecked(pref(key));
+    static_cast<QFormLayout *>(group->layout())->addRow(box);
+    read.insert(key, [box] { return QVariant(box->isChecked()); });
+    write.insert(key, [box](const QVariant &v) { box->setChecked(v.toBool()); });
+    page.keys << key;
+}
+
+void PreferencesDialog::spin(Page &page, QGroupBox *group, Prefs::Key key, const QString &label, int min, int max,
+                             const QString &suffix, const QString &tip)
+{
+    auto *box = new QSpinBox(group);
+    box->setRange(min, max);
+    box->setSuffix(suffix);
+    box->setValue(prefInt(key));
+    box->setToolTip(tip);
+    box->setMinimumWidth(70);
+    static_cast<QFormLayout *>(group->layout())->addRow(label, box);
+    read.insert(key, [box] { return QVariant(box->value()); });
+    write.insert(key, [box](const QVariant &v) { box->setValue(v.toInt()); });
+    page.keys << key;
+}
+
+void PreferencesDialog::combo(Page &page, QGroupBox *group, Prefs::Key key, const QString &label,
+                              const QList<std::pair<QString, QVariant>> &options, const QString &tip)
+{
+    auto *box = new QComboBox(group);
+    for (const auto &[text, value] : options)
+        box->addItem(text, value);
+    box->setToolTip(tip);
+    const auto select = [box](const QVariant &v) {
+        for (int i = 0; i < box->count(); ++i)
+            if (box->itemData(i) == v)
+                box->setCurrentIndex(i);
+    };
+    select(Prefs::instance().value(key));
+    static_cast<QFormLayout *>(group->layout())->addRow(label, box);
+    read.insert(key, [box] { return box->currentData(); });
+    write.insert(key, select);
+    page.keys << key;
+}
+
+void PreferencesDialog::line(Page &page, QGroupBox *group, Prefs::Key key, const QString &label, const QString &placeholder,
+                             const QString &tip)
+{
+    auto *edit = new QLineEdit(group);
+    edit->setText(Prefs::instance().text(key));
+    edit->setPlaceholderText(placeholder);
+    edit->setToolTip(tip);
+    edit->setMinimumWidth(140);
+    static_cast<QFormLayout *>(group->layout())->addRow(label, edit);
+    read.insert(key, [edit] { return QVariant(edit->text().trimmed()); });
+    write.insert(key, [edit](const QVariant &v) { edit->setText(v.toString()); });
+    page.keys << key;
+}
+
+void PreferencesDialog::note(QGroupBox *group, const QString &text)
+{
+    auto *label = new QLabel(text, group);
+    label->setWordWrap(true);
+    label->setFont(theme::smallFont());
+    label->setStyleSheet(QStringLiteral("color: %1;").arg(theme::colors().textDim.name()));
+    static_cast<QFormLayout *>(group->layout())->addRow(label);
+}
+
+void PreferencesDialog::buildPages()
+{
+    Page &general = addPage(tr("General"), QStringLiteral("gear"));
+
+    QGroupBox *display = addGroup(general, 0, tr("Chat Display"));
+    check(general, display, Prefs::ShowImages, tr("Show images in chat"),
+          tr("Attached pictures as thumbnails. Off, they're file rows you click to open"));
+    check(general, display, Prefs::ShowEmbeds, tr("Show link previews in chat"));
+    check(general, display, Prefs::ShowChatAvatars, tr("Show avatars in chat"));
+    check(general, display, Prefs::CustomEmojiImages, tr("Show custom emoji as images"),
+          tr("Off, they're written as :name:"));
+    check(general, display, Prefs::JumboEmoji, tr("Large emoji in emoji-only messages"));
+    check(general, display, Prefs::DayDividers, tr("Show day dividers"));
+    spin(general, display, Prefs::ExtraSpacing, tr("Extra message spacing"), 0, 12, tr(" px"));
+
+    QGroupBox *time = addGroup(general, 0, tr("Timestamps"));
+    combo(general, time, Prefs::Clock24h, tr("Clock"), { { tr("24 hour (13:05)"), true }, { tr("12 hour (1:05 PM)"), false } });
+    check(general, time, Prefs::ShowSeconds, tr("Show seconds"));
+
+    for (Page &p : pages)
+        for (QVBoxLayout *col : p.columns)
+            col->addStretch(1);
+}
+
+void PreferencesDialog::apply()
+{
+    for (auto it = read.cbegin(); it != read.cend(); ++it)
+        Prefs::instance().set(Prefs::Key(it.key()), it.value()());
+}
+
+void PreferencesDialog::restoreDefaults()
+{
+    const int index = stack->currentIndex();
+    if (index < 0 || index >= int(pages.size()))
+        return;
+    for (Prefs::Key key : std::as_const(std::next(pages.begin(), index)->keys))
+        if (const auto w = write.value(key))
+            w(Prefs::defaultValue(key));
+}
+
+} // namespace tc

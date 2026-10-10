@@ -1,5 +1,6 @@
 #include "ui/Markdown.h"
 
+#include "model/Prefs.h"
 #include "ui/Theme.h"
 
 #include <QRegularExpression>
@@ -84,9 +85,12 @@ QString toHtml(const QString &src, const UserResolver &resolveUser)
     });
 
     static const QRegularExpression onlyEmoji(QStringLiteral("^\\s*(?:<a?:\\w+:\\d+>\\s*){1,30}$"));
-    const int emojiSize = onlyEmoji.match(src).hasMatch() ? JumboEmoji : InlineEmoji;
+    const int emojiSize = pref(Prefs::JumboEmoji) && onlyEmoji.match(src).hasMatch() ? JumboEmoji : InlineEmoji;
     static const QRegularExpression customEmoji(QStringLiteral("&lt;a?:(\\w+):(\\d+)&gt;"));
+    const bool images = pref(Prefs::CustomEmojiImages);
     s = replaceAll(s, customEmoji, [&](const auto &m) {
+        if (!images)
+            return stash.put(QLatin1Char(':') + m.captured(1) + QLatin1Char(':'));
         return stash.put(QStringLiteral("<img src=\"emoji:%1?size=%2\" width=\"%2\" height=\"%2\" align=\"middle\" title=\":%3:\">")
                              .arg(m.captured(2))
                              .arg(emojiSize)
