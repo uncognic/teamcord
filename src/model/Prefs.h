@@ -22,6 +22,15 @@ public:
         Clock24h,
         ShowSeconds,
         DayDividers,
+        // tabs and window
+        TabCloseButtons,
+        MiddleClickClosesTab,
+        HighlightActiveTab,
+        RestoreTabs,
+        OpenInNewTab,       // a click in the channel list opens a tab, middle click replaces
+        ShowStatusBar,
+        ShowToolBar,
+        FlashTaskbar,       // mentions and dms while the window is in the background
 
         KeyCount
     };

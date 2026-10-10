@@ -10,6 +10,7 @@
 class QAction;
 class QLabel;
 class QSplitter;
+class QToolBar;
 class QTabBar;
 
 namespace tc {
@@ -37,6 +38,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *e) override;
+    bool eventFilter(QObject *watched, QEvent *e) override;
 
 private:
     // size, position, pane widths and which lists show, as they were last time
@@ -46,6 +48,13 @@ private:
     void setupToolBar();
     void setupStatusBar();
     int tabFor(Snowflake channelId) const;
+    // a new tab for the channel, not switched to
+    int addTabFor(Snowflake channelId);
+    // close buttons, highlight, bars: what the preferences say
+    void applyWindowPrefs();
+    // the tabs open last time, once the channels are known
+    void restoreTabs();
+    bool tabsRestored = false;
     void setTab(int index, Snowflake channelId);
     void closeTab(int index);
     // after servers or channels changed: retitle tabs, drop ones whose channel is gone
@@ -64,6 +73,7 @@ private:
     QTabBar *tabs;
     ChannelPane *pane;
     QSplitter *split;
+    QToolBar *toolBar = nullptr;
     QPointer<QDialog> preferences;
     QAction *channelListAct = nullptr;
     QAction *memberListAct = nullptr;

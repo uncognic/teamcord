@@ -33,6 +33,14 @@ QVariant Prefs::defaultValue(Key k)
     case Clock24h: return true;
     case ShowSeconds: return false;
     case DayDividers: return true;
+    case TabCloseButtons: return true;
+    case MiddleClickClosesTab: return true;
+    case HighlightActiveTab: return false;
+    case RestoreTabs: return true;
+    case OpenInNewTab: return false;
+    case ShowStatusBar: return true;
+    case ShowToolBar: return true;
+    case FlashTaskbar: return true;
     case KeyCount: break;
     }
     return {};

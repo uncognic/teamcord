@@ -823,6 +823,12 @@ void Client::handleMessageCreate(const QJsonObject &d)
     emit channelStateChanged(channelId);
     if (watching && m.authorId != store->selfId)
         markRead(channelId);
+    if (m.authorId != store->selfId && !c->muted) {
+        // a muted server still tells about mentions, like the official client
+        const bool guildMuted = c->guildId && store->guilds.value(c->guildId).muted;
+        if (m.mentionsMe || (c->isDm() && !guildMuted))
+            emit notableMessage(m);
+    }
 
     if (!tracksMessages(channelId))
         return;

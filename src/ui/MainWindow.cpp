@@ -10,25 +10,27 @@
 #include "ui/MessageMenu.h"
 #include "ui/MessageView.h"
 #include "ui/NavTree.h"
+#include "model/Prefs.h"
 #include "ui/PreferencesDialog.h"
 #include "ui/ThreadBrowser.h"
 #include "ui/Theme.h"
 
 #include <QApplication>
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenuBar>
-#include <QPointer>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
-#include <QCloseEvent>
+#include <QPointer>
 #include <QSettings>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTabBar>
-#include <QToolBar>
 #include <QTimer>
+#include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -126,6 +128,7 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
             unsavedToken.clear();
         }
         nav->rebuild();
+        restoreTabs();
         // after a reconnect: servers or channels may be gone, tabs follow
         syncTabs();
         showState(this->client->state());
@@ -203,7 +206,9 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         QTimer::singleShot(0, this, [this, reason] { showLogin(reason); });
     });
 
-    connect(nav, &NavTree::channelActivated, this, &MainWindow::openChannel);
+    // with "open in new tab" a click makes a tab and a middle click doesn't, the other way round
+    connect(nav, &NavTree::channelActivated, this,
+            [this](Snowflake id, bool newTab) { openChannel(id, newTab != pref(Prefs::OpenInNewTab)); });
     connect(nav, &NavTree::markReadRequested, client, &Client::markAllRead);
     connect(pane, &ChannelPane::memberRowsWanted, client, &Client::requestMemberRows);
     connect(pane, &ChannelPane::threadOpenRequested, this, &MainWindow::openThread);
@@ -228,7 +233,14 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         if (memberListAct)
             memberListAct->setChecked(on);
     });
+    connect(client, &Client::notableMessage, this, [this](const Message &) {
+        if (pref(Prefs::FlashTaskbar) && !isActiveWindow())
+            QApplication::alert(this);
+    });
+    tabs->installEventFilter(this);
     restoreLayout();
+    applyWindowPrefs();
+    connect(&Prefs::instance(), &Prefs::changed, this, &MainWindow::applyWindowPrefs);
 }
 
 void MainWindow::browseThreads(Snowflake channelId, const QRect &besideGlobal, const QPoint &orAtGlobal)
@@ -287,6 +299,11 @@ void MainWindow::saveLayout() const
     s.setValue(QStringLiteral("window/paneSplit"), pane->splitState());
     s.setValue(QStringLiteral("view/channelList"), channelListAct->isChecked());
     s.setValue(QStringLiteral("view/memberList"), memberListAct->isChecked());
+    QStringList open;
+    for (int i = 0; i < tabs->count(); ++i)
+        open << QString::number(tabs->tabData(i).toULongLong());
+    s.setValue(QStringLiteral("session/tabs"), open);
+    s.setValue(QStringLiteral("session/current"), QString::number(pane->channelId()));
 }
 
 void MainWindow::closeEvent(QCloseEvent *e)
@@ -319,6 +336,19 @@ void MainWindow::setupMenus()
     memberListAct->setChecked(true);
     memberListAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_U));
     connect(memberListAct, &QAction::toggled, pane, &ChannelPane::setMemberListVisible);
+    // these two are preferences too, the menu and the dialog stay in step
+    auto prefToggle = [this, view](const QString &text, Prefs::Key key) {
+        QAction *a = view->addAction(text);
+        a->setCheckable(true);
+        a->setChecked(pref(key));
+        connect(a, &QAction::toggled, this, [key](bool on) { Prefs::instance().set(key, on); });
+        connect(&Prefs::instance(), &Prefs::changed, a, [a, key](Prefs::Key k) {
+            if (k == key)
+                a->setChecked(pref(key));
+        });
+    };
+    prefToggle(tr("&Toolbar"), Prefs::ShowToolBar);
+    prefToggle(tr("&Status Bar"), Prefs::ShowStatusBar);
     view->addSeparator();
     view->addAction(tr("Zoom &In"), QKeySequence::ZoomIn);
     view->addAction(tr("Zoom &Out"), QKeySequence::ZoomOut);
@@ -368,6 +398,7 @@ void MainWindow::setupToolBar()
 {
     const auto &c = theme::colors();
     QToolBar *tb = addToolBar(tr("Main"));
+    toolBar = tb;
     tb->setObjectName(QStringLiteral("mainToolBar")); // saveState() goes by name
     tb->setMovable(false);
     tb->setIconSize(QSize(16, 16));
@@ -542,23 +573,7 @@ void MainWindow::openChannel(Snowflake channelId, bool newTab)
     }
 
     if (newTab || tabs->count() == 0) {
-        const int i = tabs->addTab(QString());
-        setTab(i, channelId);
-
-        auto *close = new QToolButton(tabs);
-        close->setIcon(icons::get(QStringLiteral("close"), theme::colors().textDim));
-        close->setIconSize(QSize(10, 10));
-        close->setAutoRaise(true);
-        close->setFixedSize(16, 16);
-        close->setToolTip(tr("Close tab"));
-        tabs->setTabButton(i, QTabBar::RightSide, close);
-        connect(close, &QToolButton::clicked, this, [this, close] {
-            for (int t = 0; t < tabs->count(); ++t)
-                if (tabs->tabButton(t, QTabBar::RightSide) == close) {
-                    closeTab(t);
-                    return;
-                }
-        });
+        const int i = addTabFor(channelId);
         tabs->setCurrentIndex(i);
         if (i == 0)
             showInPane(channelId); // currentChanged doesn't fire for the first tab
@@ -569,6 +584,74 @@ void MainWindow::openChannel(Snowflake channelId, bool newTab)
     setTab(cur, channelId);
     showInPane(channelId);
     nav->selectChannel(channelId);
+}
+
+int MainWindow::addTabFor(Snowflake channelId)
+{
+    const int i = tabs->addTab(QString());
+    setTab(i, channelId);
+
+    auto *close = new QToolButton(tabs);
+    close->setIcon(icons::get(QStringLiteral("close"), theme::colors().textDim));
+    close->setIconSize(QSize(10, 10));
+    close->setAutoRaise(true);
+    close->setFixedSize(16, 16);
+    close->setToolTip(tr("Close tab"));
+    close->setVisible(pref(Prefs::TabCloseButtons));
+    tabs->setTabButton(i, QTabBar::RightSide, close);
+    connect(close, &QToolButton::clicked, this, [this, close] {
+        for (int t = 0; t < tabs->count(); ++t)
+            if (tabs->tabButton(t, QTabBar::RightSide) == close) {
+                closeTab(t);
+                return;
+            }
+    });
+    return i;
+}
+
+void MainWindow::restoreTabs()
+{
+    if (std::exchange(tabsRestored, true) || tabs->count() || !pref(Prefs::RestoreTabs))
+        return;
+    QSettings s;
+    const QStringList ids = s.value(QStringLiteral("session/tabs")).toStringList();
+    const Snowflake current = s.value(QStringLiteral("session/current")).toULongLong();
+    // only the one in front loads, the others when they're switched to
+    for (const QString &id : ids) {
+        const Channel *c = store->channel(id.toULongLong());
+        if (c && c->kind != ChannelKind::Forum && c->kind != ChannelKind::Voice && c->kind != ChannelKind::Category
+            && tabFor(c->id) < 0)
+            addTabFor(c->id);
+    }
+    if (const int i = tabFor(current); i > 0)
+        tabs->setCurrentIndex(i);
+}
+
+void MainWindow::applyWindowPrefs()
+{
+    for (int i = 0; i < tabs->count(); ++i)
+        if (QWidget *b = tabs->tabButton(i, QTabBar::RightSide))
+            b->setVisible(pref(Prefs::TabCloseButtons));
+    tabs->setStyleSheet(pref(Prefs::HighlightActiveTab)
+                            ? QStringLiteral("QTabBar::tab:selected { border-top: 2px solid %1; font-weight: bold; }")
+                                  .arg(theme::colors().link.name())
+                            : QString());
+    statusBar()->setVisible(pref(Prefs::ShowStatusBar));
+    if (toolBar)
+        toolBar->setVisible(pref(Prefs::ShowToolBar));
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *e)
+{
+    // middle click on a tab closes it, like in a browser
+    if (watched == tabs && e->type() == QEvent::MouseButtonRelease && pref(Prefs::MiddleClickClosesTab)) {
+        auto *me = static_cast<QMouseEvent *>(e);
+        if (me->button() == Qt::MiddleButton) {
+            closeTab(tabs->tabAt(me->position().toPoint()));
+            return true;
+        }
+    }
+    return QMainWindow::eventFilter(watched, e);
 }
 
 void MainWindow::syncTabs()

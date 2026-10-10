@@ -175,6 +175,20 @@ void PreferencesDialog::buildPages()
     combo(general, time, Prefs::Clock24h, tr("Clock"), { { tr("24 hour (13:05)"), true }, { tr("12 hour (1:05 PM)"), false } });
     check(general, time, Prefs::ShowSeconds, tr("Show seconds"));
 
+    Page &window = addPage(tr("Window"), QStringLiteral("chat"));
+    QGroupBox *tabsGroup = addGroup(window, 0, tr("Tabs"));
+    check(window, tabsGroup, Prefs::TabCloseButtons, tr("Show close button on tabs"));
+    check(window, tabsGroup, Prefs::MiddleClickClosesTab, tr("Middle click closes a tab"));
+    check(window, tabsGroup, Prefs::HighlightActiveTab, tr("Extra highlighting on the active tab"));
+    check(window, tabsGroup, Prefs::RestoreTabs, tr("Restore tabs from the previous session"));
+    check(window, tabsGroup, Prefs::OpenInNewTab, tr("Open channels in a new tab"),
+          tr("A click in the channel list opens a new tab, a middle click reuses the current one"));
+    QGroupBox *win = addGroup(window, 1, tr("Window"));
+    check(window, win, Prefs::ShowToolBar, tr("Show toolbar"));
+    check(window, win, Prefs::ShowStatusBar, tr("Show status bar"));
+    check(window, win, Prefs::FlashTaskbar, tr("Flash the taskbar for mentions and DMs"),
+          tr("Only while the window is in the background, and not for muted channels"));
+
     for (Page &p : pages)
         for (QVBoxLayout *col : p.columns)
             col->addStretch(1);

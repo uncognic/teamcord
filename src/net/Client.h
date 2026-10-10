@@ -104,6 +104,9 @@ signals:
     void requestFailed(const QString &message);
     // someone started or stopped typing here, see store->typingNames
     void typingChanged(Snowflake channelId);
+    // someone else's message that mentions us or came in a dm, in a channel that isn't muted.
+    // for taskbar flashing and notifications, whether or not the channel is loaded
+    void notableMessage(const tc::Message &message);
 
 private:
     void onDispatch(const QString &type, const QJsonObject &d);
