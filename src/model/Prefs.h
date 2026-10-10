@@ -42,6 +42,17 @@ public:
         ComposeMaxLines,
         ScrollLines,        // per wheel step in chat
         InvertScroll,
+        // style
+        ChatFontFamily,     // empty for the interface font
+        ChatFontSize,       // points, view > zoom moves it
+        UiFontSize,         // points, after a restart
+        RoleColors,         // names in their role's color
+        TreeBadges,         // mention counts in the channel list
+        HideMutedChannels,
+        ShowVoiceUsers,
+        ShowThreadsInTree,
+        ShowChannelTopic,
+        ShowActivities,     // games and custom statuses in the member list
 
         KeyCount
     };

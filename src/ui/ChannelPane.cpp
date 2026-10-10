@@ -322,6 +322,7 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     composeRow->setSpacing(2);
     auto *attach = toolButton(QStringLiteral("clip"), tr("Upload a file"), bottom);
     compose = new ComposeEdit(bottom);
+    compose->setFont(theme::chatFont());
     auto *emoji = toolButton(QStringLiteral("smile"), tr("Emoji"), bottom);
     composeRow->addWidget(attach, 0, Qt::AlignTop);
     composeRow->addWidget(compose, 1);
@@ -342,6 +343,12 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
         cancelCompose();
     });
     connect(compose, &ComposeEdit::filesAdded, this, &ChannelPane::addFiles);
+    connect(&Prefs::instance(), &Prefs::changed, this, [this](Prefs::Key k) {
+        if (k == Prefs::ChatFontFamily || k == Prefs::ChatFontSize)
+            compose->setFont(theme::chatFont());
+        else if (k == Prefs::ShowChannelTopic && current)
+            refreshHeader();
+    });
     connect(emoji, &QToolButton::clicked, this, [this, emoji] {
         const Channel *ch = this->store->channel(current);
         if (!ch)
@@ -496,7 +503,8 @@ void ChannelPane::refreshHeader()
     // a thread has no topic, say where it is instead
     const Channel *parent = ch->kind == ChannelKind::Thread ? store->channel(ch->parentId) : nullptr;
     const QString topic = parent ? tr("Thread in #%1%2").arg(parent->name, ch->archived ? tr(", archived") : QString()) : ch->topic;
-    topicLabel->setText(topic);
+    // blanked rather than hidden, the label is what keeps the title on the left
+    topicLabel->setText(pref(Prefs::ShowChannelTopic) ? topic : QString());
     topicLabel->setToolTip(topic);
 
     if (dm) {

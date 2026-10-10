@@ -1,6 +1,7 @@
 #include "ui/NavTree.h"
 
 #include "net/ImageCache.h"
+#include "model/Prefs.h"
 #include "ui/Avatars.h"
 #include "ui/Icons.h"
 #include "ui/Theme.h"
@@ -45,7 +46,7 @@ QString channelIcon(ChannelKind k)
 
 int paintBadge(QPainter *p, const QRect &row, int count, bool mention)
 {
-    if (count <= 0)
+    if (count <= 0 || !pref(Prefs::TreeBadges))
         return 0;
     const auto &c = theme::colors();
     QFont f = theme::smallFont();
@@ -72,6 +73,12 @@ NavTree::NavTree(const Store *store, QWidget *parent)
         openState.insert(it.key(), it.value().toBool());
     connect(this, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *item) { remember(item, true); });
     connect(this, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem *item) { remember(item, false); });
+    connect(&Prefs::instance(), &Prefs::changed, this, [this](Prefs::Key k) {
+        if (k == Prefs::HideMutedChannels || k == Prefs::ShowVoiceUsers || k == Prefs::ShowThreadsInTree)
+            rebuild();
+        else if (k == Prefs::TreeBadges)
+            viewport()->update();
+    });
 
     setHeaderHidden(true);
     setIndentation(10);
@@ -195,6 +202,8 @@ QTreeWidgetItem *NavTree::addChannel(QTreeWidgetItem *parent, const Channel &c)
 
 void NavTree::addVoiceUsers(QTreeWidgetItem *item, const Channel &c)
 {
+    if (!pref(Prefs::ShowVoiceUsers))
+        return;
     for (Snowflake uid : c.voiceUsers) {
         auto *u = new QTreeWidgetItem(item);
         u->setData(0, KindRole, VoiceUser);
@@ -250,7 +259,8 @@ QTreeWidgetItem *NavTree::makeServer(const Guild &g)
     // threads we're in sit under their channel, oldest first
     QHash<Snowflake, QList<const Channel *>> threads;
     for (const Channel &t : store->channels)
-        if (t.guildId == g.id && t.kind == ChannelKind::Thread && t.joined && !t.archived && !t.hidden)
+        if (pref(Prefs::ShowThreadsInTree) && t.guildId == g.id && t.kind == ChannelKind::Thread && t.joined && !t.archived
+            && !t.hidden && !(t.muted && pref(Prefs::HideMutedChannels)))
             threads[t.parentId] << &t;
     for (auto &list : threads)
         std::sort(list.begin(), list.end(), [](const Channel *a, const Channel *b) { return a->id < b->id; });
@@ -269,6 +279,9 @@ QTreeWidgetItem *NavTree::makeServer(const Guild &g)
             cats.insert(c->id, ci);
             continue;
         }
+        // muted ones can be left out, unless something in them mentions us
+        if (c->muted && !c->mentions && pref(Prefs::HideMutedChannels))
+            continue;
         QTreeWidgetItem *parent = cats.value(c->parentId, gi);
         QTreeWidgetItem *item = addChannel(parent, *c);
         if (!c->muted && c->hasUnread())

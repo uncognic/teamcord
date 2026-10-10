@@ -6,6 +6,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QFontComboBox>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -147,6 +148,25 @@ void PreferencesDialog::line(Page &page, QGroupBox *group, Prefs::Key key, const
     page.keys << key;
 }
 
+void PreferencesDialog::fontFamily(Page &page, QGroupBox *group, Prefs::Key key, const QString &label)
+{
+    // the first entry is the interface font, saved as empty so it follows that one
+    auto *box = new QFontComboBox(group);
+    box->setEditable(false);
+    box->insertItem(0, tr("(interface font)"));
+    const QString family = Prefs::instance().text(key);
+    const auto select = [box](const QVariant &v) {
+        const QString f = v.toString();
+        box->setCurrentIndex(f.isEmpty() ? 0 : qMax(0, box->findText(f)));
+    };
+    select(family);
+    box->setMaximumWidth(170);
+    static_cast<QFormLayout *>(group->layout())->addRow(label, box);
+    read.insert(key, [box] { return QVariant(box->currentIndex() == 0 ? QString() : box->currentText()); });
+    write.insert(key, select);
+    page.keys << key;
+}
+
 void PreferencesDialog::note(QGroupBox *group, const QString &text)
 {
     auto *label = new QLabel(text, group);
@@ -196,6 +216,23 @@ void PreferencesDialog::buildPages()
     QGroupBox *scrolling = addGroup(chat, 1, tr("Scrolling"));
     spin(chat, scrolling, Prefs::ScrollLines, tr("Mouse wheel scrolls"), 1, 20, tr(" lines"));
     check(chat, scrolling, Prefs::InvertScroll, tr("Invert the scroll wheel in chat"));
+
+    Page &style = addPage(tr("Style"), QStringLiteral("smile"));
+    QGroupBox *fonts = addGroup(style, 0, tr("Fonts"));
+    fontFamily(style, fonts, Prefs::ChatFontFamily, tr("Chat font"));
+    spin(style, fonts, Prefs::ChatFontSize, tr("Chat font size"), 6, 24, tr(" pt"), tr("View > Zoom In and Zoom Out change it too"));
+    spin(style, fonts, Prefs::UiFontSize, tr("Interface font size"), 7, 16, tr(" pt"));
+    note(fonts, tr("The interface font size applies after a restart."));
+    QGroupBox *names = addGroup(style, 0, tr("Names"));
+    check(style, names, Prefs::RoleColors, tr("Color names by their role"));
+    check(style, names, Prefs::ShowActivities, tr("Show games and statuses in the member list"));
+    QGroupBox *tree = addGroup(style, 1, tr("Channel List"));
+    check(style, tree, Prefs::TreeBadges, tr("Show mention counts"));
+    check(style, tree, Prefs::HideMutedChannels, tr("Hide muted channels"), tr("Unless something in them mentions you"));
+    check(style, tree, Prefs::ShowVoiceUsers, tr("Show who's in voice channels"));
+    check(style, tree, Prefs::ShowThreadsInTree, tr("Show joined threads under their channel"));
+    QGroupBox *header = addGroup(style, 1, tr("Channel Header"));
+    check(style, header, Prefs::ShowChannelTopic, tr("Show the channel topic"));
 
     Page &window = addPage(tr("Window"), QStringLiteral("window"));
     QGroupBox *tabsGroup = addGroup(window, 0, tr("Tabs"));

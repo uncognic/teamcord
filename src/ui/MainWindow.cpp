@@ -350,9 +350,15 @@ void MainWindow::setupMenus()
     prefToggle(tr("&Toolbar"), Prefs::ShowToolBar);
     prefToggle(tr("&Status Bar"), Prefs::ShowStatusBar);
     view->addSeparator();
-    view->addAction(tr("Zoom &In"), QKeySequence::ZoomIn);
-    view->addAction(tr("Zoom &Out"), QKeySequence::ZoomOut);
-    view->addAction(tr("&Reset Zoom"), QKeySequence(Qt::CTRL | Qt::Key_0));
+    // zoom is the chat font size, the same one the preferences set
+    const auto zoom = [](int step) {
+        const int size = step ? qBound(6, prefInt(Prefs::ChatFontSize) + step, 24)
+                              : Prefs::defaultValue(Prefs::ChatFontSize).toInt();
+        Prefs::instance().set(Prefs::ChatFontSize, size);
+    };
+    view->addAction(tr("Zoom &In"), QKeySequence::ZoomIn, this, [zoom] { zoom(1); });
+    view->addAction(tr("Zoom &Out"), QKeySequence::ZoomOut, this, [zoom] { zoom(-1); });
+    view->addAction(tr("&Reset Zoom"), QKeySequence(Qt::CTRL | Qt::Key_0), this, [zoom] { zoom(0); });
 
     QMenu *server = mb->addMenu(tr("&Server"));
     serverReadAct = server->addAction(tr("Mark as &Read"), QKeySequence(Qt::SHIFT | Qt::Key_Escape), this, [this] {

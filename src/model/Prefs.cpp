@@ -51,6 +51,16 @@ QVariant Prefs::defaultValue(Key k)
     case ComposeMaxLines: return 8;
     case ScrollLines: return 3;
     case InvertScroll: return false;
+    case ChatFontFamily: return QString();
+    case ChatFontSize: return 9;
+    case UiFontSize: return 9;
+    case RoleColors: return true;
+    case TreeBadges: return true;
+    case HideMutedChannels: return false;
+    case ShowVoiceUsers: return true;
+    case ShowThreadsInTree: return true;
+    case ShowChannelTopic: return true;
+    case ShowActivities: return true;
     case KeyCount: break;
     }
     return {};

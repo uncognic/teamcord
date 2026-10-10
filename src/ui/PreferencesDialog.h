@@ -38,6 +38,7 @@ private:
                const QList<std::pair<QString, QVariant>> &options, const QString &tip = {});
     void line(Page &page, QGroupBox *group, Prefs::Key key, const QString &label, const QString &placeholder = {},
               const QString &tip = {});
+    void fontFamily(Page &page, QGroupBox *group, Prefs::Key key, const QString &label);
     // a note under a group, for things that take effect later
     void note(QGroupBox *group, const QString &text);
 

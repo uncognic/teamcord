@@ -1,6 +1,7 @@
 #include "ui/MemberList.h"
 
 #include "net/ImageCache.h"
+#include "model/Prefs.h"
 #include "ui/Avatars.h"
 #include "ui/Theme.h"
 
@@ -60,9 +61,9 @@ public:
         switch (role) {
         case Qt::DisplayRole: return store->nameIn(guild, e.userId);
         case MemberList::IdRole: return QVariant::fromValue<qulonglong>(e.userId);
-        case MemberList::ColorRole: return guild ? store->colorIn(guild, e.userId) : QColor();
+        case MemberList::ColorRole: return guild && pref(Prefs::RoleColors) ? store->colorIn(guild, e.userId) : QColor();
         case MemberList::PresenceRole: return u ? int(u->presence) : int(Presence::Offline);
-        case MemberList::ActivityRole: return u ? u->activity : QString();
+        case MemberList::ActivityRole: return u && pref(Prefs::ShowActivities) ? u->activity : QString();
         default: return {};
         }
     }
@@ -106,6 +107,8 @@ MemberList::MemberList(const Store *store, QWidget *parent)
         emit rowsWanted(top.isValid() ? top.row() : 0, bottom.isValid() ? bottom.row() : count - 1);
     });
     connect(verticalScrollBar(), &QScrollBar::valueChanged, this, &MemberList::visibleRowsMoved);
+    // colors and activities are read when drawn
+    connect(&Prefs::instance(), &Prefs::changed, viewport(), qOverload<>(&QWidget::update));
 }
 
 void MemberList::visibleRowsMoved()

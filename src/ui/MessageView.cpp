@@ -620,7 +620,7 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
             QFont sb = theme::smallFont();
             sb.setBold(true);
             p->setFont(sb);
-            const QColor oc = origAuthor ? st->colorIn(guildId, origAuthor) : QColor();
+            const QColor oc = origAuthor && pref(Prefs::RoleColors) ? st->colorIn(guildId, origAuthor) : QColor();
             p->setPen(oc.isValid() ? oc : c.textDim);
             p->drawText(QRect(x, rr.top(), rr.right() - x, rr.height()), Qt::AlignLeft | Qt::AlignVCenter, who);
             x += QFontMetrics(sb).horizontalAdvance(who) + 5;
@@ -635,7 +635,7 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
 
         const QRect hr = L.headerRect.translated(o);
         const QString name = st->nameIn(guildId, m.authorId);
-        const QColor nc = st->colorIn(guildId, m.authorId);
+        const QColor nc = pref(Prefs::RoleColors) ? st->colorIn(guildId, m.authorId) : QColor();
         p->setFont(bold);
         p->setPen(nc.isValid() ? nc : c.textBright);
         p->drawText(hr, Qt::AlignLeft | Qt::AlignVCenter, name);

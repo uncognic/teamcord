@@ -1,5 +1,7 @@
 #include "ui/Theme.h"
 
+#include "model/Prefs.h"
+
 #include <QApplication>
 #include <QPalette>
 #include <QStyleFactory>
@@ -43,14 +45,19 @@ const Colors &colors()
 QFont uiFont()
 {
     QFont f(QStringLiteral("Arial"));
-    f.setPointSizeF(9);
+    f.setPointSizeF(qBound(7, prefInt(Prefs::UiFontSize), 16));
     f.setStyleHint(QFont::SansSerif);
     return f;
 }
 
 QFont chatFont()
 {
-    return uiFont();
+    QFont f = uiFont();
+    const QString family = Prefs::instance().text(Prefs::ChatFontFamily);
+    if (!family.isEmpty())
+        f.setFamily(family);
+    f.setPointSizeF(qBound(6, prefInt(Prefs::ChatFontSize), 24));
+    return f;
 }
 
 QFont monoFont()
@@ -64,7 +71,7 @@ QFont monoFont()
 QFont smallFont()
 {
     QFont f = uiFont();
-    f.setPointSizeF(8);
+    f.setPointSizeF(f.pointSizeF() - 1);
     return f;
 }
 
