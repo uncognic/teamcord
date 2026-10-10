@@ -31,6 +31,17 @@ public:
         ShowStatusBar,
         ShowToolBar,
         FlashTaskbar,       // mentions and dms while the window is in the background
+        // chat behavior
+        CtrlEnterSends,     // enter makes a new line then
+        SendTyping,         // others see us typing
+        ShowTyping,
+        MarkReadOnView,     // the channel on screen counts as read, else only esc does
+        ReplyMention,       // replies ping the author unless turned off for one
+        ConfirmDelete,
+        UpArrowEdits,
+        ComposeMaxLines,
+        ScrollLines,        // per wheel step in chat
+        InvertScroll,
 
         KeyCount
     };

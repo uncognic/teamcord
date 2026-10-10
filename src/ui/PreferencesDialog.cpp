@@ -175,7 +175,29 @@ void PreferencesDialog::buildPages()
     combo(general, time, Prefs::Clock24h, tr("Clock"), { { tr("24 hour (13:05)"), true }, { tr("12 hour (1:05 PM)"), false } });
     check(general, time, Prefs::ShowSeconds, tr("Show seconds"));
 
-    Page &window = addPage(tr("Window"), QStringLiteral("chat"));
+    Page &chat = addPage(tr("Chat"), QStringLiteral("chat"));
+    QGroupBox *writing = addGroup(chat, 0, tr("Writing"));
+    combo(chat, writing, Prefs::CtrlEnterSends, tr("Send with"),
+          { { tr("Enter (Shift+Enter for a new line)"), false }, { tr("Ctrl+Enter (Enter for a new line)"), true } });
+    check(chat, writing, Prefs::ReplyMention, tr("Mention the author when replying"),
+          tr("What the @ button in the reply bar starts as"));
+    check(chat, writing, Prefs::UpArrowEdits, tr("Up arrow in an empty box edits your last message"));
+    check(chat, writing, Prefs::ConfirmDelete, tr("Ask before deleting a message"), tr("Holding Shift skips it either way"));
+    spin(chat, writing, Prefs::ComposeMaxLines, tr("Message box grows up to"), 1, 30, tr(" lines"));
+
+    QGroupBox *reading = addGroup(chat, 0, tr("Reading"));
+    check(chat, reading, Prefs::MarkReadOnView, tr("Mark channels read while viewing them"),
+          tr("Off, a channel stays unread until you press Esc or use Mark as Read"));
+
+    QGroupBox *privacy = addGroup(chat, 1, tr("Typing"));
+    check(chat, privacy, Prefs::SendTyping, tr("Let others see when I'm typing"));
+    check(chat, privacy, Prefs::ShowTyping, tr("Show when others are typing"));
+
+    QGroupBox *scrolling = addGroup(chat, 1, tr("Scrolling"));
+    spin(chat, scrolling, Prefs::ScrollLines, tr("Mouse wheel scrolls"), 1, 20, tr(" lines"));
+    check(chat, scrolling, Prefs::InvertScroll, tr("Invert the scroll wheel in chat"));
+
+    Page &window = addPage(tr("Window"), QStringLiteral("window"));
     QGroupBox *tabsGroup = addGroup(window, 0, tr("Tabs"));
     check(window, tabsGroup, Prefs::TabCloseButtons, tr("Show close button on tabs"));
     check(window, tabsGroup, Prefs::MiddleClickClosesTab, tr("Middle click closes a tab"));

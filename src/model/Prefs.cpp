@@ -41,6 +41,16 @@ QVariant Prefs::defaultValue(Key k)
     case ShowStatusBar: return true;
     case ShowToolBar: return true;
     case FlashTaskbar: return true;
+    case CtrlEnterSends: return false;
+    case SendTyping: return true;
+    case ShowTyping: return true;
+    case MarkReadOnView: return true;
+    case ReplyMention: return true;
+    case ConfirmDelete: return true;
+    case UpArrowEdits: return true;
+    case ComposeMaxLines: return 8;
+    case ScrollLines: return 3;
+    case InvertScroll: return false;
     case KeyCount: break;
     }
     return {};

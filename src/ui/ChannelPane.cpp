@@ -1,5 +1,6 @@
 #include "ui/ChannelPane.h"
 
+#include "model/Prefs.h"
 #include "ui/EmojiPicker.h"
 #include "ui/Icons.h"
 #include "ui/MemberList.h"
@@ -90,6 +91,10 @@ ComposeEdit::ComposeEdit(QWidget *parent)
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     document()->setDocumentMargin(2);
     connect(document(), &QTextDocument::contentsChanged, this, &ComposeEdit::fitHeight);
+    connect(&Prefs::instance(), &Prefs::changed, this, [this](Prefs::Key k) {
+        if (k == Prefs::ComposeMaxLines)
+            fitHeight();
+    });
     fitHeight();
 }
 
@@ -113,8 +118,9 @@ void ComposeEdit::fitHeight()
     // QPlainTextEdit's document height is a line count, not pixels
     const QFontMetrics fm(font());
     const int wanted = qMax(1, qCeil(document()->size().height()));
-    const int lines = qMin(wanted, 8);
-    setVerticalScrollBarPolicy(wanted > 8 ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
+    const int most = qMax(1, prefInt(Prefs::ComposeMaxLines));
+    const int lines = qMin(wanted, most);
+    setVerticalScrollBarPolicy(wanted > most ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
     // doc margin, 1px border and 2px stylesheet padding on each side
     const int chrome = 2 * int(document()->documentMargin()) + 2 * frameWidth() + 4;
     setFixedHeight(lines * fm.lineSpacing() + chrome);
@@ -122,7 +128,11 @@ void ComposeEdit::fitHeight()
 
 void ComposeEdit::keyPressEvent(QKeyEvent *e)
 {
-    if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !(e->modifiers() & Qt::ShiftModifier)) {
+    // enter sends and shift+enter breaks the line, or ctrl+enter sends and enter breaks it
+    const bool enter = e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter;
+    const bool sends = pref(Prefs::CtrlEnterSends) ? (e->modifiers() & Qt::ControlModifier)
+                                                   : !(e->modifiers() & Qt::ShiftModifier);
+    if (enter && sends) {
         const QString text = toPlainText().trimmed();
         if (!text.isEmpty() || sendEmpty) {
             // cleared first, a finished edit puts the earlier draft back
@@ -135,7 +145,7 @@ void ComposeEdit::keyPressEvent(QKeyEvent *e)
         emit cancelled();
         return;
     }
-    if (e->key() == Qt::Key_Up && e->modifiers() == Qt::NoModifier && document()->isEmpty()) {
+    if (e->key() == Qt::Key_Up && e->modifiers() == Qt::NoModifier && document()->isEmpty() && pref(Prefs::UpArrowEdits)) {
         emit editLastRequested();
         return;
     }
@@ -517,8 +527,8 @@ void ChannelPane::startReply(Snowflake messageId)
     modeLabel->setText(tr("Replying to <b style=\"color:%1\">%2</b>").arg(theme::colors().textBright.name(), who));
     // pinging yourself does nothing
     mentionBtn->setVisible(m->authorId != store->selfId);
-    mentionBtn->setChecked(true);
-    mentionBtn->setText(tr("@ On"));
+    mentionBtn->setChecked(pref(Prefs::ReplyMention));
+    mentionBtn->setText(mentionBtn->isChecked() ? tr("@ On") : tr("@ Off"));
     modeBar->show();
     compose->setCancellable(true);
     compose->setFocus();
@@ -593,7 +603,7 @@ bool ChannelPane::memberListVisible() const
 
 void ChannelPane::setTyping(const QStringList &names)
 {
-    if (names.isEmpty())
+    if (names.isEmpty() || !pref(Prefs::ShowTyping))
         typingLabel->clear();
     else if (names.size() == 1)
         typingLabel->setText(tr("%1 is typing...").arg(names.first()));

@@ -13,6 +13,7 @@
 #include <QDesktopServices>
 #include <QLocale>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QPainter>
 #include <QRegularExpression>
 #include <QScrollBar>
@@ -1011,6 +1012,20 @@ void MessageView::leaveEvent(QEvent *e)
 {
     viewport()->unsetCursor();
     QListView::leaveEvent(e);
+}
+
+void MessageView::wheelEvent(QWheelEvent *e)
+{
+    // a wheel step is so many lines of chat text, a touchpad scrolls by its pixels
+    const int sign = pref(Prefs::InvertScroll) ? -1 : 1;
+    QScrollBar *bar = verticalScrollBar();
+    int dy = 0;
+    if (!e->pixelDelta().isNull())
+        dy = e->pixelDelta().y();
+    else
+        dy = e->angleDelta().y() * prefInt(Prefs::ScrollLines) * QFontMetrics(theme::chatFont()).lineSpacing() / 120;
+    bar->setValue(bar->value() - sign * dy);
+    e->accept();
 }
 
 void MessageView::resizeEvent(QResizeEvent *e)

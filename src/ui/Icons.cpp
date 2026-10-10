@@ -44,6 +44,7 @@ const QHash<QString, QString> &shapes()
         { "accounts", "<path d='M1.5 3.5h13v9h-13z'/><circle cx='5.5' cy='7' r='1.5'/><path d='M3 11c.3-1.3 1.3-2 2.5-2s2.2.7 2.5 2M9.5 6.5h3.5M9.5 9h3.5'/>" },
         { "inbox", "<path d='M1.5 9 3.5 3h9l2 6v4.5h-13z'/><path d='M1.5 9h4l1 1.5h3l1-1.5h4'/>" },
         { "close", "<path d='m4 4 8 8M12 4l-8 8'/>" },
+        { "window", "<path d='M1.5 2.5h13v11h-13zM1.5 5.5h13'/>" },
     };
     return s;
 }

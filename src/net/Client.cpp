@@ -1,5 +1,6 @@
 #include "net/Client.h"
 
+#include "model/Prefs.h"
 #include "net/Http.h"
 #include "net/Identity.h"
 #include "net/Json.h"
@@ -212,14 +213,14 @@ void Client::openChannel(Snowflake channelId)
     if (store->channel(channelId) && !store->historyLoaded.contains(channelId))
         fetchHistory(channelId);
     subscribeMembers(channelId);
-    if (windowActive)
+    if (windowActive && pref(Prefs::MarkReadOnView))
         markRead(channelId);
 }
 
 void Client::setWindowActive(bool a)
 {
     windowActive = a;
-    if (a && active)
+    if (a && active && pref(Prefs::MarkReadOnView))
         markRead(active);
 }
 
@@ -698,7 +699,7 @@ void Client::handleReaction(const QString &type, const QJsonObject &d)
 
 void Client::startedTyping(Snowflake channelId)
 {
-    if (!store->selfId || !store->channel(channelId))
+    if (!store->selfId || !store->channel(channelId) || !pref(Prefs::SendTyping))
         return;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     if (now - lastTypingSent.value(channelId) < TypingResendMs)
@@ -807,7 +808,8 @@ void Client::handleMessageCreate(const QJsonObject &d)
     // their message is what they were typing
     stopTyping(channelId, m.authorId);
     c->lastMessageId = qMax(c->lastMessageId, m.id);
-    const bool watching = channelId == active && windowActive;
+    // with marking read on view off, what comes in on screen stays unread until esc
+    const bool watching = channelId == active && windowActive && pref(Prefs::MarkReadOnView);
     if (m.authorId == store->selfId) {
         // discord counts our own messages as read
         c->lastReadId = c->lastMessageId;

@@ -1,5 +1,6 @@
 #include "ui/MessageMenu.h"
 
+#include "model/Prefs.h"
 #include "model/Store.h"
 #include "net/Client.h"
 #include "ui/ChannelPane.h"
@@ -86,8 +87,8 @@ void show(Client *client, const Store *store, ChannelPane *pane, Snowflake messa
         if (m.authorId == store->selfId || client->canManageMessages(channelId)) {
             menu.addSeparator();
             menu.addAction(tr("Delete Message"), [=, text = m.content] {
-                // shift skips the question, like discord
-                if (!(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier)) {
+                // shift skips the question, like discord, and so does turning it off
+                if (pref(Prefs::ConfirmDelete) && !(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier)) {
                     QString preview = text.left(200);
                     if (preview.size() < text.size())
                         preview += QStringLiteral("...");
