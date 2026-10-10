@@ -3,6 +3,7 @@
 #include "model/Store.h"
 
 #include <QAbstractListModel>
+#include <QCache>
 #include <QListView>
 #include <QStyledItemDelegate>
 
@@ -87,15 +88,19 @@ private:
         QRect thread; // "thread name, 12 messages" under a message that started one
     };
 
-    Layout layoutFor(int row, int width) const;
+    // withDocs false is enough for the height: known heights are reused without building text
+    Layout layoutFor(int row, int width, bool withDocs = true) const;
     QTextDocument *bodyDoc(const Message &m, Snowflake guildId, int width) const;
     QTextDocument *embedDoc(Snowflake msgId, int idx, const Embed &e, int width) const;
     int viewWidth() const;
 
     MessageModel *model;
     QAbstractItemView *view;
-    mutable QHash<Snowflake, QTextDocument *> docs;
-    mutable QHash<QString, QTextDocument *> embedDocs;
+    // laid out text for what's on screen and near it. the rest only needs its height, kept
+    // separately, so a long scrollback doesn't hold a document per message
+    mutable QCache<Snowflake, QTextDocument> docs;
+    mutable QCache<QString, QTextDocument> embedDocs;
+    mutable QHash<QString, std::pair<int, int>> heights; // "id" or "id/embed" -> width, height
 };
 
 class MessageView : public QListView

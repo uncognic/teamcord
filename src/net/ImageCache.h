@@ -29,7 +29,8 @@ signals:
     void loaded(const QString &url);
 
 private:
-    const QImage *original(const QString &url);
+    // decoded, from memory or the disk cache. null when we don't have it yet
+    QImage original(const QString &url);
     void fetch(const QString &url);
     QString diskPath(const QString &url) const;
     void pruneDisk();

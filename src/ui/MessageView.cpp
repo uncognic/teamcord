@@ -36,6 +36,7 @@ constexpr int EmbedPad = 5;
 constexpr int GroupMinutes = 7; // runs break after this long
 constexpr int LoadMoreSpace = 28; // above the oldest message while there's more history
 constexpr int ReactionEmoji = 16;
+constexpr int CachedDocs = 150; // a couple of tall screens' worth
 constexpr int ImageMaxW = 400;
 constexpr int ImageMaxH = 300;
 
@@ -234,7 +235,7 @@ bool MessageModel::startsDay(int row) const
 // ---- delegate ----
 
 MessageDelegate::MessageDelegate(MessageModel *model, QAbstractItemView *view)
-    : QStyledItemDelegate(view), model(model), view(view)
+    : QStyledItemDelegate(view), model(model), view(view), docs(CachedDocs), embedDocs(CachedDocs)
 {
 }
 
@@ -245,24 +246,20 @@ MessageDelegate::~MessageDelegate()
 
 void MessageDelegate::forget(Snowflake messageId)
 {
-    delete docs.take(messageId);
-    const QString prefix = QString::number(messageId) + QLatin1Char('/');
-    for (auto it = embedDocs.begin(); it != embedDocs.end();) {
-        if (it.key().startsWith(prefix)) {
-            delete it.value();
-            it = embedDocs.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    docs.remove(messageId);
+    const QString id = QString::number(messageId);
+    const QString prefix = id + QLatin1Char('/');
+    for (const QString &key : embedDocs.keys())
+        if (key.startsWith(prefix))
+            embedDocs.remove(key);
+    heights.removeIf([&](const auto &it) { return it.key() == id || it.key().startsWith(prefix); });
 }
 
 void MessageDelegate::clearCache()
 {
-    qDeleteAll(docs);
     docs.clear();
-    qDeleteAll(embedDocs);
     embedDocs.clear();
+    heights.clear();
 }
 
 int MessageDelegate::viewWidth() const
@@ -281,12 +278,18 @@ static QTextDocument *makeDoc(const QString &html, const QFont &font, int width)
     return doc;
 }
 
+// a message with nothing to say in text: only files, embeds or reactions
+static bool hasBody(const Message &m)
+{
+    return !m.content.isEmpty() || !m.sendError.isEmpty() || (m.pending && !m.attachments.isEmpty());
+}
+
 QTextDocument *MessageDelegate::bodyDoc(const Message &m, Snowflake guildId, int width) const
 {
     const bool uploading = m.pending && !m.attachments.isEmpty();
-    if (m.content.isEmpty() && m.sendError.isEmpty() && !uploading)
+    if (!hasBody(m))
         return nullptr;
-    if (QTextDocument *doc = docs.value(m.id)) {
+    if (QTextDocument *doc = docs.object(m.id)) {
         if (doc->textWidth() != width)
             doc->setTextWidth(width);
         return doc;
@@ -316,7 +319,7 @@ QTextDocument *MessageDelegate::embedDoc(Snowflake msgId, int idx, const Embed &
     if (e.description.isEmpty())
         return nullptr;
     const QString key = QStringLiteral("%1/%2").arg(msgId).arg(idx);
-    if (QTextDocument *doc = embedDocs.value(key)) {
+    if (QTextDocument *doc = embedDocs.object(key)) {
         if (doc->textWidth() != width)
             doc->setTextWidth(width);
         return doc;
@@ -328,8 +331,21 @@ QTextDocument *MessageDelegate::embedDoc(Snowflake msgId, int idx, const Embed &
     return doc;
 }
 
-MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width) const
+MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool withDocs) const
 {
+    // the height of some laid out text, built (and remembered) unless an earlier one will do
+    const auto textHeight = [this, withDocs](const QString &key, int w, const auto &build) {
+        if (!withDocs) {
+            const auto it = heights.constFind(key);
+            if (it != heights.constEnd() && it->first == w)
+                return std::pair<QTextDocument *, int> { nullptr, it->second };
+        }
+        QTextDocument *doc = build();
+        const int h = doc ? qCeil(doc->size().height()) : 0;
+        heights.insert(key, { w, h });
+        return std::pair<QTextDocument *, int> { doc, h };
+    };
+
     const Message &m = model->at(row);
     const Channel *ch = model->store()->channel(m.channelId);
     const Snowflake guildId = ch ? ch->guildId : 0;
@@ -373,8 +389,9 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width) const
         y += ContTop;
     }
 
-    if ((L.body = bodyDoc(m, guildId, textW))) {
-        const int h = qCeil(L.body->size().height());
+    if (hasBody(m)) {
+        const auto [doc, h] = textHeight(QString::number(m.id), textW, [&] { return bodyDoc(m, guildId, textW); });
+        L.body = doc;
         L.bodyRect = QRect(textX, y, textW, h);
         y += h;
     }
@@ -399,7 +416,13 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width) const
         const int innerX = textX + 3 + EmbedPad;
         y += 3;
         EmbedLayout el;
-        el.desc = embedDoc(m.id, i, e, innerW);
+        int descH = 0;
+        if (!e.description.isEmpty()) {
+            const auto [doc, h] = textHeight(QStringLiteral("%1/%2").arg(m.id).arg(i), innerW,
+                                             [&] { return embedDoc(m.id, i, e, innerW); });
+            el.desc = doc;
+            descH = h;
+        }
         int h = EmbedPad;
         if (!e.provider.isEmpty())
             h += sfm.height() + 1;
@@ -408,8 +431,7 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width) const
             h += fm.height() + 1;
         }
         el.descPos = QPoint(innerX, y + h);
-        if (el.desc)
-            h += qCeil(el.desc->size().height());
+        h += descH;
         h += EmbedPad;
         el.rect = QRect(textX, y, ew, h);
         y += h;
@@ -490,7 +512,7 @@ int MessageDelegate::reactionAt(int row, int width, const QPoint &pos) const
 
 QSize MessageDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const
 {
-    return QSize(viewWidth(), layoutFor(index.row(), viewWidth()).height);
+    return QSize(viewWidth(), layoutFor(index.row(), viewWidth(), false).height);
 }
 
 void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const

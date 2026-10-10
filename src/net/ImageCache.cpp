@@ -14,13 +14,15 @@
 
 #include <algorithm>
 #include <limits>
-#include <memory>
 
 namespace tc {
 
 namespace {
 
-constexpr int MemoryKiB = 64 * 1024; // per cache, decoded pixels add up fast
+// decoded pixels add up fast, and everything is on disk too, so a miss costs a decode not a download.
+// originals only matter until they're scaled, what's drawn is the scaled copy
+constexpr int OriginalsKiB = 12 * 1024;
+constexpr int ScaledKiB = 32 * 1024;
 constexpr qint64 DiskBytes = 200LL * 1024 * 1024;
 constexpr qint64 RetryMs = 60 * 1000; // after a network failure. http errors stay failed
 
@@ -36,8 +38,8 @@ ImageCache::ImageCache(Http *http, QObject *parent)
       http(http),
       dir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/images"))
 {
-    originals.setMaxCost(MemoryKiB);
-    scaled.setMaxCost(MemoryKiB);
+    originals.setMaxCost(OriginalsKiB);
+    scaled.setMaxCost(ScaledKiB);
     QDir().mkpath(dir);
     // trim once per run, off the startup path
     QTimer::singleShot(5000, this, &ImageCache::pruneDisk);
@@ -58,43 +60,41 @@ QPixmap ImageCache::get(const QString &url, QSize size, qreal dpr)
     if (const QPixmap *pm = scaled.object(key))
         return *pm;
 
-    const QImage *img = original(url);
-    if (!img) {
+    const QImage img = original(url);
+    if (img.isNull()) {
         fetch(url);
         return {};
     }
 
-    QPixmap pm = QPixmap::fromImage(img->scaled(px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    QPixmap pm = QPixmap::fromImage(img.scaled(px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
     pm.setDevicePixelRatio(dpr);
     scaled.insert(key, new QPixmap(pm), qMax(1, px.width() * px.height() * 4 / 1024));
     return pm;
 }
 
-const QImage *ImageCache::original(const QString &url)
+QImage ImageCache::original(const QString &url)
 {
     if (const QImage *img = originals.object(url))
-        return img;
+        return *img;
 
     // fell out of memory or never loaded this run, try the disk
     QFile f(diskPath(url));
     if (!f.open(QIODevice::ReadOnly))
-        return nullptr;
-    auto img = std::make_unique<QImage>();
-    if (!img->loadFromData(f.readAll())) {
+        return {};
+    QImage img;
+    if (!img.loadFromData(f.readAll())) {
         f.close();
         f.remove();
-        return nullptr;
+        return {};
     }
     f.close();
     // touch it so pruning drops the least recently used files first
     if (f.open(QIODevice::ReadWrite))
         f.setFileTime(QDateTime::currentDateTimeUtc(), QFileDevice::FileModificationTime);
 
-    const int cost = costKiB(*img);
-    QImage *raw = img.release();
-    if (!originals.insert(url, raw, cost))
-        return nullptr; // bigger than the whole cache, insert already deleted it
-    return raw;
+    // one bigger than the whole cache isn't kept, but this caller still gets it to scale
+    originals.insert(url, new QImage(img), costKiB(img));
+    return img;
 }
 
 void ImageCache::fetch(const QString &url)
