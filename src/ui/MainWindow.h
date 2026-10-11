@@ -32,12 +32,15 @@ public:
     // a thread, fetched first if we don't know it yet
     void openThread(Snowflake threadId, bool newTab);
     void showPreferences();
+    // really quit, also when closing only hides to the tray
+    void quit();
     // the thread or post list of a channel, as a popup
     void browseThreads(Snowflake channelId, const QRect &besideGlobal, const QPoint &orAtGlobal);
     ChannelPane *channelPane() const { return pane; }
 
 protected:
     void closeEvent(QCloseEvent *e) override;
+    void changeEvent(QEvent *e) override;
     bool eventFilter(QObject *watched, QEvent *e) override;
 
 private:
@@ -74,6 +77,8 @@ private:
     ChannelPane *pane;
     QSplitter *split;
     QToolBar *toolBar = nullptr;
+    class Tray *tray = nullptr;
+    bool quitting = false;
     QPointer<QDialog> preferences;
     QAction *channelListAct = nullptr;
     QAction *memberListAct = nullptr;

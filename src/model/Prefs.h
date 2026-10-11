@@ -53,6 +53,13 @@ public:
         ShowThreadsInTree,
         ShowChannelTopic,
         ShowActivities,     // games and custom statuses in the member list
+        // notifications
+        ShowTrayIcon,
+        MinimizeToTray,
+        CloseToTray,
+        DesktopNotifications, // 0 never, 1 while the window is in the background, 2 always
+        NotificationText,   // the message in the popup, else only who and where
+        BeepOnNotify,
 
         KeyCount
     };

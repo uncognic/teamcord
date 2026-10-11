@@ -245,8 +245,22 @@ void PreferencesDialog::buildPages()
     QGroupBox *win = addGroup(window, 1, tr("Window"));
     check(window, win, Prefs::ShowToolBar, tr("Show toolbar"));
     check(window, win, Prefs::ShowStatusBar, tr("Show status bar"));
-    check(window, win, Prefs::FlashTaskbar, tr("Flash the taskbar for mentions and DMs"),
-          tr("Only while the window is in the background, and not for muted channels"));
+
+    Page &notes = addPage(tr("Notifications"), QStringLiteral("bell"));
+    QGroupBox *alerts = addGroup(notes, 0, tr("Mentions and DMs"));
+    combo(notes, alerts, Prefs::DesktopNotifications, tr("Popup notifications"),
+          { { tr("Never"), 0 }, { tr("When the window is in the background"), 1 }, { tr("Always"), 2 } });
+    check(notes, alerts, Prefs::NotificationText, tr("Show the message in the popup"),
+          tr("Off, a popup only says who and where"));
+    check(notes, alerts, Prefs::FlashTaskbar, tr("Flash the taskbar"), tr("Only while the window is in the background"));
+    check(notes, alerts, Prefs::BeepOnNotify, tr("Play the system sound"), tr("Only while the window is in the background"));
+    note(alerts, tr("Popups need the tray icon. Muted channels never notify, muted servers only for mentions."));
+    QGroupBox *trayGroup = addGroup(notes, 1, tr("System Tray"));
+    check(notes, trayGroup, Prefs::ShowTrayIcon, tr("Show an icon in the system tray"),
+          tr("A red dot on it while something mentions you"));
+    check(notes, trayGroup, Prefs::MinimizeToTray, tr("Minimize to the tray"));
+    check(notes, trayGroup, Prefs::CloseToTray, tr("Keep running in the tray when closed"),
+          tr("File > Quit still quits"));
 
     for (Page &p : pages)
         for (QVBoxLayout *col : p.columns)

@@ -12,6 +12,7 @@
 #include "ui/NavTree.h"
 #include "model/Prefs.h"
 #include "ui/PreferencesDialog.h"
+#include "ui/Tray.h"
 #include "ui/ThreadBrowser.h"
 #include "ui/Theme.h"
 
@@ -238,6 +239,7 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
             QApplication::alert(this);
     });
     tabs->installEventFilter(this);
+    tray = new Tray(this, store, client);
     restoreLayout();
     applyWindowPrefs();
     connect(&Prefs::instance(), &Prefs::changed, this, &MainWindow::applyWindowPrefs);
@@ -309,7 +311,30 @@ void MainWindow::saveLayout() const
 void MainWindow::closeEvent(QCloseEvent *e)
 {
     saveLayout();
+    if (!quitting && tray && tray->closesToTray()) {
+        hide();
+        e->ignore();
+        return;
+    }
     QMainWindow::closeEvent(e);
+}
+
+void MainWindow::changeEvent(QEvent *e)
+{
+    QMainWindow::changeEvent(e);
+    // hiding from inside the state change upsets some window managers, so just after
+    if (e->type() == QEvent::WindowStateChange && isMinimized() && tray)
+        QTimer::singleShot(0, this, [this] {
+            if (isMinimized())
+                tray->minimizeToTray();
+        });
+}
+
+void MainWindow::quit()
+{
+    quitting = true;
+    close();
+    QApplication::quit();
 }
 
 void MainWindow::setupMenus()
@@ -323,7 +348,7 @@ void MainWindow::setupMenus()
     logoutAct->setEnabled(false);
     file->addSeparator();
     // through close(), so the layout gets saved the same way as with the window button
-    file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
+    file->addAction(tr("&Quit"), QKeySequence::Quit, this, &MainWindow::quit);
 
     QMenu *view = mb->addMenu(tr("&View"));
     channelListAct = view->addAction(tr("&Channel List"));

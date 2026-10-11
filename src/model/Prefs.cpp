@@ -61,6 +61,12 @@ QVariant Prefs::defaultValue(Key k)
     case ShowThreadsInTree: return true;
     case ShowChannelTopic: return true;
     case ShowActivities: return true;
+    case ShowTrayIcon: return false;
+    case MinimizeToTray: return false;
+    case CloseToTray: return false;
+    case DesktopNotifications: return 1;
+    case NotificationText: return true;
+    case BeepOnNotify: return false;
     case KeyCount: break;
     }
     return {};
