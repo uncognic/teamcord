@@ -12,6 +12,7 @@
 #include "ui/NavTree.h"
 #include "model/Prefs.h"
 #include "ui/PreferencesDialog.h"
+#include "ui/IdleWatcher.h"
 #include "ui/Tray.h"
 #include "ui/ThreadBrowser.h"
 #include "ui/Theme.h"
@@ -240,6 +241,7 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     });
     tabs->installEventFilter(this);
     tray = new Tray(this, store, client);
+    new IdleWatcher(client, this);
     restoreLayout();
     applyWindowPrefs();
     connect(&Prefs::instance(), &Prefs::changed, this, &MainWindow::applyWindowPrefs);
@@ -455,13 +457,20 @@ void MainWindow::setupToolBar()
     tb->addAction(icons::get(QStringLiteral("inbox")), tr("Inbox"));
     tb->addSeparator();
 
-    auto *status = new QComboBox(tb);
-    status->addItem(dotIcon(c.online), tr("Online"));
-    status->addItem(dotIcon(c.idle), tr("Idle"));
-    status->addItem(dotIcon(c.dnd), tr("Do Not Disturb"));
-    status->addItem(dotIcon(c.offline), tr("Invisible"));
-    status->setToolTip(tr("Status"));
+    auto *status = statusBox = new QComboBox(tb);
+    status->addItem(dotIcon(c.online), tr("Online"), QStringLiteral("online"));
+    status->addItem(dotIcon(c.idle), tr("Idle"), QStringLiteral("idle"));
+    status->addItem(dotIcon(c.dnd), tr("Do Not Disturb"), QStringLiteral("dnd"));
+    status->addItem(dotIcon(c.offline), tr("Invisible"), QStringLiteral("invisible"));
+    status->setToolTip(tr("Your status, on every device"));
     tb->addWidget(status);
+    connect(status, &QComboBox::activated, this, [this, status](int i) { client->setStatus(status->itemData(i).toString()); });
+    // set here or elsewhere, the box shows it
+    connect(client, &Client::statusChanged, status, [status](const QString &s) {
+        const int i = status->findData(s);
+        if (i >= 0)
+            status->setCurrentIndex(i);
+    });
 
     auto *spacer = new QWidget(tb);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);

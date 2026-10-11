@@ -74,6 +74,8 @@ QVariant Prefs::defaultValue(Key k)
     case ImageMemoryMB: return 44;
     case ImageDiskMB: return 200;
     case HistoryPageSize: return 50;
+    case IdleDetection: return true;
+    case IdleMinutes: return 10;
     case KeyCount: break;
     }
     return {};

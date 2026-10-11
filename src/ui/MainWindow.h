@@ -9,6 +9,7 @@
 
 class QAction;
 class QLabel;
+class QComboBox;
 class QSplitter;
 class QToolBar;
 class QTabBar;
@@ -78,6 +79,7 @@ private:
     QSplitter *split;
     QToolBar *toolBar = nullptr;
     class Tray *tray = nullptr;
+    QComboBox *statusBox = nullptr;
     bool quitting = false;
     QPointer<QDialog> preferences;
     QAction *channelListAct = nullptr;

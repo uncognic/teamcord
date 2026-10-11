@@ -88,4 +88,26 @@ QList<quint64> Reader::fixed64s() const
     return out;
 }
 
+namespace {
+
+void appendVarint(QByteArray &out, quint64 v)
+{
+    while (v >= 0x80) {
+        out += char((v & 0x7f) | 0x80);
+        v >>= 7;
+    }
+    out += char(v);
+}
+
+} // namespace
+
+QByteArray lengthDelimited(int field, QByteArrayView payload)
+{
+    QByteArray out;
+    appendVarint(out, (quint64(field) << 3) | Reader::Bytes);
+    appendVarint(out, quint64(payload.size()));
+    out += payload;
+    return out;
+}
+
 } // namespace tc::pb

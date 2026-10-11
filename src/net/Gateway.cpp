@@ -54,12 +54,12 @@ QString fatalReason(int code)
     }
 }
 
-json::Raw presence(const QString &status)
+json::Raw presence(const QString &status, bool afk = false, qint64 since = 0)
 {
     return json::object({ { "status", status },
-                          { "since", 0 },
+                          { "since", since },
                           { "activities", json::array({}) },
-                          { "afk", false } });
+                          { "afk", afk } });
 }
 
 } // namespace
@@ -268,9 +268,9 @@ void Gateway::resume()
     sendOp(Resume, json::object({ { "token", token }, { "session_id", sessionId }, { "seq", seq } }).text);
 }
 
-void Gateway::updatePresence(const QString &status)
+void Gateway::updatePresence(const QString &status, bool afk, qint64 since)
 {
-    sendOp(PresenceUpdate, presence(status).text);
+    sendOp(PresenceUpdate, presence(status, afk, since).text);
 }
 
 void Gateway::subscribeChannel(Snowflake guildId, Snowflake channelId, const QList<std::pair<int, int>> &ranges)

@@ -39,6 +39,11 @@ public:
     void openChannel(Snowflake channelId);
     // read up to the newest message, here and on discord
     void markRead(Snowflake channelId);
+    // our status everywhere: "online", "idle", "dnd" or "invisible"
+    void setStatus(const QString &status);
+    QString status() const { return myStatus; }
+    // no input for a while: online shows as idle in this session until input comes back
+    void setIdle(bool idle);
     // the proxy preferences, into the http worker and the gateway
     void applyProxy();
     // the member list for this channel is scrolled to these rows, have discord send them
@@ -104,6 +109,8 @@ signals:
     void channelStateChanged(Snowflake channelId);
     // something we asked discord to do didn't happen, says what and why
     void requestFailed(const QString &message);
+    // the status we chose, here or on another device
+    void statusChanged(const QString &status);
     // someone started or stopped typing here, see store->typingNames
     void typingChanged(Snowflake channelId);
     // someone else's message that mentions us or came in a dm, in a channel that isn't muted.
@@ -196,6 +203,10 @@ private:
     QSet<Snowflake> loadingOlder;
     // bumped by every READY. a history page asked for before one describes a store that's gone
     quint64 session = 0;
+    QString myStatus = QStringLiteral("online");
+    bool idle = false;
+    // the presence this session shows: the chosen status, or idle on top of online
+    void sendPresence();
     Snowflake active = 0; // the channel on screen
     bool windowActive = true;
     QHash<Snowflake, qint64> lastAck; // msecs since epoch, per channel

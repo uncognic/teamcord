@@ -212,6 +212,11 @@ void PreferencesDialog::buildPages()
     check(chat, reading, Prefs::MarkReadOnView, tr("Mark channels read while viewing them"),
           tr("Off, a channel stays unread until you press Esc or use Mark as Read"));
 
+    QGroupBox *away = addGroup(chat, 1, tr("Idle"));
+    check(chat, away, Prefs::IdleDetection, tr("Show me as idle when I'm away"),
+          tr("Only while your status is Online. Do Not Disturb and Invisible stay as they are"));
+    spin(chat, away, Prefs::IdleMinutes, tr("Away after"), 1, 120, tr(" minutes"));
+
     QGroupBox *privacy = addGroup(chat, 1, tr("Typing"));
     check(chat, privacy, Prefs::SendTyping, tr("Let others see when I'm typing"));
     check(chat, privacy, Prefs::ShowTyping, tr("Show when others are typing"));

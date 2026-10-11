@@ -25,7 +25,8 @@ public:
     void stop();
     State state() const { return st; }
 
-    void updatePresence(const QString &status);
+    // this session's status. afk with since (msecs) when it went idle on its own
+    void updatePresence(const QString &status, bool afk = false, qint64 since = 0);
     // answers come back as GUILD_MEMBERS_CHUNK dispatches
     void requestMembers(Snowflake guildId, const QList<Snowflake> &userIds);
     // follow a channel's member sidebar (first 100 rows), typing and activities in its guild.

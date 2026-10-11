@@ -46,6 +46,7 @@ constexpr int SettingsTypePreloaded = 1;
 
 // protobuf field numbers we read
 constexpr int SettingsGuildFolders = 14; // PreloadedUserSettings.guild_folders
+constexpr int SettingsStatus = 11;       // PreloadedUserSettings.status, a StatusSettings
 constexpr int FoldersList = 1;           // GuildFolders.folders
 constexpr int FoldersPositions = 2;      // GuildFolders.guild_positions, the old flat order
 constexpr int FolderGuildIds = 1;        // GuildFolder.guild_ids
@@ -990,6 +991,47 @@ void Client::loadOlder(Snowflake channelId)
     });
 }
 
+void Client::setStatus(const QString &status)
+{
+    if (status == myStatus)
+        return;
+    myStatus = status;
+    sendPresence();
+    emit statusChanged(status);
+
+    // every session and device follows the settings: StatusSettings { status: StringValue { value } }
+    const QByteArray proto = pb::lengthDelimited(
+        SettingsStatus, pb::lengthDelimited(1, pb::lengthDelimited(1, status.toUtf8())));
+    const quint64 mine = attempt;
+    rest.patch(QStringLiteral("/users/@me/settings-proto/%1").arg(SettingsTypePreloaded),
+               json::object({ { "settings", QString::fromLatin1(proto.toBase64()) } }).text, [this, mine](const RestReply &r) {
+                   if (attempt == mine && !r.ok())
+                       emit requestFailed(tr("Couldn't change your status: %1").arg(r.error));
+               });
+}
+
+void Client::setIdle(bool now)
+{
+    if (now == idle)
+        return;
+    idle = now;
+    // only online turns into idle, do not disturb and invisible stay what they are
+    if (myStatus == QLatin1String("online"))
+        sendPresence();
+}
+
+void Client::sendPresence()
+{
+    if (!store->selfId)
+        return;
+    const bool away = idle && myStatus == QLatin1String("online");
+    const QString shown = away ? QStringLiteral("idle") : myStatus;
+    gateway.updatePresence(shown, away, away ? QDateTime::currentMSecsSinceEpoch() : 0);
+    User &self = store->users[store->selfId];
+    self.presence = shown == QLatin1String("invisible") ? Presence::Offline : json::presence(shown);
+    emit presenceChanged(store->selfId);
+}
+
 void Client::applyProxy()
 {
     const int mode = prefInt(Prefs::ProxyMode);
@@ -1184,7 +1226,10 @@ void Client::handleReadySupplemental(const QJsonObject &d)
         for (const QJsonValue &vs : g.value(str("voice_states")).toArray())
             handleVoiceState(guildId, vs.toObject(), false);
     }
-    store->users[store->selfId].presence = Presence::Online;
+    // our own dot is what we chose, not what the list says
+    store->users[store->selfId].presence = myStatus == QLatin1String("invisible") ? Presence::Offline
+                                           : idle && myStatus == QLatin1String("online") ? Presence::Idle
+                                                                                        : json::presence(myStatus);
 
     // voice users sit in the tree, and the dm dots too: one rebuild for all of it
     emit structureChanged();
@@ -1451,6 +1496,9 @@ void Client::handleReady(const QJsonObject &d)
     // do when they're opened
     if (active && store->channels.contains(active))
         fetchHistory(active);
+    // a new session starts out with the chosen status, idle has to be said again
+    if (idle && myStatus == QLatin1String("online"))
+        sendPresence();
     emit ready();
     // their load more buttons stop waiting
     for (Snowflake id : olderPending)
@@ -1461,12 +1509,45 @@ void Client::applySettingsProto(const QString &base64, bool partial)
 {
     const QByteArray data = QByteArray::fromBase64(base64.toLatin1());
     std::optional<QList<GuildFolder>> folders;
+    std::optional<QString> status;
     pb::Reader r(data);
-    while (r.next())
-        if (r.field() == SettingsGuildFolders)
+    while (r.next()) {
+        if (r.field() == SettingsGuildFolders) {
             folders = parseFolders(r.bytes());
+        } else if (r.field() == SettingsStatus) {
+            // StatusSettings: 1 status (a StringValue), 4 when a timed status runs out
+            QString s;
+            quint64 expires = 0;
+            pb::Reader st(r.bytes());
+            while (st.next()) {
+                if (st.field() == 1) {
+                    pb::Reader value(st.bytes());
+                    while (value.next())
+                        if (value.field() == 1)
+                            s = value.string();
+                } else if (st.field() == 4) {
+                    expires = st.fixed64();
+                }
+            }
+            if (expires && quint64(QDateTime::currentMSecsSinceEpoch()) > expires)
+                s.clear();
+            status = s.isEmpty() ? QStringLiteral("online") : s;
+        }
+    }
     if (r.failed())
         return; // can't trust any of it, keep what we have
+
+    // a full copy without a status means the default
+    if (status || !partial) {
+        const QString chosen = status.value_or(QStringLiteral("online"));
+        if (chosen != myStatus) {
+            myStatus = chosen;
+            emit statusChanged(chosen);
+        }
+        if (store->selfId)
+            store->users[store->selfId].presence =
+                chosen == QLatin1String("invisible") ? Presence::Offline : json::presence(chosen);
+    }
 
     if (folders)
         store->guildFolders = *folders;

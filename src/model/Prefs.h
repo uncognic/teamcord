@@ -68,6 +68,9 @@ public:
         ImageMemoryMB,
         ImageDiskMB,
         HistoryPageSize,    // messages per page, discord allows up to 100
+        // presence
+        IdleDetection,      // idle after a while without input
+        IdleMinutes,
 
         KeyCount
     };

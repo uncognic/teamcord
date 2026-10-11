@@ -47,4 +47,7 @@ private:
     bool bad = false;
 };
 
+// one length-delimited field (a string, bytes or a nested message), for building small messages
+QByteArray lengthDelimited(int field, QByteArrayView payload);
+
 } // namespace tc::pb
