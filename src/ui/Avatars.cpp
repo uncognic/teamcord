@@ -1,5 +1,6 @@
 #include "ui/Avatars.h"
 
+#include "model/Prefs.h"
 #include "net/ImageCache.h"
 
 #include <QHash>
@@ -82,6 +83,8 @@ QPixmap letter(Snowflake id, const QString &name, int size, qreal dpr)
 QPixmap user(const Store &store, Snowflake userId, int size, qreal dpr)
 {
     const User *u = store.user(userId);
+    if (!pref(Prefs::LoadAvatars))
+        return letter(userId, u ? u->shownName() : QString(), size, dpr);
     // no custom avatar: one of discord's six defaults, picked from the id
     const QString path = u && !u->avatar.isEmpty()
                              ? QStringLiteral("/avatars/%1/%2.png").arg(userId).arg(u->avatar)
@@ -95,7 +98,7 @@ QPixmap guild(const Store &store, Snowflake guildId, int size, qreal dpr)
     const auto it = store.guilds.constFind(guildId);
     if (it == store.guilds.constEnd())
         return letter(guildId, QString(), size, dpr);
-    if (!it->icon.isEmpty()) {
+    if (!it->icon.isEmpty() && pref(Prefs::LoadAvatars)) {
         QPixmap pm = fromCdn(QStringLiteral("/icons/%1/%2.png").arg(guildId).arg(it->icon), size, dpr);
         if (!pm.isNull())
             return pm;
@@ -116,7 +119,7 @@ QPixmap dm(const Store &store, Snowflake channelId, int size, qreal dpr)
         return letter(channelId, QString(), size, dpr);
     if (c->kind == ChannelKind::Dm && !c->recipients.isEmpty())
         return user(store, c->recipients.first(), size, dpr);
-    if (!c->icon.isEmpty()) {
+    if (!c->icon.isEmpty() && pref(Prefs::LoadAvatars)) {
         QPixmap pm = fromCdn(QStringLiteral("/channel-icons/%1/%2.png").arg(channelId).arg(c->icon), size, dpr);
         if (!pm.isNull())
             return pm;

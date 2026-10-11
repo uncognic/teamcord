@@ -76,7 +76,7 @@ NavTree::NavTree(const Store *store, QWidget *parent)
     connect(&Prefs::instance(), &Prefs::changed, this, [this](Prefs::Key k) {
         if (k == Prefs::HideMutedChannels || k == Prefs::ShowVoiceUsers || k == Prefs::ShowThreadsInTree)
             rebuild();
-        else if (k == Prefs::TreeBadges)
+        else if (k == Prefs::TreeBadges || k == Prefs::LoadAvatars)
             viewport()->update();
     });
 

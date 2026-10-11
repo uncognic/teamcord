@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QTimer>
+#include <QNetworkProxy>
 #include <QWebSocket>
 
 namespace tc {
@@ -29,6 +30,8 @@ public:
     void requestMembers(Snowflake guildId, const QList<Snowflake> &userIds);
     // follow a channel's member sidebar (first 100 rows), typing and activities in its guild.
     // replaces what we followed in that guild before. answers come as GUILD_MEMBER_LIST_UPDATE
+    // used from the next connection on
+    void setProxy(const QNetworkProxy &proxy) { ws.setProxy(proxy); }
     // follow the member list for this channel, rows in [first, last] chunks
     void subscribeChannel(Snowflake guildId, Snowflake channelId, const QList<std::pair<int, int>> &ranges = { { 0, 99 } });
 

@@ -41,6 +41,8 @@ public:
     ~Http() override;
 
     void send(HttpRequest req, Callback cb);
+    // for requests from now on: "http://host:port", "socks5h://host:port", or empty for none
+    void setProxy(const QByteArray &url);
 
 private:
     struct Worker;

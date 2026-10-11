@@ -39,6 +39,8 @@ public:
     void openChannel(Snowflake channelId);
     // read up to the newest message, here and on discord
     void markRead(Snowflake channelId);
+    // the proxy preferences, into the http worker and the gateway
+    void applyProxy();
     // the member list for this channel is scrolled to these rows, have discord send them
     void requestMemberRows(Snowflake channelId, int first, int last);
     // a whole server, category or the dm list at once, in as few requests as discord allows

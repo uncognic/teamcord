@@ -1,5 +1,7 @@
 #include "ui/PreferencesDialog.h"
 
+#include "net/ImageCache.h"
+#include "ui/Avatars.h"
 #include "ui/Icons.h"
 #include "ui/Theme.h"
 
@@ -13,6 +15,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLocale>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -261,6 +264,38 @@ void PreferencesDialog::buildPages()
     check(notes, trayGroup, Prefs::MinimizeToTray, tr("Minimize to the tray"));
     check(notes, trayGroup, Prefs::CloseToTray, tr("Keep running in the tray when closed"),
           tr("File > Quit still quits"));
+
+    Page &net = addPage(tr("Network"), QStringLiteral("inbox"));
+    QGroupBox *proxy = addGroup(net, 0, tr("Proxy"));
+    combo(net, proxy, Prefs::ProxyMode, tr("Connect through"),
+          { { tr("No proxy"), 0 }, { tr("The system's proxy"), 1 }, { tr("HTTP proxy"), 2 }, { tr("SOCKS5 proxy"), 3 } });
+    line(net, proxy, Prefs::ProxyHost, tr("Host"), tr("127.0.0.1"));
+    spin(net, proxy, Prefs::ProxyPort, tr("Port"), 1, 65535);
+    note(proxy, tr("Used for new connections. The gateway picks it up the next time it reconnects."));
+
+    QGroupBox *data = addGroup(net, 0, tr("Data"));
+    check(net, data, Prefs::LoadAvatars, tr("Load avatars and server icons"), tr("Off, they're colored letters and never downloaded"));
+    spin(net, data, Prefs::HistoryPageSize, tr("Messages per page"), 10, 100, {},
+         tr("How many come in when a channel opens or you load more"));
+
+    QGroupBox *storage = addGroup(net, 1, tr("Image Cache"));
+    spin(net, storage, Prefs::ImageMemoryMB, tr("In memory, up to"), 8, 1024, tr(" MB"));
+    spin(net, storage, Prefs::ImageDiskMB, tr("On disk, up to"), 20, 5000, tr(" MB"));
+    auto *usage = new QLabel(storage);
+    usage->setFont(theme::smallFont());
+    auto *clear = new QPushButton(tr("Clear Image Cache"), storage);
+    const auto showUsage = [usage] {
+        const ImageCache *images = avatars::imageCache();
+        usage->setText(images ? tr("%1 on disk now").arg(QLocale().formattedDataSize(images->diskUsage(), 1, QLocale::DataSizeTraditionalFormat))
+                              : QString());
+    };
+    showUsage();
+    connect(clear, &QPushButton::clicked, this, [showUsage] {
+        if (ImageCache *images = avatars::imageCache())
+            images->clear();
+        showUsage();
+    });
+    static_cast<QFormLayout *>(storage->layout())->addRow(clear, usage);
 
     for (Page &p : pages)
         for (QVBoxLayout *col : p.columns)

@@ -9,6 +9,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QJsonObject>
+#include <QNetworkProxyFactory>
 #include <QPointer>
 #include <QTimeZone>
 #include <QTimer>
@@ -26,7 +27,8 @@ constexpr quint64 PermManageMessages = 1ull << 13;
 constexpr quint64 AllPermissions = ~0ull;
 
 // messages per history request, the most the api gives
-constexpr int HistoryPage = 50;
+// messages per page, discord's maximum is 100
+int historyPage() { return qBound(10, prefInt(Prefs::HistoryPageSize), 100); }
 
 // at most one ack per channel this often, a burst in between gets one trailing ack
 constexpr qint64 AckThrottleMs = 2000;
@@ -157,6 +159,11 @@ Client::Client(Store *store, Http *http, QObject *parent)
     connect(&gateway, &Gateway::fatal, this, [this](int, const QString &reason) { emit loginFailed(reason); });
     typingTimer.setInterval(1000);
     connect(&typingTimer, &QTimer::timeout, this, &Client::pruneTyping);
+    applyProxy();
+    connect(&Prefs::instance(), &Prefs::changed, this, [this](Prefs::Key k) {
+        if (k == Prefs::ProxyMode || k == Prefs::ProxyHost || k == Prefs::ProxyPort)
+            applyProxy();
+    });
 }
 
 void Client::login(const QString &token)
@@ -882,8 +889,9 @@ void Client::fetchHistory(Snowflake channelId)
     loading.insert(channelId);
     const quint64 mine = attempt;
     const quint64 ourSession = session;
-    const QString path = QStringLiteral("/channels/%1/messages?limit=%2").arg(channelId).arg(HistoryPage);
-    rest.get(path, [this, channelId, mine, ourSession](const RestReply &r) {
+    const int pageSize = historyPage();
+    const QString path = QStringLiteral("/channels/%1/messages?limit=%2").arg(channelId).arg(pageSize);
+    rest.get(path, [this, channelId, mine, ourSession, pageSize](const RestReply &r) {
         // logged out or into another account since, or a new session started and asked again
         if (attempt != mine || session != ourSession)
             return;
@@ -894,7 +902,7 @@ void Client::fetchHistory(Snowflake channelId)
         const QJsonArray arr = r.json.array();
         QList<Snowflake> people; // whose server nickname and color we'll want
         QList<Message> page = readPage(arr, people);
-        if (arr.size() < HistoryPage)
+        if (arr.size() < pageSize)
             store->historyComplete.insert(channelId);
 
         // keep anything the gateway delivered while the request was in flight
@@ -950,9 +958,10 @@ void Client::loadOlder(Snowflake channelId)
     loadingOlder.insert(channelId);
     const quint64 mine = attempt;
     const quint64 ourSession = session;
+    const int pageSize = historyPage();
     const QString path =
-        QStringLiteral("/channels/%1/messages?before=%2&limit=%3").arg(channelId).arg(before).arg(HistoryPage);
-    rest.get(path, [this, channelId, before, mine, ourSession](const RestReply &r) {
+        QStringLiteral("/channels/%1/messages?before=%2&limit=%3").arg(channelId).arg(before).arg(pageSize);
+    rest.get(path, [this, channelId, before, mine, ourSession, pageSize](const RestReply &r) {
         // a new session cleared the list this page would go in front of, and answered the view
         if (attempt != mine || session != ourSession)
             return;
@@ -966,7 +975,7 @@ void Client::loadOlder(Snowflake channelId)
         const QJsonArray arr = r.json.array();
         QList<Snowflake> people;
         QList<Message> page = readPage(arr, people);
-        if (arr.size() < HistoryPage)
+        if (arr.size() < pageSize)
             store->historyComplete.insert(channelId);
 
         // only what's really older than what we have, in case the list moved meanwhile
@@ -979,6 +988,33 @@ void Client::loadOlder(Snowflake channelId)
         if (const Channel *c = store->channel(channelId); c && c->guildId)
             requestMissingMembers(c->guildId, people);
     });
+}
+
+void Client::applyProxy()
+{
+    const int mode = prefInt(Prefs::ProxyMode);
+    const QString host = Prefs::instance().text(Prefs::ProxyHost).trimmed();
+    const quint16 port = quint16(qBound(1, prefInt(Prefs::ProxyPort), 65535));
+    QNetworkProxy proxy(QNetworkProxy::NoProxy);
+    if (mode == 1) {
+        // what windows (or the desktop on linux) is set to, for discord's address
+        const QList<QNetworkProxy> found =
+            QNetworkProxyFactory::systemProxyForQuery(QNetworkProxyQuery(QUrl(QStringLiteral("https://discord.com"))));
+        if (!found.isEmpty())
+            proxy = found.first();
+    } else if ((mode == 2 || mode == 3) && !host.isEmpty()) {
+        proxy = QNetworkProxy(mode == 2 ? QNetworkProxy::HttpProxy : QNetworkProxy::Socks5Proxy, host, port);
+    }
+
+    QByteArray url;
+    if (proxy.type() == QNetworkProxy::HttpProxy)
+        url = "http://" + proxy.hostName().toUtf8() + ':' + QByteArray::number(proxy.port());
+    else if (proxy.type() == QNetworkProxy::Socks5Proxy)
+        url = "socks5h://" + proxy.hostName().toUtf8() + ':' + QByteArray::number(proxy.port()); // dns through it too
+    else
+        proxy = QNetworkProxy(QNetworkProxy::NoProxy);
+    http->setProxy(url);
+    gateway.setProxy(proxy);
 }
 
 void Client::subscribeMembers(Snowflake channelId)

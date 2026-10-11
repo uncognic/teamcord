@@ -60,6 +60,14 @@ public:
         DesktopNotifications, // 0 never, 1 while the window is in the background, 2 always
         NotificationText,   // the message in the popup, else only who and where
         BeepOnNotify,
+        // network and storage
+        ProxyMode,          // 0 none, 1 the system's, 2 http, 3 socks5
+        ProxyHost,
+        ProxyPort,
+        LoadAvatars,        // avatars and server icons, else letters
+        ImageMemoryMB,
+        ImageDiskMB,
+        HistoryPageSize,    // messages per page, discord allows up to 100
 
         KeyCount
     };

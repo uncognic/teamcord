@@ -24,6 +24,10 @@ public:
     QPixmap get(const QString &url, int size, qreal dpr);
     // same, stretched to this size, so pass one with the image's aspect ratio
     QPixmap get(const QString &url, QSize size, qreal dpr);
+    // everything decoded and on disk goes, it's fetched again as needed
+    void clear();
+    // what's on disk now, in bytes
+    qint64 diskUsage() const;
 
 signals:
     void loaded(const QString &url);
@@ -34,6 +38,8 @@ private:
     void fetch(const QString &url);
     QString diskPath(const QString &url) const;
     void pruneDisk();
+    // memory and disk limits from the preferences
+    void applyLimits();
 
     Http *http;
     QString dir;

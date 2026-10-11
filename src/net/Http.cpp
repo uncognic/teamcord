@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <deque>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -79,6 +80,12 @@ struct Http::Worker {
         curl_share_cleanup(share);
     }
 
+    void setProxy(const QByteArray &url)
+    {
+        std::lock_guard lock(mutex);
+        proxy = url.toStdString();
+    }
+
     void enqueue(std::unique_ptr<Job> job)
     {
         {
@@ -122,7 +129,15 @@ struct Http::Worker {
         // chrome reaches discord over http/3 and drops to http/2 when udp is blocked, curl races
         // them the same way. the quic connection ids and first packet number are chrome's, which
         // the chrome152 preset leaves at ngtcp2's defaults
-        curl_easy_setopt(c, CURLOPT_HTTP_VERSION, long(CURL_HTTP_VERSION_3));
+        std::string via;
+        {
+            std::lock_guard lock(mutex);
+            via = proxy;
+        }
+        // quic can't go through a proxy, so http/2 then
+        curl_easy_setopt(c, CURLOPT_HTTP_VERSION, long(via.empty() ? CURL_HTTP_VERSION_3 : CURL_HTTP_VERSION_2TLS));
+        if (!via.empty())
+            curl_easy_setopt(c, CURLOPT_PROXY, via.c_str()); // curl copies it
         curl_easy_setopt(c, CURLOPT_QUIC_CID_LENGTH, "webkit");
         curl_easy_setopt(c, CURLOPT_QUIC_INITIAL_PACKET_NUMBER, 1L);
         curl_easy_setopt(c, CURLOPT_SHARE, share);
@@ -200,7 +215,8 @@ struct Http::Worker {
 
     std::mutex mutex;
     std::deque<std::unique_ptr<Job>> pending; // guarded by mutex
-    bool quit = false;                        // guarded by mutex
+    bool quit = false;
+    std::string proxy; // under mutex                        // guarded by mutex
 
     std::vector<std::unique_ptr<Job>> active; // network thread only
 };
@@ -212,6 +228,11 @@ Http::Http(QObject *parent)
 }
 
 Http::~Http() = default;
+
+void Http::setProxy(const QByteArray &url)
+{
+    w->setProxy(url);
+}
 
 void Http::send(HttpRequest req, Callback cb)
 {

@@ -67,6 +67,13 @@ QVariant Prefs::defaultValue(Key k)
     case DesktopNotifications: return 1;
     case NotificationText: return true;
     case BeepOnNotify: return false;
+    case ProxyMode: return 0;
+    case ProxyHost: return QString();
+    case ProxyPort: return 1080;
+    case LoadAvatars: return true;
+    case ImageMemoryMB: return 44;
+    case ImageDiskMB: return 200;
+    case HistoryPageSize: return 50;
     case KeyCount: break;
     }
     return {};

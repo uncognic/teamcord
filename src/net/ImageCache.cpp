@@ -2,6 +2,7 @@
 
 #include "net/Http.h"
 #include "net/Identity.h"
+#include "model/Prefs.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -20,10 +21,7 @@ namespace tc {
 namespace {
 
 // decoded pixels add up fast, and everything is on disk too, so a miss costs a decode not a download.
-// originals only matter until they're scaled, what's drawn is the scaled copy
-constexpr int OriginalsKiB = 12 * 1024;
-constexpr int ScaledKiB = 32 * 1024;
-constexpr qint64 DiskBytes = 200LL * 1024 * 1024;
+// originals only matter until they're scaled, so they get a quarter of the memory budget
 constexpr qint64 RetryMs = 60 * 1000; // after a network failure. http errors stay failed
 
 int costKiB(const QImage &img)
@@ -38,8 +36,13 @@ ImageCache::ImageCache(Http *http, QObject *parent)
       http(http),
       dir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/images"))
 {
-    originals.setMaxCost(OriginalsKiB);
-    scaled.setMaxCost(ScaledKiB);
+    applyLimits();
+    connect(&Prefs::instance(), &Prefs::changed, this, [this](Prefs::Key k) {
+        if (k == Prefs::ImageMemoryMB || k == Prefs::ImageDiskMB) {
+            applyLimits();
+            pruneDisk();
+        }
+    });
     QDir().mkpath(dir);
     // trim once per run, off the startup path
     QTimer::singleShot(5000, this, &ImageCache::pruneDisk);
@@ -144,20 +147,47 @@ QString ImageCache::diskPath(const QString &url) const
     return dir + QLatin1Char('/') + QString::fromLatin1(hash);
 }
 
+void ImageCache::applyLimits()
+{
+    const int kib = qBound(8, prefInt(Prefs::ImageMemoryMB), 1024) * 1024;
+    originals.setMaxCost(kib / 4);
+    scaled.setMaxCost(kib - kib / 4);
+}
+
+void ImageCache::clear()
+{
+    originals.clear();
+    scaled.clear();
+    failedUntil.clear();
+    for (const QFileInfo &fi : QDir(dir).entryInfoList(QDir::Files))
+        QFile::remove(fi.filePath());
+    // views draw letters until things come back
+    emit loaded(QString());
+}
+
+qint64 ImageCache::diskUsage() const
+{
+    qint64 total = 0;
+    for (const QFileInfo &fi : QDir(dir).entryInfoList(QDir::Files))
+        total += fi.size();
+    return total;
+}
+
 void ImageCache::pruneDisk()
 {
     QFileInfoList files = QDir(dir).entryInfoList(QDir::Files);
     qint64 total = 0;
     for (const QFileInfo &fi : files)
         total += fi.size();
-    if (total <= DiskBytes)
+    const qint64 limit = qint64(qBound(20, prefInt(Prefs::ImageDiskMB), 5000)) * 1024 * 1024;
+    if (total <= limit)
         return;
 
     // oldest first, delete until we're back under 3/4 of the limit so this doesn't run every time
     std::sort(files.begin(), files.end(),
               [](const QFileInfo &a, const QFileInfo &b) { return a.lastModified() < b.lastModified(); });
     for (const QFileInfo &fi : files) {
-        if (total <= DiskBytes * 3 / 4)
+        if (total <= limit * 3 / 4)
             break;
         if (QFile::remove(fi.filePath()))
             total -= fi.size();
