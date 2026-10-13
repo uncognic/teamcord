@@ -35,6 +35,12 @@ public:
     void showPreferences();
     // really quit, also when closing only hides to the tray
     void quit();
+    // through the channels looked at, like a browser's back and forward
+    void goBack();
+    void goForward();
+    // the last closed tab comes back
+    void reopenClosedTab();
+    void nextTab(int step);
     // the thread or post list of a channel, as a popup
     void browseThreads(Snowflake channelId, const QRect &besideGlobal, const QPoint &orAtGlobal);
     ChannelPane *channelPane() const { return pane; }
@@ -81,6 +87,12 @@ private:
     class Tray *tray = nullptr;
     QComboBox *statusBox = nullptr;
     bool quitting = false;
+    QList<Snowflake> visited; // channels in the order they were shown
+    int visitedAt = -1;
+    bool navigating = false;  // going back or forward, not a new visit
+    QList<Snowflake> closedTabs;
+    void navigateTo(int index);
+    void updateNavigation();
     QPointer<QDialog> preferences;
     QAction *channelListAct = nullptr;
     QAction *memberListAct = nullptr;

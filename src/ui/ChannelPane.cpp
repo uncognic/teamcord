@@ -193,6 +193,12 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     fwdBtn = toolButton(QStringLiteral("right"), tr("Forward"), header);
     hl->addWidget(backBtn);
     hl->addWidget(fwdBtn);
+    backBtn->setToolTip(tr("Back (Alt+Left)"));
+    fwdBtn->setToolTip(tr("Forward (Alt+Right)"));
+    backBtn->setEnabled(false);
+    fwdBtn->setEnabled(false);
+    connect(backBtn, &QToolButton::clicked, this, &ChannelPane::backRequested);
+    connect(fwdBtn, &QToolButton::clicked, this, &ChannelPane::forwardRequested);
     hl->addSpacing(4);
 
     iconLabel = new QLabel(header);
@@ -401,6 +407,12 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
         members->setVisible(on);
         emit memberListToggled(on);
     });
+}
+
+void ChannelPane::setNavigation(bool back, bool forward)
+{
+    backBtn->setEnabled(back);
+    fwdBtn->setEnabled(forward);
 }
 
 void ChannelPane::browseThreads()

@@ -214,6 +214,8 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     connect(nav, &NavTree::markReadRequested, client, &Client::markAllRead);
     connect(pane, &ChannelPane::memberRowsWanted, client, &Client::requestMemberRows);
     connect(pane, &ChannelPane::threadOpenRequested, this, &MainWindow::openThread);
+    connect(pane, &ChannelPane::backRequested, this, &MainWindow::goBack);
+    connect(pane, &ChannelPane::forwardRequested, this, &MainWindow::goForward);
     connect(pane, &ChannelPane::joinThreadRequested, client, [this](Snowflake id) { this->client->setThreadJoined(id, true); });
     connect(nav, &NavTree::leaveThreadRequested, client, [this](Snowflake id) { this->client->setThreadJoined(id, false); });
     connect(pane->messageView(), &MessageView::threadClicked, this, &MainWindow::openThread);
@@ -353,6 +355,23 @@ void MainWindow::setupMenus()
     file->addAction(tr("&Quit"), QKeySequence::Quit, this, &MainWindow::quit);
 
     QMenu *view = mb->addMenu(tr("&View"));
+    QAction *reopen = view->addAction(tr("&Reopen Closed Tab"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T), this,
+                                      &MainWindow::reopenClosedTab);
+    connect(view, &QMenu::aboutToShow, reopen, [this, reopen] { reopen->setEnabled(!closedTabs.isEmpty()); });
+    QAction *prev = view->addAction(tr("&Previous Tab"), this, [this] { nextTab(-1); });
+    prev->setShortcuts({ QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageUp) });
+    QAction *next = view->addAction(tr("&Next Tab"), this, [this] { nextTab(1); });
+    next->setShortcuts({ QKeySequence(Qt::CTRL | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageDown) });
+    view->addSeparator();
+    QAction *back = view->addAction(icons::get(QStringLiteral("left")), tr("Go &Back"), QKeySequence(Qt::ALT | Qt::Key_Left), this,
+                                    &MainWindow::goBack);
+    QAction *forward = view->addAction(icons::get(QStringLiteral("right")), tr("Go &Forward"), QKeySequence(Qt::ALT | Qt::Key_Right),
+                                       this, &MainWindow::goForward);
+    connect(view, &QMenu::aboutToShow, back, [this, back, forward] {
+        back->setEnabled(visitedAt > 0);
+        forward->setEnabled(visitedAt + 1 < visited.size());
+    });
+    view->addSeparator();
     channelListAct = view->addAction(tr("&Channel List"));
     channelListAct->setCheckable(true);
     channelListAct->setChecked(true);
@@ -505,6 +524,68 @@ void MainWindow::showInPane(Snowflake channelId)
 {
     pane->showChannel(channelId);
     client->openChannel(channelId);
+    if (!navigating && visited.value(visitedAt) != channelId) {
+        // a new visit drops whatever was ahead, like in a browser
+        visited = visited.mid(0, visitedAt + 1);
+        visited << channelId;
+        if (visited.size() > 100)
+            visited.removeFirst();
+        visitedAt = int(visited.size()) - 1;
+    }
+    updateNavigation();
+}
+
+void MainWindow::updateNavigation()
+{
+    pane->setNavigation(visitedAt > 0, visitedAt + 1 < visited.size());
+}
+
+void MainWindow::navigateTo(int index)
+{
+    // channels that went away meanwhile are skipped over
+    while (index >= 0 && index < visited.size() && !store->channel(visited.at(index))) {
+        visited.removeAt(index);
+        if (index <= visitedAt)
+            --visitedAt;
+        if (index >= visited.size())
+            --index;
+    }
+    if (index < 0 || index >= visited.size())
+        return updateNavigation();
+    visitedAt = index;
+    navigating = true;
+    openChannel(visited.at(index), false);
+    navigating = false;
+    updateNavigation();
+}
+
+void MainWindow::goBack()
+{
+    if (visitedAt > 0)
+        navigateTo(visitedAt - 1);
+}
+
+void MainWindow::goForward()
+{
+    if (visitedAt + 1 < visited.size())
+        navigateTo(visitedAt + 1);
+}
+
+void MainWindow::reopenClosedTab()
+{
+    while (!closedTabs.isEmpty()) {
+        const Snowflake id = closedTabs.takeLast();
+        if (store->channel(id)) {
+            openChannel(id, true);
+            return;
+        }
+    }
+}
+
+void MainWindow::nextTab(int step)
+{
+    if (tabs->count() > 1)
+        tabs->setCurrentIndex((tabs->currentIndex() + step + tabs->count()) % tabs->count());
 }
 
 void MainWindow::startSession()
@@ -733,6 +814,9 @@ void MainWindow::closeTab(int index)
 {
     if (index < 0 || tabs->count() <= 1)
         return;
+    closedTabs << tabs->tabData(index).toULongLong();
+    if (closedTabs.size() > 25)
+        closedTabs.removeFirst();
     tabs->removeTab(index);
 }
 

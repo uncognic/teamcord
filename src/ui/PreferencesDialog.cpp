@@ -194,7 +194,7 @@ void PreferencesDialog::buildPages()
     check(general, display, Prefs::DayDividers, tr("Show day dividers"));
     spin(general, display, Prefs::ExtraSpacing, tr("Extra message spacing"), 0, 12, tr(" px"));
 
-    QGroupBox *time = addGroup(general, 0, tr("Timestamps"));
+    QGroupBox *time = addGroup(general, 1, tr("Timestamps"));
     combo(general, time, Prefs::Clock24h, tr("Clock"), { { tr("24 hour (13:05)"), true }, { tr("12 hour (1:05 PM)"), false } });
     check(general, time, Prefs::ShowSeconds, tr("Show seconds"));
 

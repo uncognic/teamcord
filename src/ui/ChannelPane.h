@@ -80,6 +80,8 @@ public:
     void cancelCompose();
     // what the threads button does, for the menu item too
     void browseThreads();
+    // whether there's somewhere to go back or forward to
+    void setNavigation(bool back, bool forward);
     // goes with the next message sent, up to discord's ten
     void addFiles(const QList<OutgoingFile> &files);
 
@@ -94,6 +96,8 @@ signals:
     void memberRowsWanted(Snowflake channelId, int first, int last);
     // the join button on a thread we're not in
     void joinThreadRequested(Snowflake threadId);
+    void backRequested();
+    void forwardRequested();
     // a thread line or the message menu: open this thread
     void threadOpenRequested(Snowflake threadId, bool newTab);
     // the threads button: browse this channel's threads, the popup goes at pos
