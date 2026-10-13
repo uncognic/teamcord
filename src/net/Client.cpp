@@ -834,9 +834,14 @@ void Client::handleMessageCreate(const QJsonObject &d)
     if (watching && m.authorId != store->selfId)
         markRead(channelId);
     if (m.authorId != store->selfId && !c->muted) {
-        // a muted server still tells about mentions, like the official client
-        const bool guildMuted = c->guildId && store->guilds.value(c->guildId).muted;
-        if (m.mentionsMe || (c->isDm() && !guildMuted))
+        bool notable = c->isDm();
+        if (!notable) {
+            const Guild &g = store->guilds.value(c->guildId);
+            // "nothing" is nothing. a muted server still tells about mentions, like the official client
+            const int level = g.notifyLevel();
+            notable = level != 2 && (m.mentionsMe || (level == 0 && !g.muted));
+        }
+        if (notable)
             emit notableMessage(m);
     }
 
@@ -988,6 +993,102 @@ void Client::loadOlder(Snowflake channelId)
 
         if (const Channel *c = store->channel(channelId); c && c->guildId)
             requestMissingMembers(c->guildId, people);
+    });
+}
+
+void Client::setMuted(Snowflake guildId, Snowflake channelId, int seconds)
+{
+    const bool mute = seconds != 0;
+    // what it was, to put back if discord says no
+    bool before = false;
+    if (channelId) {
+        auto c = store->channels.find(channelId);
+        if (c == store->channels.end())
+            return;
+        before = c->muted;
+        c->muted = mute;
+    } else {
+        auto g = store->guilds.find(guildId);
+        if (g == store->guilds.end())
+            return;
+        before = g->muted;
+        g->muted = mute;
+    }
+    const Snowflake key = channelId ? channelId : guildId;
+    muteUntil.remove(key);
+    emit structureChanged();
+
+    // a timed mute lifts itself here too, discord only tells other sessions when it changes
+    if (seconds > 0) {
+        const qint64 until = QDateTime::currentMSecsSinceEpoch() + qint64(seconds) * 1000;
+        muteUntil.insert(key, until);
+        QTimer::singleShot(qint64(seconds) * 1000 + 500, this, [this, key, until, guildId, channelId] {
+            if (muteUntil.value(key) != until)
+                return; // changed since
+            muteUntil.remove(key);
+            if (channelId) {
+                if (auto c = store->channels.find(channelId); c != store->channels.end())
+                    c->muted = false;
+            } else if (auto g = store->guilds.find(guildId); g != store->guilds.end()) {
+                g->muted = false;
+            }
+            emit structureChanged();
+        });
+    }
+
+    const json::Raw config = seconds > 0
+        ? json::object({ { "selected_time_window", seconds },
+                         { "end_time", QDateTime::currentDateTimeUtc().addSecs(seconds).toString(Qt::ISODateWithMs) } })
+        : seconds < 0 ? json::object({ { "selected_time_window", -1 }, { "end_time", nullptr } })
+                      : json::Raw(nullptr);
+    const json::Raw muteJson = json::object({ { "muted", mute }, { "mute_config", config } });
+    const QByteArray channelKey = json::idString(channelId).toUtf8();
+    const QByteArray body = channelId
+        ? json::object({ { "channel_overrides", json::object({ { channelKey.constData(), muteJson } }) } }).text
+        : muteJson.text;
+    const QString where = guildId ? QString::number(guildId) : QStringLiteral("@me");
+    const quint64 mine = attempt;
+    rest.patch(QStringLiteral("/users/@me/guilds/%1/settings").arg(where), body,
+               [this, mine, guildId, channelId, before, key](const RestReply &r) {
+                   if (attempt != mine || r.ok())
+                       return;
+                   muteUntil.remove(key);
+                   if (channelId) {
+                       if (auto c = store->channels.find(channelId); c != store->channels.end())
+                           c->muted = before;
+                   } else if (auto g = store->guilds.find(guildId); g != store->guilds.end()) {
+                       g->muted = before;
+                   }
+                   emit structureChanged();
+                   emit requestFailed(tr("Couldn't change the mute: %1").arg(r.error));
+               });
+}
+
+void Client::setNotifyLevel(Snowflake guildId, int level)
+{
+    auto g = store->guilds.find(guildId);
+    if (g == store->guilds.end() || level < 0 || level > 2)
+        return;
+    const int before = g->notify;
+    g->notify = level;
+    const quint64 mine = attempt;
+    rest.patch(QStringLiteral("/users/@me/guilds/%1/settings").arg(guildId), json::object({ { "message_notifications", level } }).text,
+               [this, mine, guildId, before](const RestReply &r) {
+                   if (attempt != mine || r.ok())
+                       return;
+                   if (auto g = store->guilds.find(guildId); g != store->guilds.end())
+                       g->notify = before;
+                   emit requestFailed(tr("Couldn't change notifications: %1").arg(r.error));
+               });
+}
+
+void Client::leaveGuild(Snowflake guildId)
+{
+    // GUILD_DELETE takes it away once discord has done it
+    const quint64 mine = attempt;
+    rest.del(QStringLiteral("/users/@me/guilds/%1").arg(guildId), [this, mine](const RestReply &r) {
+        if (attempt == mine && !r.ok())
+            emit requestFailed(tr("Couldn't leave the server: %1").arg(r.error));
     });
 }
 
@@ -1584,6 +1685,7 @@ void Client::addGuild(const QJsonObject &g, const QJsonArray &selfMember)
     guild.icon = props.value(str("icon")).toString();
     guild.ownerId = json::id(props.value(str("owner_id")));
     guild.memberCount = g.value(str("member_count")).toInt();
+    guild.defaultNotify = props.value(str("default_message_notifications")).toInt(1) == 0 ? 0 : 1;
     for (const QJsonValue &r : g.value(str("roles")).toArray())
         guild.roles << json::role(r.toObject());
     readGuildEmojis(guild, g.value(str("emojis")).toArray());
@@ -1816,8 +1918,11 @@ void Client::applyGuildSettings(const QJsonObject &e)
 {
     const Snowflake gid = json::id(e.value(str("guild_id")));
     auto g = store->guilds.find(gid);
-    if (gid && g != store->guilds.end())
+    if (gid && g != store->guilds.end()) {
         g->muted = muteActive(e);
+        const QJsonValue level = e.value(str("message_notifications"));
+        g->notify = level.isDouble() ? level.toInt() : 3;
+    }
     // the entry lists every override, one that's gone means unmuted (null guild_id is the dms)
     for (Channel &c : store->channels)
         if (c.guildId == gid)

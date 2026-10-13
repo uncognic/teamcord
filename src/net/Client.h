@@ -39,6 +39,11 @@ public:
     void openChannel(Snowflake channelId);
     // read up to the newest message, here and on discord
     void markRead(Snowflake channelId);
+    // mute a server (channelId 0), a channel, or a dm (guildId 0). seconds: 0 unmutes, -1 until turned back on
+    void setMuted(Snowflake guildId, Snowflake channelId, int seconds);
+    // 0 all messages, 1 only mentions, 2 nothing
+    void setNotifyLevel(Snowflake guildId, int level);
+    void leaveGuild(Snowflake guildId);
     // our status everywhere: "online", "idle", "dnd" or "invisible"
     void setStatus(const QString &status);
     QString status() const { return myStatus; }
@@ -204,6 +209,7 @@ private:
     // bumped by every READY. a history page asked for before one describes a store that's gone
     quint64 session = 0;
     QString myStatus = QStringLiteral("online");
+    QHash<Snowflake, qint64> muteUntil; // timed mutes we set: server or channel id -> msecs since epoch
     bool idle = false;
     // the presence this session shows: the chosen status, or idle on top of online
     void sendPresence();

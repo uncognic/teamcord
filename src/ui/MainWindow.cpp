@@ -13,6 +13,7 @@
 #include "model/Prefs.h"
 #include "ui/PreferencesDialog.h"
 #include "ui/QuickSwitcher.h"
+#include "ui/GuildActions.h"
 #include "ui/IdleWatcher.h"
 #include "ui/Tray.h"
 #include "ui/ThreadBrowser.h"
@@ -244,6 +245,12 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     });
     tabs->installEventFilter(this);
     tray = new Tray(this, store, client);
+    nav->extendMenu = [this](QMenu *menu, int kind, Snowflake id) {
+        if (kind == NavTree::Server)
+            guildactions::addServerItems(menu, this->store, this->client, this, id);
+        else
+            guildactions::addChannelItems(menu, this->store, this->client, id);
+    };
     new IdleWatcher(client, this);
     restoreLayout();
     applyWindowPrefs();
@@ -421,11 +428,20 @@ void MainWindow::setupMenus()
         const Channel *c = store->channel(pane->channelId());
         serverReadAct->setEnabled(c && c->guildId);
     });
-    server->addAction(tr("&Mute Server"));
-    server->addAction(tr("&Notification Settings..."));
-    server->addSeparator();
-    server->addAction(tr("&Invite People..."));
-    server->addAction(tr("&Leave Server"));
+    // the rest is about the server on screen, built when the menu opens
+    QAction *serverTail = server->addSeparator();
+    connect(server, &QMenu::aboutToShow, this, [this, server, serverTail] {
+        const QList<QAction *> all = server->actions();
+        for (qsizetype i = all.indexOf(serverTail) + 1; i < all.size(); ++i) {
+            server->removeAction(all.at(i));
+            all.at(i)->deleteLater();
+        }
+        const Channel *c = store->channel(pane->channelId());
+        if (c && c->guildId)
+            guildactions::addServerItems(server, store, client, this, c->guildId);
+        else
+            server->addAction(tr("(no server open)"))->setEnabled(false);
+    });
 
     QMenu *channel = mb->addMenu(tr("&Channel"));
     channel->addAction(tr("Mark as &Read"), QKeySequence(Qt::Key_Escape), this, [this] {

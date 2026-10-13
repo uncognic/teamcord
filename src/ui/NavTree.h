@@ -5,6 +5,10 @@
 #include <QStyledItemDelegate>
 #include <QTreeWidget>
 
+#include <functional>
+
+class QMenu;
+
 namespace tc {
 
 // left side tree: dms, then servers > categories > channels (voice users nested teamspeak style)
@@ -34,6 +38,8 @@ public:
     void updateVoice(Snowflake channelId);
     // the status dot of dms with this user, or of every dm for 0
     void updatePresence(Snowflake userId);
+    // lets the window add its own items to the right click menu: (menu, kind, id)
+    std::function<void(QMenu *, int, Snowflake)> extendMenu;
     // the text channels the tree shows for a server, so the ones we can see
     QList<Snowflake> guildChannels(Snowflake guildId) const;
 

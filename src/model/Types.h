@@ -93,6 +93,9 @@ struct Guild {
     QList<GuildEmoji> emojis;
     int memberCount = 0;
     bool muted = false;
+    int notify = 3;        // our setting: 0 all messages, 1 only mentions, 2 nothing, 3 the server's default
+    int defaultNotify = 1; // the server's default for everyone
+    int notifyLevel() const { return notify >= 0 && notify <= 2 ? notify : defaultNotify; }
 };
 
 struct Member {

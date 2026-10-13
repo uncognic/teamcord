@@ -177,6 +177,10 @@ void NavTree::contextMenuEvent(QContextMenuEvent *e)
         menu.addSeparator();
         menu.addAction(tr("&Leave Thread"), this, [this, id] { emit leaveThreadRequested(id); });
     }
+    if (extendMenu && (kind == Server || kind == TextChannel || kind == Dm)) {
+        menu.addSeparator();
+        extendMenu(&menu, kind, id);
+    }
     if (kind == Server || kind == Category || kind == Folder) {
         menu.addSeparator();
         menu.addAction(item->isExpanded() ? tr("&Collapse") : tr("&Expand"), this,
