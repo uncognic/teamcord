@@ -41,6 +41,8 @@ public:
     // the last closed tab comes back
     void reopenClosedTab();
     void nextTab(int step);
+    // ctrl+k, jump to any channel by name
+    void showQuickSwitcher();
     // the thread or post list of a channel, as a popup
     void browseThreads(Snowflake channelId, const QRect &besideGlobal, const QPoint &orAtGlobal);
     ChannelPane *channelPane() const { return pane; }

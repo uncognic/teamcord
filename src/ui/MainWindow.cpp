@@ -12,6 +12,7 @@
 #include "ui/NavTree.h"
 #include "model/Prefs.h"
 #include "ui/PreferencesDialog.h"
+#include "ui/QuickSwitcher.h"
 #include "ui/IdleWatcher.h"
 #include "ui/Tray.h"
 #include "ui/ThreadBrowser.h"
@@ -355,6 +356,9 @@ void MainWindow::setupMenus()
     file->addAction(tr("&Quit"), QKeySequence::Quit, this, &MainWindow::quit);
 
     QMenu *view = mb->addMenu(tr("&View"));
+    view->addAction(icons::get(QStringLiteral("search")), tr("&Go To..."), QKeySequence(Qt::CTRL | Qt::Key_K), this,
+                    &MainWindow::showQuickSwitcher);
+    view->addSeparator();
     QAction *reopen = view->addAction(tr("&Reopen Closed Tab"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T), this,
                                       &MainWindow::reopenClosedTab);
     connect(view, &QMenu::aboutToShow, reopen, [this, reopen] { reopen->setEnabled(!closedTabs.isEmpty()); });
@@ -580,6 +584,18 @@ void MainWindow::reopenClosedTab()
             return;
         }
     }
+}
+
+void MainWindow::showQuickSwitcher()
+{
+    // where we were, most recent first and each once
+    QList<Snowflake> recent;
+    for (auto it = visited.crbegin(); it != visited.crend(); ++it)
+        if (!recent.contains(*it))
+            recent << *it;
+    auto *switcher = new QuickSwitcher(store, recent, this);
+    connect(switcher, &QuickSwitcher::chosen, this, &MainWindow::openChannel);
+    switcher->popup();
 }
 
 void MainWindow::nextTab(int step)
