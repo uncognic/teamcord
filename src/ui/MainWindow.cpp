@@ -217,6 +217,13 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     connect(pane, &ChannelPane::memberRowsWanted, client, &Client::requestMemberRows);
     connect(pane, &ChannelPane::threadOpenRequested, this, &MainWindow::openThread);
     connect(pane, &ChannelPane::backRequested, this, &MainWindow::goBack);
+    connect(pane->messageView(), &MessageView::presentWanted, this, [this] { this->client->jumpToPresent(pane->channelId()); });
+    connect(client, &Client::jumped, this, [this](Snowflake channelId, Snowflake messageId) {
+        if (pendingJump != std::pair { channelId, messageId } || pane->channelId() != channelId)
+            return;
+        pendingJump = { 0, 0 };
+        pane->messageView()->scrollToMessage(messageId);
+    });
     connect(pane, &ChannelPane::forwardRequested, this, &MainWindow::goForward);
     connect(pane, &ChannelPane::joinThreadRequested, client, [this](Snowflake id) { this->client->setThreadJoined(id, true); });
     connect(nav, &NavTree::leaveThreadRequested, client, [this](Snowflake id) { this->client->setThreadJoined(id, false); });
@@ -265,6 +272,15 @@ void MainWindow::browseThreads(Snowflake channelId, const QRect &besideGlobal, c
         browser->popupBeside(besideGlobal);
     else
         browser->popup(orAtGlobal);
+}
+
+void MainWindow::openMessage(Snowflake channelId, Snowflake messageId)
+{
+    if (!store->channel(channelId))
+        return;
+    openChannel(channelId, false);
+    pendingJump = { channelId, messageId };
+    client->jumpTo(channelId, messageId);
 }
 
 void MainWindow::openThread(Snowflake threadId, bool newTab)

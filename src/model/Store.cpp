@@ -17,6 +17,7 @@ void Store::clear()
     messages.clear();
     historyLoaded.clear();
     historyComplete.clear();
+    detached.clear();
     members.clear();
     memberLists.clear();
     typing.clear();

@@ -30,6 +30,8 @@ public:
     void startSession();
 
     void openChannel(Snowflake channelId, bool newTab);
+    // a message somewhere: its channel, scrolled to it
+    void openMessage(Snowflake channelId, Snowflake messageId);
     // a thread, fetched first if we don't know it yet
     void openThread(Snowflake threadId, bool newTab);
     void showPreferences();
@@ -89,6 +91,7 @@ private:
     class Tray *tray = nullptr;
     QComboBox *statusBox = nullptr;
     bool quitting = false;
+    std::pair<Snowflake, Snowflake> pendingJump { 0, 0 }; // channel, message, waiting to be scrolled to
     QList<Snowflake> visited; // channels in the order they were shown
     int visitedAt = -1;
     bool navigating = false;  // going back or forward, not a new visit

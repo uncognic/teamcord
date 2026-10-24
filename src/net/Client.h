@@ -44,6 +44,11 @@ public:
     // 0 all messages, 1 only mentions, 2 nothing
     void setNotifyLevel(Snowflake guildId, int level);
     void leaveGuild(Snowflake guildId);
+    // bring a message into the store, fetching the page around it if it isn't there. jumped()
+    // says when, the view then scrolls to it
+    void jumpTo(Snowflake channelId, Snowflake messageId);
+    // after a jump back in time: the newest messages again
+    void jumpToPresent(Snowflake channelId);
     // our status everywhere: "online", "idle", "dnd" or "invisible"
     void setStatus(const QString &status);
     QString status() const { return myStatus; }
@@ -114,6 +119,8 @@ signals:
     void channelStateChanged(Snowflake channelId);
     // something we asked discord to do didn't happen, says what and why
     void requestFailed(const QString &message);
+    // the message is in the store now (the list may have been replaced by the page around it)
+    void jumped(Snowflake channelId, Snowflake messageId);
     // the status we chose, here or on another device
     void statusChanged(const QString &status);
     // someone started or stopped typing here, see store->typingNames

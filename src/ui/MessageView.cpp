@@ -17,6 +17,7 @@
 #include <QPainter>
 #include <QRegularExpression>
 #include <QScrollBar>
+#include <QTimer>
 #include <QToolButton>
 #include <QTextDocument>
 #include <QUrlQuery>
@@ -587,7 +588,10 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
 
     // highlight only the message itself, not the day divider above it
     const QRect msgRect(r.left(), r.top() + L.top, r.width(), r.height() - L.top);
-    if (mentionsMe) {
+    if (m.id == highlighted) {
+        p->fillRect(msgRect, c.highlight.darker(260));
+        p->fillRect(QRect(msgRect.left(), msgRect.top(), 2, msgRect.height()), c.link);
+    } else if (mentionsMe) {
         p->fillRect(msgRect, c.mentionRowBg);
         p->fillRect(QRect(msgRect.left(), msgRect.top(), 2, msgRect.height()), c.mentionBar);
     } else if (hover) {
@@ -826,6 +830,16 @@ MessageView::MessageView(const Store *store, QWidget *parent)
         emit olderWanted();
     });
     connect(verticalScrollBar(), &QScrollBar::valueChanged, this, &MessageView::placeLoadMore);
+
+    presentBtn = new QToolButton(viewport());
+    presentBtn->setFont(theme::smallFont());
+    presentBtn->setCursor(Qt::PointingHandCursor);
+    presentBtn->setText(tr("You're viewing older messages. Jump to Present"));
+    presentBtn->setStyleSheet(QStringLiteral("QToolButton { background: %1; border: 1px solid %2; padding: 3px 12px; color: %3; }"
+                                             "QToolButton:hover { background: %4; }")
+                                  .arg(c.highlight.darker(200).name(), c.link.name(), c.textBright.name(), c.highlight.darker(160).name()));
+    presentBtn->hide();
+    connect(presentBtn, &QToolButton::clicked, this, &MessageView::presentWanted);
 }
 
 void MessageView::setLoadingOlder(bool on)
@@ -835,6 +849,39 @@ void MessageView::setLoadingOlder(bool on)
     loadMoreBtn->setEnabled(!on);
     loadMoreBtn->adjustSize();
     placeLoadMore();
+}
+
+void MessageView::placePresent()
+{
+    const bool show = model->channelId() && model->store()->detached.contains(model->channelId());
+    presentBtn->setVisible(show);
+    if (show) {
+        presentBtn->adjustSize();
+        presentBtn->move((viewport()->width() - presentBtn->width()) / 2, viewport()->height() - presentBtn->height() - 8);
+        presentBtn->raise();
+    }
+}
+
+void MessageView::scrollToMessage(Snowflake id)
+{
+    for (int row = 0; row < model->rowCount(); ++row) {
+        if (model->at(row).id != id)
+            continue;
+        doItemsLayout();
+        scrollTo(model->index(row), QAbstractItemView::PositionAtCenter);
+        delegate->highlighted = id;
+        viewport()->update();
+        placeLoadMore();
+        placePresent();
+        // fades back to normal after a moment, unless another jump took over
+        QTimer::singleShot(2500, this, [this, id] {
+            if (delegate->highlighted == id) {
+                delegate->highlighted = 0;
+                viewport()->update();
+            }
+        });
+        return;
+    }
 }
 
 void MessageView::placeLoadMore()
@@ -870,6 +917,8 @@ void MessageView::setChannel(Snowflake channelId)
     scrollToBottom();
     // a page still coming for the channel we left answers to that one, not this
     setLoadingOlder(false);
+    delegate->highlighted = 0;
+    placePresent();
 }
 
 void MessageView::reload()
@@ -879,6 +928,7 @@ void MessageView::reload()
     doItemsLayout();
     scrollToBottom();
     placeLoadMore();
+    placePresent();
 }
 
 bool MessageView::atBottom() const
@@ -894,6 +944,7 @@ void MessageView::settle(bool stickToBottom)
         scrollToBottom();
     viewport()->update();
     placeLoadMore();
+    placePresent();
 }
 
 void MessageView::refresh()
@@ -1035,6 +1086,7 @@ void MessageView::resizeEvent(QResizeEvent *e)
     if (atBottom)
         scrollToBottom();
     placeLoadMore();
+    placePresent();
 }
 
 } // namespace tc

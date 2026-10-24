@@ -42,6 +42,7 @@ public:
     QHash<Snowflake, QList<Message>> messages;           // per channel, oldest first
     QSet<Snowflake> historyLoaded;                       // channels whose recent history was fetched
     QSet<Snowflake> historyComplete;                     // channels scrolled back to the very first message
+    QSet<Snowflake> detached;                            // showing an older stretch, not up to the newest message
     QHash<Snowflake, QHash<Snowflake, Member>> members;  // per guild
     QHash<Snowflake, VoiceState> voiceStates;            // per user in a server voice channel
     QHash<Snowflake, QList<MemberListRow>> memberLists;  // per guild, the list for the viewed channel

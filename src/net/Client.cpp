@@ -817,7 +817,8 @@ void Client::handleMessageCreate(const QJsonObject &d)
     stopTyping(channelId, m.authorId);
     c->lastMessageId = qMax(c->lastMessageId, m.id);
     // with marking read on view off, what comes in on screen stays unread until esc
-    const bool watching = channelId == active && windowActive && pref(Prefs::MarkReadOnView);
+    // and looking at an older stretch, new ones aren't on screen either
+    const bool watching = channelId == active && windowActive && pref(Prefs::MarkReadOnView) && !store->detached.contains(channelId);
     if (m.authorId == store->selfId) {
         // discord counts our own messages as read
         c->lastReadId = c->lastMessageId;
@@ -845,7 +846,8 @@ void Client::handleMessageCreate(const QJsonObject &d)
             emit notableMessage(m);
     }
 
-    if (!tracksMessages(channelId))
+    // looking at an older stretch: a new message doesn't belong at its end, there's a gap
+    if (!tracksMessages(channelId) || store->detached.contains(channelId))
         return;
     if (m.authorId == store->selfId && !m.nonce.isEmpty())
         dropPending(channelId, m.nonce);
@@ -919,6 +921,7 @@ void Client::fetchHistory(Snowflake channelId)
                 page << m;
         list = page;
         store->historyLoaded.insert(channelId);
+        store->detached.remove(channelId);
         emit historyLoaded(channelId);
 
         if (const Channel *c = store->channel(channelId); c && c->guildId)
@@ -1090,6 +1093,57 @@ void Client::leaveGuild(Snowflake guildId)
         if (attempt == mine && !r.ok())
             emit requestFailed(tr("Couldn't leave the server: %1").arg(r.error));
     });
+}
+
+void Client::jumpTo(Snowflake channelId, Snowflake messageId)
+{
+    if (!store->channel(channelId))
+        return;
+    if (store->message(channelId, messageId)) {
+        emit jumped(channelId, messageId);
+        return;
+    }
+    const int pageSize = historyPage();
+    const quint64 mine = attempt;
+    const quint64 ourSession = session;
+    rest.get(QStringLiteral("/channels/%1/messages?around=%2&limit=%3").arg(channelId).arg(messageId).arg(pageSize),
+             [this, channelId, messageId, mine, ourSession, pageSize](const RestReply &r) {
+                 if (attempt != mine || session != ourSession)
+                     return;
+                 if (!r.ok()) {
+                     emit requestFailed(tr("Couldn't load that message: %1").arg(r.error));
+                     return;
+                 }
+                 QList<Snowflake> people;
+                 const QJsonArray arr = r.json.array();
+                 QList<Message> page = readPage(arr, people);
+                 auto &list = store->messages[channelId];
+                 // around the newest one? then it joins up with the present after all
+                 const Channel *c = store->channel(channelId);
+                 const bool reachesPresent = c && !page.isEmpty() && page.last().id >= c->lastMessageId;
+                 list = page;
+                 loading.remove(channelId);
+                 store->historyLoaded.insert(channelId);
+                 store->historyComplete.remove(channelId);
+                 if (arr.size() < pageSize / 2)
+                     store->historyComplete.insert(channelId); // not even half a page before it: that's the start
+                 if (reachesPresent)
+                     store->detached.remove(channelId);
+                 else
+                     store->detached.insert(channelId);
+                 emit historyLoaded(channelId);
+                 emit jumped(channelId, messageId);
+                 if (c && c->guildId)
+                     requestMissingMembers(c->guildId, people);
+             });
+}
+
+void Client::jumpToPresent(Snowflake channelId)
+{
+    store->detached.remove(channelId);
+    store->historyLoaded.remove(channelId);
+    store->historyComplete.remove(channelId);
+    fetchHistory(channelId);
 }
 
 void Client::setStatus(const QString &status)

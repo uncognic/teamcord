@@ -56,6 +56,8 @@ public:
     void clearCache();
     // drop one message's rendered text after it changed
     void forget(Snowflake messageId);
+    // lit up after a jump to it
+    Snowflake highlighted = 0;
     // the link, attachment or embed title under pos (relative to the row), or empty
     QString urlAt(int row, int width, const QPoint &pos) const;
     // the index of the reaction under pos, or -1
@@ -116,6 +118,8 @@ public:
     // the older page request finished (or failed), keep what's on screen where it is
     void olderLoaded();
 
+    // brings the message on screen and lights it up for a moment
+    void scrollToMessage(Snowflake id);
     // live changes from the store, for the channel on screen
     void messageAdded(Snowflake id);
     void messageChanged(Snowflake id);
@@ -128,6 +132,8 @@ signals:
     void reactionClicked(Snowflake messageId, int index);
     // the line of a thread started from a message
     void threadClicked(Snowflake threadId, bool newTab);
+    // the jump to present button, after looking at an older stretch
+    void presentWanted();
     // load more was clicked
     void olderWanted();
 
@@ -150,11 +156,13 @@ private:
     void settle(bool stickToBottom);
     // the button rides above the first message, while there's more before it
     void placeLoadMore();
+    void placePresent();
     void setLoadingOlder(bool on);
 
     MessageModel *model;
     MessageDelegate *delegate;
     QToolButton *loadMoreBtn;
+    QToolButton *presentBtn; // showing older messages: back to the newest
     bool loadingOlder = false;
     QString pressedUrl; // opens on release over the same thing
     std::pair<Snowflake, int> pressedReaction { 0, -1 };
