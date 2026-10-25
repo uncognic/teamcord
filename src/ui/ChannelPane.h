@@ -102,6 +102,8 @@ signals:
     void forwardRequested();
     // a thread line or the message menu: open this thread
     void threadOpenRequested(Snowflake threadId, bool newTab);
+    // the search box: look for this in the channel's server (or the dm), the popup goes at pos
+    void searchWanted(Snowflake channelId, const QString &query, const QPoint &globalPos);
     // the pins button: this channel's pinned messages, the popup goes at pos
     void pinsWanted(Snowflake channelId, const QPoint &globalPos);
     // the threads button: browse this channel's threads, the popup goes at pos

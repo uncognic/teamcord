@@ -49,6 +49,14 @@ public:
     void jumpTo(Snowflake channelId, Snowflake messageId);
     // a channel's pinned messages, newest pin first
     void fetchPins(Snowflake channelId, std::function<void(const QList<Message> &, const QString &error)> done);
+    // search the server the channel is in, or the dm itself. the query can carry from:name,
+    // in:#channel and has:link/image/file/embed/video/sound like discord's search box
+    struct SearchResult {
+        QList<Message> messages; // newest first
+        int total = 0;
+        QString error;
+    };
+    void searchMessages(Snowflake channelId, const QString &query, int offset, std::function<void(const SearchResult &)> done);
     // messages that mentioned us lately, anywhere
     void fetchMentions(std::function<void(const QList<Message> &, const QString &error)> done);
     // after a jump back in time: the newest messages again
@@ -153,6 +161,7 @@ private:
     void handleThreadEvent(const QString &type, const QJsonObject &d);
     // the thread object a message carries, if it started one
     void storeMessageThread(const QJsonObject &message);
+    void runSearch(const QString &path, std::function<void(const SearchResult &)> done, int tries);
     void runThreadSearch(Snowflake channelId, bool archived, int offset, std::function<void(const ThreadPage &)> done, int tries);
     void handleRole(const QJsonObject &d, bool removed);
     void handleMemberUpdate(const QJsonObject &d);

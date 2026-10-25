@@ -19,16 +19,23 @@ public:
 
     // the list, or why there isn't one
     void setMessages(const QList<Message> &messages, const QString &emptyText);
+    // more of them at the end, for paged results
+    void appendMessages(const QList<Message> &more);
+    // a "load more" row at the end while there are more
+    void setHasMore(bool more);
+    void setTitle(const QString &title);
     void setError(const QString &error);
     // shows it with its top right corner at pos, kept on screen. deletes itself when closed
     void popup(const QPoint &globalPos);
 
 signals:
     void messageChosen(Snowflake channelId, Snowflake messageId);
+    void moreWanted();
 
 private:
     const Store *store;
     QListWidget *list;
+    QLabel *heading;
     QLabel *status;
     QList<Message> messages;
 };

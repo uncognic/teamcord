@@ -218,6 +218,36 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     connect(pane, &ChannelPane::memberRowsWanted, client, &Client::requestMemberRows);
     connect(pane, &ChannelPane::threadOpenRequested, this, &MainWindow::openThread);
     connect(pane, &ChannelPane::backRequested, this, &MainWindow::goBack);
+    connect(pane, &ChannelPane::searchWanted, this, [this](Snowflake channelId, const QString &query, const QPoint &pos) {
+        auto *list = new MessageListPopup(this->store, tr("Searching for \"%1\"...").arg(query), true, this);
+        connect(list, &MessageListPopup::messageChosen, this, &MainWindow::openMessage);
+        list->popup(pos);
+        QPointer<MessageListPopup> guard(list);
+        // pages of 25, the popup asks for the next one
+        auto shown = std::make_shared<int>(0);
+        auto fetch = std::make_shared<std::function<void()>>();
+        *fetch = [this, guard, channelId, query, shown, fetch] {
+            this->client->searchMessages(channelId, query, *shown, [guard, query, shown](const Client::SearchResult &r) {
+                if (!guard)
+                    return;
+                if (!r.error.isEmpty()) {
+                    guard->setError(r.error);
+                    return;
+                }
+                if (*shown == 0)
+                    guard->setMessages(r.messages, tr("Nothing found."));
+                else
+                    guard->appendMessages(r.messages);
+                *shown += 25;
+                guard->setTitle(r.total == 1 ? tr("1 result for \"%1\"").arg(query) : tr("%1 results for \"%2\"").arg(r.total).arg(query));
+                guard->setHasMore(*shown < r.total && !r.messages.isEmpty());
+            });
+        };
+        connect(list, &MessageListPopup::moreWanted, this, [fetch] { (*fetch)(); });
+        // the lambda holds itself through the popup's connection, gone with the popup
+        connect(list, &QObject::destroyed, this, [fetch] { *fetch = nullptr; });
+        (*fetch)();
+    });
     connect(pane, &ChannelPane::pinsWanted, this, [this](Snowflake channelId, const QPoint &pos) {
         auto *list = new MessageListPopup(this->store, tr("Pinned in %1").arg(this->store->channelTitle(channelId)), false, this);
         connect(list, &MessageListPopup::messageChosen, this, &MainWindow::openMessage);

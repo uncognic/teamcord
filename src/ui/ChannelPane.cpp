@@ -241,6 +241,12 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     search->setPlaceholderText(tr("Search"));
     search->setFixedWidth(170);
     search->addAction(icons::get(QStringLiteral("search"), c.textMuted), QLineEdit::LeadingPosition);
+    search->setToolTip(tr("Search this server, or this conversation. from:name, in:#channel and has:image work too"));
+    connect(search, &QLineEdit::returnPressed, this, [this] {
+        const QString query = search->text().trimmed();
+        if (current && !query.isEmpty())
+            emit searchWanted(current, query, search->mapToGlobal(QPoint(search->width(), search->height())));
+    });
     hl->addWidget(search);
     root->addWidget(header);
 

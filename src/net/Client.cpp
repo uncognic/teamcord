@@ -13,6 +13,7 @@
 #include <QPointer>
 #include <QTimeZone>
 #include <QTimer>
+#include <QUrlQuery>
 
 #include <algorithm>
 #include <optional>
@@ -1166,6 +1167,100 @@ void Client::fetchPins(Snowflake channelId, std::function<void(const QList<Messa
         QList<Message> pins = readPage(raw, people); // oldest first now
         std::reverse(pins.begin(), pins.end());
         done(pins, {});
+    });
+}
+
+void Client::searchMessages(Snowflake channelId, const QString &query, int offset, std::function<void(const SearchResult &)> done)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c) {
+        done(SearchResult { {}, 0, tr("Nothing to search in.") });
+        return;
+    }
+    // a thread searches its server like any channel
+    const Snowflake guildId = c->guildId;
+    QUrlQuery q;
+    QStringList words;
+    for (const QString &word : query.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        const QString lower = word.toLower();
+        if (lower.startsWith(QLatin1String("has:")) && word.size() > 4) {
+            q.addQueryItem(QStringLiteral("has"), lower.mid(4));
+        } else if (lower.startsWith(QLatin1String("in:")) && guildId) {
+            // a channel of this server by name, with or without the #
+            QString name = word.mid(3);
+            if (name.startsWith(QLatin1Char('#')))
+                name = name.mid(1);
+            Snowflake found = 0;
+            for (Snowflake id : store->guilds.value(guildId).channels)
+                if (const Channel *ch = store->channel(id); ch && ch->name.compare(name, Qt::CaseInsensitive) == 0)
+                    found = id;
+            if (found)
+                q.addQueryItem(QStringLiteral("channel_id"), json::idString(found));
+            else
+                words << word;
+        } else if (lower.startsWith(QLatin1String("from:"))) {
+            // someone we know by username, display name or nick
+            const QString name = word.mid(5).remove(QLatin1Char('@'));
+            Snowflake found = 0;
+            for (auto it = store->users.cbegin(); it != store->users.cend() && !found; ++it)
+                if (it->name.compare(name, Qt::CaseInsensitive) == 0 || it->displayName.compare(name, Qt::CaseInsensitive) == 0
+                    || (guildId && store->nameIn(guildId, it.key()).compare(name, Qt::CaseInsensitive) == 0))
+                    found = it.key();
+            if (found)
+                q.addQueryItem(QStringLiteral("author_id"), json::idString(found));
+            else
+                words << word;
+        } else {
+            words << word;
+        }
+    }
+    if (!words.isEmpty())
+        q.addQueryItem(QStringLiteral("content"), words.join(QLatin1Char(' ')));
+    q.addQueryItem(QStringLiteral("sort_by"), QStringLiteral("timestamp"));
+    q.addQueryItem(QStringLiteral("sort_order"), QStringLiteral("desc"));
+    if (offset > 0)
+        q.addQueryItem(QStringLiteral("offset"), QString::number(offset));
+    const QString base = guildId ? QStringLiteral("/guilds/%1/messages/search").arg(guildId)
+                                 : QStringLiteral("/channels/%1/messages/search").arg(channelId);
+    runSearch(base + QLatin1Char('?') + q.toString(QUrl::FullyEncoded), std::move(done), 0);
+}
+
+void Client::runSearch(const QString &path, std::function<void(const SearchResult &)> done, int tries)
+{
+    const quint64 mine = attempt;
+    rest.get(path, [=, this](const RestReply &r) {
+        if (attempt != mine)
+            return;
+        SearchResult result;
+        // 202: still indexing, and it says when to ask again
+        if (r.status == 202) {
+            if (tries < 3) {
+                const double wait = qBound(1.0, r.json.object().value(str("retry_after")).toDouble(1.0), 10.0);
+                QTimer::singleShot(int(wait * 1000), this, [=, this] { runSearch(path, done, tries + 1); });
+                return;
+            }
+            result.error = tr("Discord is still indexing, try again in a bit.");
+            done(result);
+            return;
+        }
+        if (!r.ok()) {
+            result.error = r.error;
+            done(result);
+            return;
+        }
+        const QJsonObject o = r.json.object();
+        // each hit comes as a list of one, the message
+        QJsonArray hits;
+        for (const QJsonValue &v : o.value(str("messages")).toArray()) {
+            const QJsonValue first = v.isArray() ? v.toArray().first() : v;
+            hits.append(first);
+        }
+        QList<Snowflake> people;
+        result.messages = readPage(hits, people);
+        std::reverse(result.messages.begin(), result.messages.end());
+        result.messages.removeIf([this](const Message &m) { return !store->channel(m.channelId); });
+        result.total = o.value(str("total_results")).toInt();
+        done(result);
     });
 }
 

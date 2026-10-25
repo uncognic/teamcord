@@ -17,7 +17,7 @@ namespace tc {
 
 namespace {
 
-enum Roles { IndexRole = Qt::UserRole + 1 };
+enum Roles { IndexRole = Qt::UserRole + 1, MoreRole };
 constexpr int Rows = 2; // lines of text shown per message
 
 class MessageRowDelegate : public QStyledItemDelegate
@@ -43,6 +43,12 @@ public:
         p->setPen(c.border);
         p->drawLine(r.bottomLeft() + QPoint(0, 1), r.bottomRight() + QPoint(0, 1));
 
+        if (index.data(MoreRole).toBool()) {
+            p->setFont(theme::smallFont());
+            p->setPen(c.link);
+            p->drawText(r, Qt::AlignCenter, index.data().toString());
+            return;
+        }
         const int i = index.data(IndexRole).toInt();
         if (i < 0 || i >= messages->size())
             return;
@@ -123,7 +129,7 @@ MessageListPopup::MessageListPopup(const Store *store, const QString &title, boo
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(3, 3, 3, 3);
     root->setSpacing(3);
-    auto *heading = new QLabel(title, this);
+    heading = new QLabel(title, this);
     QFont bold = theme::uiFont();
     bold.setBold(true);
     heading->setFont(bold);
@@ -144,6 +150,11 @@ MessageListPopup::MessageListPopup(const Store *store, const QString &title, boo
     status->setWordWrap(true);
     root->addWidget(status);
     auto open = [this](QListWidgetItem *item) {
+        if (item->data(MoreRole).toBool()) {
+            delete list->takeItem(list->row(item));
+            emit moreWanted();
+            return;
+        }
         const int i = item->data(IndexRole).toInt();
         if (i < 0 || i >= this->messages.size())
             return;
@@ -164,6 +175,28 @@ void MessageListPopup::setMessages(const QList<Message> &found, const QString &e
     }
     status->setText(messages.isEmpty() ? emptyText : QString());
     status->setVisible(messages.isEmpty());
+}
+
+void MessageListPopup::appendMessages(const QList<Message> &more)
+{
+    for (const Message &m : more) {
+        auto *item = new QListWidgetItem(list);
+        item->setData(IndexRole, int(messages.size()));
+        messages << m;
+    }
+}
+
+void MessageListPopup::setHasMore(bool more)
+{
+    if (more) {
+        auto *item = new QListWidgetItem(tr("Load more"), list);
+        item->setData(MoreRole, true);
+    }
+}
+
+void MessageListPopup::setTitle(const QString &title)
+{
+    heading->setText(title);
 }
 
 void MessageListPopup::setError(const QString &error)
