@@ -27,6 +27,8 @@ public:
 
 signals:
     void threadChosen(Snowflake threadId, bool newTab);
+    // the new thread (or post) button
+    void newThreadWanted(Snowflake channelId);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *e) override;

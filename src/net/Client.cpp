@@ -1995,6 +1995,51 @@ void Client::runThreadSearch(Snowflake channelId, bool archived, int offset, std
     });
 }
 
+void Client::createThread(Snowflake channelId, Snowflake fromMessage, const QString &name, const QString &content,
+                          std::function<void(Snowflake)> done)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || !c->guildId || name.trimmed().isEmpty()) {
+        done(0);
+        return;
+    }
+    const Snowflake guildId = c->guildId;
+    constexpr int ThreeDays = 4320; // minutes before it archives when quiet, discord's default
+    QString path;
+    QByteArray body;
+    if (fromMessage) {
+        path = QStringLiteral("/channels/%1/messages/%2/threads").arg(channelId).arg(fromMessage);
+        body = json::object({ { "name", name.trimmed() }, { "auto_archive_duration", ThreeDays } }).text;
+    } else if (c->kind == ChannelKind::Forum) {
+        path = QStringLiteral("/channels/%1/threads").arg(channelId);
+        body = json::object({ { "name", name.trimmed() },
+                              { "auto_archive_duration", ThreeDays },
+                              { "applied_tags", json::array({}) },
+                              { "message", json::object({ { "content", content } }) } })
+                   .text;
+    } else {
+        path = QStringLiteral("/channels/%1/threads").arg(channelId);
+        body = json::object({ { "name", name.trimmed() }, { "type", 11 }, { "auto_archive_duration", ThreeDays } }).text; // public thread
+    }
+    const quint64 mine = attempt;
+    rest.post(path, body, [this, mine, guildId, done](const RestReply &r) {
+        if (attempt != mine)
+            return;
+        const QJsonObject t = r.json.object();
+        const Snowflake id = json::id(t.value(str("id")));
+        if (!r.ok() || !id) {
+            emit requestFailed(tr("Couldn't create the thread: %1").arg(r.ok() ? tr("no thread came back") : r.error));
+            done(0);
+            return;
+        }
+        // we started it, so we're in it
+        storeThread(guildId, t, true);
+        layoutGuild(guildId);
+        emit structureChanged();
+        done(id);
+    });
+}
+
 void Client::setThreadJoined(Snowflake threadId, bool join)
 {
     auto c = store->channels.find(threadId);

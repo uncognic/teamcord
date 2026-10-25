@@ -23,13 +23,18 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QPointer>
+#include <QPushButton>
 #include <QSettings>
 #include <QSplitter>
 #include <QStatusBar>
@@ -313,10 +318,53 @@ void MainWindow::browseThreads(Snowflake channelId, const QRect &besideGlobal, c
 {
     auto *browser = new ThreadBrowser(store, client, channelId, this);
     connect(browser, &ThreadBrowser::threadChosen, this, &MainWindow::openThread);
+    connect(browser, &ThreadBrowser::newThreadWanted, this, &MainWindow::newThread);
     if (besideGlobal.isValid())
         browser->popupBeside(besideGlobal);
     else
         browser->popup(orAtGlobal);
+}
+
+void MainWindow::newThread(Snowflake channelId)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c)
+        return;
+    const bool forum = c->kind == ChannelKind::Forum;
+    QDialog dialog(this);
+    dialog.setWindowTitle(forum ? tr("New Post in #%1").arg(c->name) : tr("New Thread in #%1").arg(c->name));
+    auto *form = new QFormLayout(&dialog);
+    auto *name = new QLineEdit(&dialog);
+    name->setMaxLength(100); // discord's limit for a thread name
+    name->setMinimumWidth(320);
+    form->addRow(forum ? tr("Title") : tr("Name"), name);
+    QPlainTextEdit *first = nullptr;
+    if (forum) {
+        first = new QPlainTextEdit(&dialog);
+        first->setFixedHeight(QFontMetrics(theme::chatFont()).lineSpacing() * 6 + 8);
+        form->addRow(tr("Message"), first);
+    }
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(forum ? tr("Post") : tr("Create"));
+    buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
+    // a name, and for a post something to say
+    const auto check = [=] {
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(!name->text().trimmed().isEmpty()
+                                                          && (!first || !first->toPlainText().trimmed().isEmpty()));
+    };
+    connect(name, &QLineEdit::textChanged, &dialog, check);
+    if (first)
+        connect(first, &QPlainTextEdit::textChanged, &dialog, check);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    QPointer<MainWindow> self(this);
+    client->createThread(channelId, 0, name->text(), first ? first->toPlainText().trimmed() : QString(), [self](Snowflake id) {
+        if (self && id)
+            self->openThread(id, false);
+    });
 }
 
 void MainWindow::openMessage(Snowflake channelId, Snowflake messageId)

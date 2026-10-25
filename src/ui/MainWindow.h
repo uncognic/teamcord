@@ -30,6 +30,8 @@ public:
     void startSession();
 
     void openChannel(Snowflake channelId, bool newTab);
+    // asks for a name (and for a forum the first message), then makes it and opens it
+    void newThread(Snowflake channelId);
     // a message somewhere: its channel, scrolled to it
     void openMessage(Snowflake channelId, Snowflake messageId);
     // a thread, fetched first if we don't know it yet

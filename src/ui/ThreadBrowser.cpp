@@ -135,6 +135,17 @@ ThreadBrowser::ThreadBrowser(const Store *store, Client *client, Snowflake chann
         top->addWidget(b);
     }
     activeBtn->setChecked(true);
+    auto *create = new QToolButton(this);
+    create->setText(forum ? tr("New Post...") : tr("New Thread..."));
+    create->setIcon(icons::get(QStringLiteral("plus")));
+    create->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    top->addSpacing(8);
+    top->addWidget(create);
+    connect(create, &QToolButton::clicked, this, [this] {
+        const Snowflake id = this->channelId;
+        close();
+        emit newThreadWanted(id);
+    });
     root->addLayout(top);
 
     list = new QListWidget(this);

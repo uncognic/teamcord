@@ -5,8 +5,11 @@
 #include "net/Client.h"
 #include "ui/ChannelPane.h"
 #include "ui/EmojiPicker.h"
+#include "ui/Markdown.h"
 
 #include <QClipboard>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QMenu>
@@ -74,6 +77,31 @@ void show(Client *client, const Store *store, ChannelPane *pane, Snowflake messa
 
     if (m.threadId) {
         menu.addAction(tr("Open Thread"), [=] { emit pane->threadOpenRequested(m.threadId, false); });
+        menu.addSeparator();
+    } else if (!m.pending && !failed && userMessage && (ch->kind == ChannelKind::Text || ch->kind == ChannelKind::Announcement)) {
+        menu.addAction(tr("Create Thread..."), [=] {
+            if (!owner)
+                return;
+            // its first words make a fine default name
+            QString suggestion = markdown::plainText(m.content, {});
+            if (suggestion.size() > 40) {
+                // whole words only
+                suggestion.truncate(40);
+                const qsizetype space = suggestion.lastIndexOf(QLatin1Char(' '));
+                if (space > 10)
+                    suggestion.truncate(space);
+            }
+            suggestion = suggestion.trimmed();
+            bool ok = false;
+            const QString name = QInputDialog::getText(owner, tr("Create Thread"), tr("Thread name:"), QLineEdit::Normal, suggestion, &ok);
+            if (!ok || name.trimmed().isEmpty())
+                return;
+            QPointer<ChannelPane> where(pane);
+            client->createThread(channelId, messageId, name, {}, [where](Snowflake id) {
+                if (where && id)
+                    emit where->threadOpenRequested(id, false);
+            });
+        });
         menu.addSeparator();
     }
     menu.addAction(tr("Copy Text"), [text = m.content] { copy(text); })->setEnabled(!m.content.isEmpty());
