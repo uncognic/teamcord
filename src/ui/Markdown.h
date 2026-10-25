@@ -17,6 +17,10 @@ QString toHtml(const QString &src, const UserResolver &resolveUser);
 constexpr int InlineEmoji = 18;
 constexpr int JumboEmoji = 32; // a message of nothing but emoji
 
+// the text without markup, for one line previews: mentions as @name, custom emoji as :name:,
+// no asterisks or backticks, line breaks as spaces
+QString plainText(const QString &src, const UserResolver &resolveUser);
+
 // css for QTextDocument::setDefaultStyleSheet
 QString documentCss();
 

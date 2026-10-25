@@ -378,6 +378,7 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     });
     setAcceptDrops(true);
     connect(threadsBtn, &QToolButton::clicked, this, &ChannelPane::browseThreads);
+    connect(pinsBtn, &QToolButton::clicked, this, &ChannelPane::showPins);
     connect(compose, &ComposeEdit::cancelled, this, &ChannelPane::cancelCompose);
     connect(compose, &ComposeEdit::typed, this, [this] {
         if (current && !editing)
@@ -413,6 +414,12 @@ void ChannelPane::setNavigation(bool back, bool forward)
 {
     backBtn->setEnabled(back);
     fwdBtn->setEnabled(forward);
+}
+
+void ChannelPane::showPins()
+{
+    if (current)
+        emit pinsWanted(current, pinsBtn->mapToGlobal(QPoint(pinsBtn->width(), pinsBtn->height())));
 }
 
 void ChannelPane::browseThreads()

@@ -47,6 +47,10 @@ public:
     // bring a message into the store, fetching the page around it if it isn't there. jumped()
     // says when, the view then scrolls to it
     void jumpTo(Snowflake channelId, Snowflake messageId);
+    // a channel's pinned messages, newest pin first
+    void fetchPins(Snowflake channelId, std::function<void(const QList<Message> &, const QString &error)> done);
+    // messages that mentioned us lately, anywhere
+    void fetchMentions(std::function<void(const QList<Message> &, const QString &error)> done);
     // after a jump back in time: the newest messages again
     void jumpToPresent(Snowflake channelId);
     // our status everywhere: "online", "idle", "dnd" or "invisible"
@@ -215,6 +219,8 @@ private:
     QSet<Snowflake> loadingOlder;
     // bumped by every READY. a history page asked for before one describes a store that's gone
     quint64 session = 0;
+    // per channel, bumped by each history request: a jump makes an older one's answer stale
+    QHash<Snowflake, quint64> historyToken;
     QString myStatus = QStringLiteral("online");
     QHash<Snowflake, qint64> muteUntil; // timed mutes we set: server or channel id -> msecs since epoch
     bool idle = false;

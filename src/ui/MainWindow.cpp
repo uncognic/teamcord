@@ -15,6 +15,7 @@
 #include "ui/QuickSwitcher.h"
 #include "ui/GuildActions.h"
 #include "ui/IdleWatcher.h"
+#include "ui/MessageListPopup.h"
 #include "ui/Tray.h"
 #include "ui/ThreadBrowser.h"
 #include "ui/Theme.h"
@@ -217,6 +218,20 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     connect(pane, &ChannelPane::memberRowsWanted, client, &Client::requestMemberRows);
     connect(pane, &ChannelPane::threadOpenRequested, this, &MainWindow::openThread);
     connect(pane, &ChannelPane::backRequested, this, &MainWindow::goBack);
+    connect(pane, &ChannelPane::pinsWanted, this, [this](Snowflake channelId, const QPoint &pos) {
+        auto *list = new MessageListPopup(this->store, tr("Pinned in %1").arg(this->store->channelTitle(channelId)), false, this);
+        connect(list, &MessageListPopup::messageChosen, this, &MainWindow::openMessage);
+        list->popup(pos);
+        QPointer<MessageListPopup> guard(list);
+        this->client->fetchPins(channelId, [guard](const QList<Message> &pins, const QString &error) {
+            if (!guard)
+                return;
+            if (!error.isEmpty())
+                guard->setError(error);
+            else
+                guard->setMessages(pins, tr("Nothing is pinned here."));
+        });
+    });
     connect(pane->messageView(), &MessageView::presentWanted, this, [this] { this->client->jumpToPresent(pane->channelId()); });
     connect(client, &Client::jumped, this, [this](Snowflake channelId, Snowflake messageId) {
         if (pendingJump != std::pair { channelId, messageId } || pane->channelId() != channelId)
@@ -464,7 +479,7 @@ void MainWindow::setupMenus()
         if (pane->channelId())
             client->markRead(pane->channelId());
     });
-    channel->addAction(icons::get(QStringLiteral("pin")), tr("&Pinned Messages"));
+    channel->addAction(icons::get(QStringLiteral("pin")), tr("&Pinned Messages"), this, [this] { pane->showPins(); });
     channel->addAction(icons::get(QStringLiteral("thread")), tr("&Threads"), this, [this] { pane->browseThreads(); });
     channel->addSeparator();
     channel->addAction(tr("&Close Tab"), QKeySequence(Qt::CTRL | Qt::Key_W), this, [this] { closeTab(tabs->currentIndex()); });
@@ -508,7 +523,22 @@ void MainWindow::setupToolBar()
                            : icons::get(QStringLiteral("headphones")));
     });
     tb->addSeparator();
-    tb->addAction(icons::get(QStringLiteral("at")), tr("Recent mentions"));
+    QAction *mentions = tb->addAction(icons::get(QStringLiteral("at")), tr("Recent mentions"));
+    connect(mentions, &QAction::triggered, this, [this, tb, mentions] {
+        QWidget *button = tb->widgetForAction(mentions);
+        auto *list = new MessageListPopup(store, tr("Recent Mentions"), true, this);
+        connect(list, &MessageListPopup::messageChosen, this, &MainWindow::openMessage);
+        list->popup(button->mapToGlobal(QPoint(list->sizeHint().width(), button->height())));
+        QPointer<MessageListPopup> guard(list);
+        client->fetchMentions([guard](const QList<Message> &found, const QString &error) {
+            if (!guard)
+                return;
+            if (!error.isEmpty())
+                guard->setError(error);
+            else
+                guard->setMessages(found, tr("Nothing has mentioned you lately."));
+        });
+    });
     tb->addAction(icons::get(QStringLiteral("inbox")), tr("Inbox"));
     tb->addSeparator();
 

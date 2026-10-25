@@ -898,10 +898,14 @@ void Client::fetchHistory(Snowflake channelId)
     const quint64 mine = attempt;
     const quint64 ourSession = session;
     const int pageSize = historyPage();
+    const quint64 token = ++historyToken[channelId];
     const QString path = QStringLiteral("/channels/%1/messages?limit=%2").arg(channelId).arg(pageSize);
-    rest.get(path, [this, channelId, mine, ourSession, pageSize](const RestReply &r) {
+    rest.get(path, [this, channelId, mine, ourSession, pageSize, token](const RestReply &r) {
         // logged out or into another account since, or a new session started and asked again
         if (attempt != mine || session != ourSession)
+            return;
+        // a jump replaced the list since this was asked for
+        if (historyToken.value(channelId) != token)
             return;
         loading.remove(channelId);
         if (!r.ok())
@@ -1106,9 +1110,11 @@ void Client::jumpTo(Snowflake channelId, Snowflake messageId)
     const int pageSize = historyPage();
     const quint64 mine = attempt;
     const quint64 ourSession = session;
+    // the newest page may still be on its way, this answer wins over it
+    const quint64 token = ++historyToken[channelId];
     rest.get(QStringLiteral("/channels/%1/messages?around=%2&limit=%3").arg(channelId).arg(messageId).arg(pageSize),
-             [this, channelId, messageId, mine, ourSession, pageSize](const RestReply &r) {
-                 if (attempt != mine || session != ourSession)
+             [this, channelId, messageId, mine, ourSession, pageSize, token](const RestReply &r) {
+                 if (attempt != mine || session != ourSession || historyToken.value(channelId) != token)
                      return;
                  if (!r.ok()) {
                      emit requestFailed(tr("Couldn't load that message: %1").arg(r.error));
@@ -1136,6 +1142,50 @@ void Client::jumpTo(Snowflake channelId, Snowflake messageId)
                  if (c && c->guildId)
                      requestMissingMembers(c->guildId, people);
              });
+}
+
+void Client::fetchPins(Snowflake channelId, std::function<void(const QList<Message> &, const QString &)> done)
+{
+    const quint64 mine = attempt;
+    rest.get(QStringLiteral("/channels/%1/messages/pins?limit=50").arg(channelId), [this, mine, done](const RestReply &r) {
+        if (attempt != mine)
+            return;
+        if (!r.ok()) {
+            done({}, r.error);
+            return;
+        }
+        // { items: [{ message, pinned_at }] }, or a plain array from the older endpoint's shape
+        QJsonArray raw;
+        if (r.json.isArray()) {
+            raw = r.json.array();
+        } else {
+            for (const QJsonValue &v : r.json.object().value(str("items")).toArray())
+                raw.append(v.toObject().value(str("message")));
+        }
+        QList<Snowflake> people;
+        QList<Message> pins = readPage(raw, people); // oldest first now
+        std::reverse(pins.begin(), pins.end());
+        done(pins, {});
+    });
+}
+
+void Client::fetchMentions(std::function<void(const QList<Message> &, const QString &)> done)
+{
+    const quint64 mine = attempt;
+    rest.get(QStringLiteral("/users/@me/mentions?limit=25&roles=true&everyone=true"), [this, mine, done](const RestReply &r) {
+        if (attempt != mine)
+            return;
+        if (!r.ok()) {
+            done({}, r.error);
+            return;
+        }
+        QList<Snowflake> people;
+        QList<Message> found = readPage(r.json.array(), people);
+        std::reverse(found.begin(), found.end()); // newest first
+        // only ones we can open
+        found.removeIf([this](const Message &m) { return !store->channel(m.channelId); });
+        done(found, {});
+    });
 }
 
 void Client::jumpToPresent(Snowflake channelId)
@@ -1582,6 +1632,7 @@ void Client::handleReady(const QJsonObject &d)
     // pages still in flight belong to the store that was just cleared
     ++session;
     loading.clear();
+    historyToken.clear();
     const QSet<Snowflake> olderPending = std::exchange(loadingOlder, {});
     const QJsonObject self = d.value(str("user")).toObject();
     storeUser(self);

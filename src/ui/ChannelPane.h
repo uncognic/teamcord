@@ -80,6 +80,8 @@ public:
     void cancelCompose();
     // what the threads button does, for the menu item too
     void browseThreads();
+    // the same for the pins button
+    void showPins();
     // whether there's somewhere to go back or forward to
     void setNavigation(bool back, bool forward);
     // goes with the next message sent, up to discord's ten
@@ -100,6 +102,8 @@ signals:
     void forwardRequested();
     // a thread line or the message menu: open this thread
     void threadOpenRequested(Snowflake threadId, bool newTab);
+    // the pins button: this channel's pinned messages, the popup goes at pos
+    void pinsWanted(Snowflake channelId, const QPoint &globalPos);
     // the threads button: browse this channel's threads, the popup goes at pos
     void threadsWanted(Snowflake channelId, const QPoint &globalPos);
 

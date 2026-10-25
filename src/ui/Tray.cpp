@@ -3,13 +3,13 @@
 #include "model/Prefs.h"
 #include "net/Client.h"
 #include "ui/Icons.h"
+#include "ui/Markdown.h"
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
 
 #include <QApplication>
 #include <QMenu>
 #include <QPainter>
-#include <QRegularExpression>
 #include <QSystemTrayIcon>
 
 namespace tc {
@@ -36,25 +36,6 @@ QIcon appIcon(bool dot)
         icon.addPixmap(pm);
     }
     return icon;
-}
-
-// message text for a popup: mentions as names, custom emoji as :name:, one line
-QString plain(const Store &store, Snowflake guildId, QString text)
-{
-    static const QRegularExpression mention(QStringLiteral("<@!?(\\d+)>"));
-    QString out;
-    qsizetype last = 0;
-    auto it = mention.globalMatch(text);
-    while (it.hasNext()) {
-        const auto m = it.next();
-        out += text.mid(last, m.capturedStart() - last) + QLatin1Char('@') + store.nameIn(guildId, m.captured(1).toULongLong());
-        last = m.capturedEnd();
-    }
-    out += text.mid(last);
-    static const QRegularExpression emoji(QStringLiteral("<a?:(\\w+):\\d+>"));
-    out.replace(emoji, QStringLiteral(":\\1:"));
-    out.replace(QLatin1Char('\n'), QLatin1Char(' '));
-    return out.size() > 200 ? out.left(200) + QStringLiteral("...") : out;
 }
 
 } // namespace
@@ -157,7 +138,12 @@ void Tray::notify(const Message &m)
         title = tr("%1 in %2").arg(who, store->channelTitle(c->id));
     else
         title = tr("%1 in %2 (%3)").arg(who, store->channelTitle(c->id), store->guilds.value(c->guildId).name);
-    QString body = pref(Prefs::NotificationText) ? plain(*store, c->guildId, m.content) : QString();
+    QString body;
+    if (pref(Prefs::NotificationText)) {
+        body = markdown::plainText(m.content, [this, c](Snowflake id) { return store->nameIn(c->guildId, id); });
+        if (body.size() > 200)
+            body = body.left(200) + QStringLiteral("...");
+    }
     if (body.isEmpty())
         body = c->isDm() ? tr("New message") : tr("Mentioned you");
     lastNotified = c->id;

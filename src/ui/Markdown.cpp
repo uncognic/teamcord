@@ -127,6 +127,21 @@ QString toHtml(const QString &src, const UserResolver &resolveUser)
     return stash.restore(s);
 }
 
+QString plainText(const QString &src, const UserResolver &resolveUser)
+{
+    static const QRegularExpression mention(QStringLiteral("<@!?(\\d+)>"));
+    QString out = replaceAll(src, mention, [&](const QRegularExpressionMatch &m) {
+        return QLatin1Char('@') + (resolveUser ? resolveUser(m.captured(1).toULongLong()) : m.captured(1));
+    });
+    static const QRegularExpression emoji(QStringLiteral("<a?:(\\w+):\\d+>"));
+    out.replace(emoji, QStringLiteral(":\\1:"));
+    static const QRegularExpression marks(QStringLiteral("\\*\\*|__|~~|\\|\\||`+"));
+    out.remove(marks);
+    static const QRegularExpression space(QStringLiteral("\\s+"));
+    out.replace(space, QStringLiteral(" "));
+    return out.trimmed();
+}
+
 QString documentCss()
 {
     const auto &c = theme::colors();
