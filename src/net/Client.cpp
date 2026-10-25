@@ -1090,6 +1090,19 @@ void Client::setNotifyLevel(Snowflake guildId, int level)
                });
 }
 
+void Client::createInvite(Snowflake channelId, int maxAge, std::function<void(const QString &, const QString &)> done)
+{
+    const quint64 mine = attempt;
+    rest.post(QStringLiteral("/channels/%1/invites").arg(channelId),
+              json::object({ { "max_age", maxAge }, { "max_uses", 0 }, { "target_type", nullptr }, { "temporary", false }, { "flags", 0 } }).text,
+              [this, mine, done](const RestReply &r) {
+                  if (attempt != mine)
+                      return;
+                  const QString code = r.json.object().value(str("code")).toString();
+                  done(r.ok() ? code : QString(), r.ok() ? QString() : r.error);
+              });
+}
+
 void Client::leaveGuild(Snowflake guildId)
 {
     // GUILD_DELETE takes it away once discord has done it

@@ -4,10 +4,20 @@
 #include "net/Client.h"
 
 #include <QActionGroup>
+#include <QClipboard>
+#include <QComboBox>
 #include <QCoreApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
+#include <QPushButton>
 
 namespace tc::guildactions {
 
@@ -40,6 +50,65 @@ void addMute(QMenu *menu, Client *client, const QString &unmuteText, const QStri
 
 } // namespace
 
+void showInvite(const Store *store, Client *client, QWidget *parent, Snowflake channelId)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || !c->guildId)
+        return;
+    auto *dialog = new QDialog(parent);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Invite People to %1").arg(store->guilds.value(c->guildId).name));
+    auto *form = new QFormLayout(dialog);
+    auto *link = new QLineEdit(dialog);
+    link->setReadOnly(true);
+    link->setMinimumWidth(300);
+    auto *copy = new QPushButton(tr("Copy"), dialog);
+    auto *row = new QHBoxLayout;
+    row->addWidget(link, 1);
+    row->addWidget(copy);
+    form->addRow(tr("Link"), row);
+    auto *expires = new QComboBox(dialog);
+    const std::pair<const char *, int> spans[] = {
+        { QT_TRANSLATE_NOOP("GuildActions", "30 minutes"), 1800 }, { QT_TRANSLATE_NOOP("GuildActions", "1 hour"), 3600 },
+        { QT_TRANSLATE_NOOP("GuildActions", "1 day"), 86400 },     { QT_TRANSLATE_NOOP("GuildActions", "7 days"), 604800 },
+        { QT_TRANSLATE_NOOP("GuildActions", "Never"), 0 },
+    };
+    for (const auto &[text, seconds] : spans)
+        expires->addItem(tr(text), seconds);
+    expires->setCurrentIndex(3);
+    form->addRow(tr("Expires after"), expires);
+    auto *note = new QLabel(tr("Invites to #%1").arg(c->name), dialog);
+    form->addRow(note);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    form->addRow(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
+
+    // a fresh link whenever the expiry changes
+    const auto make = [=] {
+        link->setText(tr("Making a link..."));
+        copy->setEnabled(false);
+        QPointer<QDialog> guard(dialog);
+        client->createInvite(channelId, expires->currentData().toInt(), [guard, link, copy](const QString &code, const QString &error) {
+            if (!guard)
+                return;
+            if (code.isEmpty()) {
+                link->setText(tr("Couldn't make one: %1").arg(error));
+                return;
+            }
+            link->setText(QStringLiteral("https://discord.gg/") + code);
+            copy->setEnabled(true);
+            link->selectAll();
+        });
+    };
+    QObject::connect(expires, &QComboBox::currentIndexChanged, dialog, make);
+    QObject::connect(copy, &QPushButton::clicked, dialog, [link, copy] {
+        QGuiApplication::clipboard()->setText(link->text());
+        copy->setText(tr("Copied"));
+    });
+    make();
+    dialog->show();
+}
+
 void addServerItems(QMenu *menu, const Store *store, Client *client, QWidget *parent, Snowflake guildId)
 {
     const auto g = store->guilds.constFind(guildId);
@@ -62,6 +131,21 @@ void addServerItems(QMenu *menu, const Store *store, Client *client, QWidget *pa
     }
 
     menu->addSeparator();
+    // to the channel on screen if it's in this server, else the first one we can see
+    menu->addAction(tr("&Invite People..."), client, [=, owner = QPointer<QWidget>(parent)] {
+        Snowflake target = 0;
+        for (Snowflake id : store->guilds.value(guildId).channels)
+            if (const Channel *c = store->channel(id); c && c->isText() && !c->hidden) {
+                target = id;
+                break;
+            }
+        if (owner)
+            if (const QVariant open = owner->property("currentChannel"); open.isValid())
+                if (const Channel *c = store->channel(open.toULongLong()); c && c->guildId == guildId)
+                    target = c->id;
+        if (target && owner)
+            showInvite(store, client, owner, target);
+    });
     const QString name = g->name;
     QAction *leave = menu->addAction(tr("&Leave Server..."), client, [=, owner = QPointer<QWidget>(parent)] {
         const auto answer = QMessageBox::question(owner, tr("Leave Server"),

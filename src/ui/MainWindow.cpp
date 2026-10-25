@@ -672,6 +672,8 @@ void MainWindow::setupStatusBar()
 
 void MainWindow::showInPane(Snowflake channelId)
 {
+    // the server menu's invite goes to the channel on screen
+    setProperty("currentChannel", QVariant::fromValue<qulonglong>(channelId));
     pane->showChannel(channelId);
     client->openChannel(channelId);
     if (!navigating && visited.value(visitedAt) != channelId) {

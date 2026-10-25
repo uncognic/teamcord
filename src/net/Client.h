@@ -44,6 +44,8 @@ public:
     // 0 all messages, 1 only mentions, 2 nothing
     void setNotifyLevel(Snowflake guildId, int level);
     void leaveGuild(Snowflake guildId);
+    // an invite to this channel. maxAge in seconds, 0 never expires. done gets the code, or empty and why not
+    void createInvite(Snowflake channelId, int maxAge, std::function<void(const QString &code, const QString &error)> done);
     // bring a message into the store, fetching the page around it if it isn't there. jumped()
     // says when, the view then scrolls to it
     void jumpTo(Snowflake channelId, Snowflake messageId);
