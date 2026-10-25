@@ -4,9 +4,12 @@
 #include "ui/Icons.h"
 #include "ui/Theme.h"
 
+#include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QLabel>
 #include <QListWidget>
+#include <QPushButton>
 #include <QPainter>
 #include <QStyledItemDelegate>
 #include <QVBoxLayout>
@@ -126,6 +129,32 @@ QuickSwitcher::QuickSwitcher(const Store *store, const QList<Snowflake> &recent,
     search({});
 }
 
+QuickSwitcher *QuickSwitcher::inbox(const Store *store, QWidget *window)
+{
+    auto *box = new QuickSwitcher(store, {}, window);
+    box->unreadOnly = true;
+    box->input->setPlaceholderText(tr("Filter unread channels"));
+    box->search({});
+    const int count = box->results->count();
+    auto *bottom = new QHBoxLayout;
+    auto *label = new QLabel(count == 1 ? tr("1 unread channel") : count ? tr("%1 unread channels").arg(count) : tr("All caught up."), box);
+    label->setFont(theme::smallFont());
+    auto *readAll = new QPushButton(tr("Mark All as Read"), box);
+    readAll->setEnabled(count > 0);
+    bottom->addWidget(label, 1);
+    bottom->addWidget(readAll);
+    static_cast<QVBoxLayout *>(box->layout())->addLayout(bottom);
+    connect(readAll, &QPushButton::clicked, box, [box] {
+        QList<Snowflake> ids;
+        for (const Channel &ch : box->store->channels)
+            if ((ch.hasUnread() && !ch.muted) || ch.mentions)
+                ids << ch.id;
+        box->close();
+        emit box->markAllRead(ids);
+    });
+    return box;
+}
+
 void QuickSwitcher::search(const QString &typed)
 {
     QString query = typed.trimmed();
@@ -167,9 +196,11 @@ void QuickSwitcher::search(const QString &typed)
             score += 60 - int(qMin<qsizetype>(seen, 50));
         const bool unread = ch.hasUnread() && !ch.muted;
         if (ch.mentions)
-            score += 40;
+            score += unreadOnly ? 1000 + ch.mentions : 40;
         else if (unread)
             score += 10;
+        if (unreadOnly && !unread && !ch.mentions)
+            continue;
         if (query.isEmpty() && seen < 0 && !unread && !ch.mentions)
             continue; // an empty box only suggests, it doesn't list every channel
         QString where;

@@ -569,7 +569,13 @@ void MainWindow::setupToolBar()
                 guard->setMessages(found, tr("Nothing has mentioned you lately."));
         });
     });
-    tb->addAction(icons::get(QStringLiteral("inbox")), tr("Inbox"));
+    QAction *inbox = tb->addAction(icons::get(QStringLiteral("inbox")), tr("Unread channels"));
+    connect(inbox, &QAction::triggered, this, [this] {
+        auto *box = QuickSwitcher::inbox(store, this);
+        connect(box, &QuickSwitcher::chosen, this, &MainWindow::openChannel);
+        connect(box, &QuickSwitcher::markAllRead, client, &Client::markAllRead);
+        box->popup();
+    });
     tb->addSeparator();
 
     auto *status = statusBox = new QComboBox(tb);
