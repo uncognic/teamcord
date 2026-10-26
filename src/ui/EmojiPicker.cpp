@@ -62,6 +62,22 @@ const QList<EmojiGroup> &unicodeGroups()
     return groups;
 }
 
+} // namespace
+
+const QList<std::pair<QString, QString>> &emojiNames()
+{
+    static const QList<std::pair<QString, QString>> all = [] {
+        QList<std::pair<QString, QString>> out;
+        for (const EmojiGroup &g : unicodeGroups())
+            for (const UnicodeEmoji &e : g.emoji)
+                out.append({ e.text, e.name });
+        return out;
+    }();
+    return all;
+}
+
+namespace {
+
 QFont emojiFont(int px)
 {
     QFont f;

@@ -1,6 +1,7 @@
 #include "ui/ChannelPane.h"
 
 #include "model/Prefs.h"
+#include "ui/Completer.h"
 #include "ui/EmojiPicker.h"
 #include "ui/Icons.h"
 #include "ui/MemberList.h"
@@ -100,8 +101,13 @@ ComposeEdit::ComposeEdit(QWidget *parent)
 
 bool ComposeEdit::event(QEvent *e)
 {
+    // tab moves focus before keyPressEvent ever sees it, so the completer gets it here
+    if (e->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Tab && keyHook
+        && keyHook(static_cast<QKeyEvent *>(e)))
+        return true;
     // claim esc before the window's mark as read shortcut sees it
-    if (e->type() == QEvent::ShortcutOverride && cancellable && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Escape) {
+    if (e->type() == QEvent::ShortcutOverride && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Escape
+        && (cancellable || (escapeClaimed && escapeClaimed()))) {
         e->accept();
         return true;
     }
@@ -128,6 +134,8 @@ void ComposeEdit::fitHeight()
 
 void ComposeEdit::keyPressEvent(QKeyEvent *e)
 {
+    if (keyHook && keyHook(e))
+        return;
     // enter sends and shift+enter breaks the line, or ctrl+enter sends and enter breaks it
     const bool enter = e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter;
     const bool sends = pref(Prefs::CtrlEnterSends) ? (e->modifiers() & Qt::ControlModifier)
@@ -334,6 +342,9 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     composeRow->setSpacing(2);
     auto *attach = toolButton(QStringLiteral("clip"), tr("Upload a file"), bottom);
     compose = new ComposeEdit(bottom);
+    completer = new Completer(store, compose, this);
+    compose->keyHook = [this](QKeyEvent *e) { return completer->handleKey(e); };
+    compose->escapeClaimed = [this] { return completer->active(); };
     compose->setFont(theme::chatFont());
     auto *emoji = toolButton(QStringLiteral("smile"), tr("Emoji"), bottom);
     composeRow->addWidget(attach, 0, Qt::AlignTop);
@@ -346,9 +357,10 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
         if (!current)
             return;
         if (editing) {
-            emit editRequested(current, editing, text);
+            emit editRequested(current, editing, completer->resolve(text));
         } else {
-            emit sendRequested(current, text, replyingTo, mentionBtn->isChecked(), staged);
+            emit sendRequested(current, completer->resolve(text), replyingTo, mentionBtn->isChecked(), staged);
+            completer->clearPicked();
             staged.clear();
             refreshFiles();
         }
@@ -494,6 +506,7 @@ void ChannelPane::showChannel(Snowflake channelId)
 {
     if (channelId != current) {
         cancelCompose();
+        completer->setChannel(channelId);
         // they were picked for the other channel
         staged.clear();
         refreshFiles();

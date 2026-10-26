@@ -5,7 +5,10 @@
 #include <QPlainTextEdit>
 #include <QWidget>
 
+#include <functional>
+
 class QFrame;
+class QKeyEvent;
 class QMimeData;
 class QLabel;
 class QLineEdit;
@@ -29,6 +32,10 @@ public:
     void setCancellable(bool on) { cancellable = on; }
     // files are waiting, so enter sends even with nothing typed
     void setSendEmpty(bool on) { sendEmpty = on; }
+    // gets keys first (the completer's list), true when it took one
+    std::function<bool(QKeyEvent *)> keyHook;
+    // esc belongs to something else right now, not the window's mark as read
+    std::function<bool()> escapeClaimed;
 
 signals:
     void submitted(const QString &text);
@@ -139,6 +146,7 @@ private:
     QToolButton *mentionBtn;
     ComposeEdit *compose;
     QFrame *filesBar;
+    class Completer *completer;
     QList<OutgoingFile> staged;
 
     QTimer *membersTimer;

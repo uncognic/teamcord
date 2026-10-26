@@ -11,6 +11,9 @@ class QToolButton;
 
 namespace tc {
 
+// every unicode emoji the picker knows, with its name ("thumbs up"), in picker order
+const QList<std::pair<QString, QString>> &emojiNames();
+
 // a popup grid of emoji: the server's own first, then unicode by group. typing filters by name,
 // enter takes the first one left
 class EmojiPicker : public QFrame
