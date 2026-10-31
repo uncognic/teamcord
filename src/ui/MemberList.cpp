@@ -107,6 +107,11 @@ MemberList::MemberList(const Store *store, QWidget *parent)
         emit rowsWanted(top.isValid() ? top.row() : 0, bottom.isValid() ? bottom.row() : count - 1);
     });
     connect(verticalScrollBar(), &QScrollBar::valueChanged, this, &MemberList::visibleRowsMoved);
+    connect(this, &QListView::clicked, this, [this](const QModelIndex &index) {
+        const Snowflake id = index.data(IdRole).toULongLong();
+        if (id)
+            emit userClicked(id, viewport()->mapToGlobal(visualRect(index).topLeft()));
+    });
     // colors and activities are read when drawn
     connect(&Prefs::instance(), &Prefs::changed, viewport(), qOverload<>(&QWidget::update));
 }

@@ -17,6 +17,7 @@
 #include "ui/IdleWatcher.h"
 #include "ui/MessageListPopup.h"
 #include "ui/Tray.h"
+#include "ui/UserCard.h"
 #include "ui/ThreadBrowser.h"
 #include "ui/Theme.h"
 
@@ -223,6 +224,21 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     connect(pane, &ChannelPane::memberRowsWanted, client, &Client::requestMemberRows);
     connect(pane, &ChannelPane::threadOpenRequested, this, &MainWindow::openThread);
     connect(pane, &ChannelPane::backRequested, this, &MainWindow::goBack);
+    connect(pane, &ChannelPane::userCardWanted, this, [this](Snowflake userId, const QPoint &pos, bool leftOfPos) {
+        const Channel *c = this->store->channel(pane->channelId());
+        auto *card = new UserCard(this->store, this->client, userId, c ? c->guildId : 0, this);
+        connect(card, &UserCard::mentionWanted, pane, &ChannelPane::insertMention);
+        connect(card, &UserCard::messageWanted, this, [this](Snowflake id) {
+            QPointer<MainWindow> self(this);
+            this->client->openDm(id, [self](Snowflake dm) {
+                if (self && dm)
+                    self->openChannel(dm, false);
+            });
+        });
+        card->adjustSize();
+        // from the member list it opens to the left of it, from chat at the click
+        card->popup(leftOfPos ? pos - QPoint(card->width() + 4, 0) : pos);
+    });
     connect(pane, &ChannelPane::searchWanted, this, [this](Snowflake channelId, const QString &query, const QPoint &pos) {
         auto *list = new MessageListPopup(this->store, tr("Searching for \"%1\"...").arg(query), true, this);
         connect(list, &MessageListPopup::messageChosen, this, &MainWindow::openMessage);

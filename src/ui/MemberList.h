@@ -27,6 +27,8 @@ public:
 signals:
     // these rows are on screen, discord should send them if it hasn't
     void rowsWanted(int first, int last);
+    // a person's row, for their card. pos is the row's left edge
+    void userClicked(Snowflake userId, const QPoint &globalPos);
 
 protected:
     void resizeEvent(QResizeEvent *e) override;

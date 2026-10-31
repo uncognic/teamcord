@@ -265,6 +265,10 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     messages = new MessageView(store, split);
     members = new MemberList(store, split);
     members->setMinimumWidth(120);
+    connect(members, &MemberList::userClicked, this,
+            [this](Snowflake id, const QPoint &pos) { emit userCardWanted(id, pos, true); });
+    connect(messages, &MessageView::userClicked, this,
+            [this](Snowflake id, const QPoint &pos) { emit userCardWanted(id, pos, false); });
     connect(members, &MemberList::rowsWanted, this, [this](int first, int last) {
         const Channel *ch = this->store->channel(current);
         if (ch && !ch->isDm())
@@ -438,6 +442,15 @@ void ChannelPane::showPins()
 {
     if (current)
         emit pinsWanted(current, pinsBtn->mapToGlobal(QPoint(pinsBtn->width(), pinsBtn->height())));
+}
+
+void ChannelPane::insertMention(Snowflake userId)
+{
+    const Channel *ch = store->channel(current);
+    const QString text = QLatin1Char('@') + store->nameIn(ch ? ch->guildId : 0, userId);
+    completer->addPicked(text, QStringLiteral("<@%1>").arg(userId));
+    compose->insertPlainText(text + QLatin1Char(' '));
+    compose->setFocus();
 }
 
 void ChannelPane::browseThreads()

@@ -28,6 +28,8 @@ public:
     QString resolve(const QString &text) const;
     // after sending: what was picked before doesn't apply to the next message
     void clearPicked();
+    // something put in the box from elsewhere (a card's mention button) that resolves the same way
+    void addPicked(const QString &text, const QString &markup) { picked.insert(text, markup); }
 
 private:
     struct Suggestion {

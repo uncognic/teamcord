@@ -66,6 +66,8 @@ public:
     int reactionAt(int row, int width, const QPoint &pos) const;
     // the thread line under pos, or 0
     Snowflake threadAt(int row, int width, const QPoint &pos) const;
+    // the author whose avatar or name is under pos, or 0
+    Snowflake authorAt(int row, int width, const QPoint &pos) const;
 
 private:
     struct EmbedLayout {
@@ -139,6 +141,8 @@ signals:
     void threadClicked(Snowflake threadId, bool newTab);
     // the jump to present button, after looking at an older stretch
     void presentWanted();
+    // someone's avatar or name, for their card
+    void userClicked(Snowflake userId, const QPoint &globalPos);
     // load more was clicked
     void olderWanted();
 
@@ -156,6 +160,7 @@ private:
     // what a click at pos would do: the message and reaction index, or -1
     std::pair<Snowflake, int> reactionAt(const QPoint &viewportPos) const;
     Snowflake threadAt(const QPoint &viewportPos) const;
+    Snowflake authorAt(const QPoint &viewportPos) const;
     bool atBottom() const;
     // re-lay out after a change, following new messages only if we were at the bottom
     void settle(bool stickToBottom);
@@ -172,6 +177,7 @@ private:
     QString pressedUrl; // opens on release over the same thing
     std::pair<Snowflake, int> pressedReaction { 0, -1 };
     Snowflake pressedThread = 0;
+    Snowflake pressedAuthor = 0;
 };
 
 } // namespace tc

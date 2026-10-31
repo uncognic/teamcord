@@ -1277,6 +1277,59 @@ void Client::runSearch(const QString &path, std::function<void(const SearchResul
     });
 }
 
+void Client::fetchProfile(Snowflake userId, Snowflake guildId, std::function<void(const QString &)> done)
+{
+    QString path = QStringLiteral("/users/%1/profile?with_mutual_guilds=false&with_mutual_friends=false").arg(userId);
+    if (guildId)
+        path += QStringLiteral("&guild_id=%1").arg(guildId);
+    const quint64 mine = attempt;
+    rest.get(path, [this, mine, done](const RestReply &r) {
+        if (attempt != mine || !r.ok())
+            return;
+        const QJsonObject o = r.json.object();
+        QString bio = o.value(str("guild_member_profile")).toObject().value(str("bio")).toString();
+        if (bio.isEmpty())
+            bio = o.value(str("user_profile")).toObject().value(str("bio")).toString();
+        if (bio.isEmpty())
+            bio = o.value(str("user")).toObject().value(str("bio")).toString();
+        done(bio.trimmed());
+    });
+}
+
+void Client::openDm(Snowflake userId, std::function<void(Snowflake)> done)
+{
+    for (const Channel &c : std::as_const(store->channels))
+        if (c.kind == ChannelKind::Dm && c.recipients == QList<Snowflake> { userId }) {
+            done(c.id);
+            return;
+        }
+    const quint64 mine = attempt;
+    rest.post(QStringLiteral("/users/@me/channels"), json::object({ { "recipients", json::array({ json::idString(userId) }) } }).text,
+              [this, mine, done](const RestReply &r) {
+                  if (attempt != mine)
+                      return;
+                  const QJsonObject o = r.json.object();
+                  const Channel c = json::channel(o, 0);
+                  if (!r.ok() || !c.id) {
+                      emit requestFailed(tr("Couldn't open the conversation: %1").arg(r.ok() ? tr("nothing came back") : r.error));
+                      done(0);
+                      return;
+                  }
+                  // CHANNEL_CREATE brings it too, whichever comes first puts it in
+                  if (!store->channels.contains(c.id)) {
+                      Channel fresh = c;
+                      fresh.lastReadId = fresh.lastMessageId;
+                      for (const QJsonValue &u : o.value(str("recipients")).toArray())
+                          storeUser(u.toObject());
+                      store->channels.insert(c.id, fresh);
+                      store->dmOrder.removeAll(c.id);
+                      store->dmOrder.prepend(c.id);
+                      emit structureChanged();
+                  }
+                  done(c.id);
+              });
+}
+
 void Client::fetchMentions(std::function<void(const QList<Message> &, const QString &)> done)
 {
     const quint64 mine = attempt;

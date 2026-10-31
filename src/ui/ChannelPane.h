@@ -87,6 +87,8 @@ public:
     void cancelCompose();
     // what the threads button does, for the menu item too
     void browseThreads();
+    // @name into the message box, sent as a mention
+    void insertMention(Snowflake userId);
     // the same for the pins button
     void showPins();
     // whether there's somewhere to go back or forward to
@@ -103,6 +105,8 @@ signals:
     void memberListToggled(bool visible);
     // the member list shows these rows of the channel's list
     void memberRowsWanted(Snowflake channelId, int first, int last);
+    // an avatar, a name or a member list row: their card
+    void userCardWanted(Snowflake userId, const QPoint &globalPos, bool leftOfPos);
     // the join button on a thread we're not in
     void joinThreadRequested(Snowflake threadId);
     void backRequested();

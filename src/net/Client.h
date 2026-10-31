@@ -59,6 +59,10 @@ public:
         QString error;
     };
     void searchMessages(Snowflake channelId, const QString &query, int offset, std::function<void(const SearchResult &)> done);
+    // someone's bio from their profile (the server one if they set one there), empty if none
+    void fetchProfile(Snowflake userId, Snowflake guildId, std::function<void(const QString &bio)> done);
+    // the dm with someone, made if there isn't one yet. done gets its id, 0 if it failed
+    void openDm(Snowflake userId, std::function<void(Snowflake)> done);
     // messages that mentioned us lately, anywhere
     void fetchMentions(std::function<void(const QList<Message> &, const QString &error)> done);
     // after a jump back in time: the newest messages again
