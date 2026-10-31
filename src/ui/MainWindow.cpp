@@ -674,7 +674,13 @@ void MainWindow::showInPane(Snowflake channelId)
 {
     // the server menu's invite goes to the channel on screen
     setProperty("currentChannel", QVariant::fromValue<qulonglong>(channelId));
+    // where we had read up to, before opening it marks it read
+    const Channel *c = store->channel(channelId);
+    const Snowflake readUpTo = c && c->hasUnread() ? c->lastReadId : 0;
+    const bool same = pane->channelId() == channelId;
     pane->showChannel(channelId);
+    if (!same)
+        pane->messageView()->setUnreadMarker(readUpTo);
     client->openChannel(channelId);
     if (!navigating && visited.value(visitedAt) != channelId) {
         // a new visit drops whatever was ahead, like in a browser

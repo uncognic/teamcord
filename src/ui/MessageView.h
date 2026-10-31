@@ -58,6 +58,8 @@ public:
     void forget(Snowflake messageId);
     // lit up after a jump to it
     Snowflake highlighted = 0;
+    // messages after this one came in since we last read the channel, 0 for no line
+    Snowflake unreadAfter = 0;
     // the link, attachment or embed title under pos (relative to the row), or empty
     QString urlAt(int row, int width, const QPoint &pos) const;
     // the index of the reaction under pos, or -1
@@ -79,6 +81,7 @@ private:
         bool day = false;
         QRect dayRect;
         QRect startRect; // "this is the start of..." above the first message ever
+        QRect unreadRect; // the "new" line
         QRect replyRect;
         QRect avatarRect;
         QRect headerRect;
@@ -120,6 +123,8 @@ public:
 
     // brings the message on screen and lights it up for a moment
     void scrollToMessage(Snowflake id);
+    // the "new" line goes above the first message after this one, 0 for none
+    void setUnreadMarker(Snowflake lastRead);
     // live changes from the store, for the channel on screen
     void messageAdded(Snowflake id);
     void messageChanged(Snowflake id);

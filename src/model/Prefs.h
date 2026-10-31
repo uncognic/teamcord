@@ -22,6 +22,7 @@ public:
         Clock24h,
         ShowSeconds,
         DayDividers,
+        UnreadDivider,      // a "new" line above the first message you hadn't read
         // tabs and window
         TabCloseButtons,
         MiddleClickClosesTab,

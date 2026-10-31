@@ -192,6 +192,8 @@ void PreferencesDialog::buildPages()
           tr("Off, they're written as :name:"));
     check(general, display, Prefs::JumboEmoji, tr("Large emoji in emoji-only messages"));
     check(general, display, Prefs::DayDividers, tr("Show day dividers"));
+    check(general, display, Prefs::UnreadDivider, tr("Mark where new messages start"),
+          tr("A red line above the first message you hadn't read when you opened the channel"));
     spin(general, display, Prefs::ExtraSpacing, tr("Extra message spacing"), 0, 12, tr(" px"));
 
     QGroupBox *time = addGroup(general, 1, tr("Timestamps"));

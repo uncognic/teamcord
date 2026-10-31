@@ -392,7 +392,13 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
         L.dayRect = QRect(0, y, width, sfm.height());
         y += sfm.height() + 2;
     }
-    L.top = L.day ? L.dayRect.bottom() + 3 : y;
+    // the first one we hadn't read gets a line above it
+    if (unreadAfter && m.id > unreadAfter && (row == 0 || model->at(row - 1).id <= unreadAfter) && pref(Prefs::UnreadDivider)) {
+        y += 3;
+        L.unreadRect = QRect(0, y, width, sfm.height());
+        y += sfm.height() + 1;
+    }
+    L.top = !L.unreadRect.isNull() ? L.unreadRect.bottom() + 2 : L.day ? L.dayRect.bottom() + 3 : y;
 
     const int extra = prefInt(Prefs::ExtraSpacing);
     if (L.group) {
@@ -584,6 +590,22 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
         p->drawLine(dr.center().x() + tw / 2, mid, dr.right() - Pad, mid);
         p->setPen(c.textDim);
         p->drawText(dr, Qt::AlignCenter, label);
+    }
+
+    if (!L.unreadRect.isNull()) {
+        // a red rule with "new" at its right end
+        const QRect nr = L.unreadRect.translated(o);
+        const QFontMetrics sfm(theme::smallFont());
+        const QString label = tr("NEW");
+        QFont tag = theme::smallFont();
+        tag.setBold(true);
+        const int tw = QFontMetrics(tag).horizontalAdvance(label) + 8;
+        const QRect box(nr.right() - Pad - tw, nr.top(), tw, nr.height());
+        p->fillRect(QRect(nr.left() + Pad, nr.center().y(), box.left() - nr.left() - Pad, 1), c.dnd);
+        p->fillRect(box, c.dnd);
+        p->setFont(tag);
+        p->setPen(Qt::white);
+        p->drawText(box, Qt::AlignCenter, label);
     }
 
     // highlight only the message itself, not the day divider above it
@@ -862,6 +884,15 @@ void MessageView::placePresent()
     }
 }
 
+void MessageView::setUnreadMarker(Snowflake lastRead)
+{
+    if (delegate->unreadAfter == lastRead)
+        return;
+    delegate->unreadAfter = lastRead;
+    doItemsLayout();
+    viewport()->update();
+}
+
 void MessageView::scrollToMessage(Snowflake id)
 {
     for (int row = 0; row < model->rowCount(); ++row) {
@@ -918,6 +949,7 @@ void MessageView::setChannel(Snowflake channelId)
     // a page still coming for the channel we left answers to that one, not this
     setLoadingOlder(false);
     delegate->highlighted = 0;
+    delegate->unreadAfter = 0;
     placePresent();
 }
 
