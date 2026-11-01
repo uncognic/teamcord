@@ -18,7 +18,7 @@ void addServerItems(QMenu *menu, const Store *store, Client *client, QWidget *pa
 // a dialog with an invite link to this channel, made as it opens
 void showInvite(const Store *store, Client *client, QWidget *parent, Snowflake channelId);
 // mute or unmute a channel or a dm
-void addChannelItems(QMenu *menu, const Store *store, Client *client, Snowflake channelId);
+void addChannelItems(QMenu *menu, const Store *store, Client *client, Snowflake channelId, QWidget *parent = nullptr);
 
 } // namespace guildactions
 } // namespace tc

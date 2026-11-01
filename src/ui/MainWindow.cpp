@@ -324,7 +324,7 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         if (kind == NavTree::Server)
             guildactions::addServerItems(menu, this->store, this->client, this, id);
         else
-            guildactions::addChannelItems(menu, this->store, this->client, id);
+            guildactions::addChannelItems(menu, this->store, this->client, id, this);
     };
     new IdleWatcher(client, this);
     restoreLayout();

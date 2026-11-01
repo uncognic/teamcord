@@ -157,14 +157,25 @@ void addServerItems(QMenu *menu, const Store *store, Client *client, QWidget *pa
     leave->setEnabled(g->ownerId != store->selfId);
 }
 
-void addChannelItems(QMenu *menu, const Store *store, Client *client, Snowflake channelId)
+void addChannelItems(QMenu *menu, const Store *store, Client *client, Snowflake channelId, QWidget *parent)
 {
     const Channel *c = store->channel(channelId);
     if (!c || c->kind == ChannelKind::Thread || c->kind == ChannelKind::Category)
         return;
-    if (c->isDm())
+    if (c->isDm()) {
         addMute(menu, client, tr("Un&mute Conversation"), tr("&Mute Conversation"), c->muted, 0, channelId);
-    else
+        menu->addSeparator();
+        if (c->kind == ChannelKind::Dm) {
+            menu->addAction(tr("&Close Conversation"), client, [=] { client->closeDm(channelId); });
+        } else {
+            const QString title = store->channelTitle(channelId);
+            menu->addAction(tr("&Leave Group..."), client, [=, owner = QPointer<QWidget>(parent)] {
+                if (QMessageBox::question(owner, tr("Leave Group"), tr("Leave %1? Someone in it would have to add you back.").arg(title))
+                    == QMessageBox::Yes)
+                    client->closeDm(channelId);
+            });
+        }
+    } else
         addMute(menu, client, tr("Un&mute Channel"), tr("&Mute Channel"), c->muted, c->guildId, channelId);
 }
 

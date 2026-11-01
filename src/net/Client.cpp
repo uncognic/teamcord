@@ -1103,6 +1103,21 @@ void Client::createInvite(Snowflake channelId, int maxAge, std::function<void(co
               });
 }
 
+void Client::closeDm(Snowflake channelId)
+{
+    const quint64 mine = attempt;
+    rest.del(QStringLiteral("/channels/%1").arg(channelId), [this, mine, channelId](const RestReply &r) {
+        if (attempt != mine)
+            return;
+        if (!r.ok()) {
+            emit requestFailed(tr("Couldn't close the conversation: %1").arg(r.error));
+            return;
+        }
+        // CHANNEL_DELETE says the same, whichever comes first
+        handleChannelDelete(QJsonObject { { str("id"), json::idString(channelId) } });
+    });
+}
+
 void Client::leaveGuild(Snowflake guildId)
 {
     // GUILD_DELETE takes it away once discord has done it
