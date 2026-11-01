@@ -224,6 +224,8 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     connect(pane, &ChannelPane::memberRowsWanted, client, &Client::requestMemberRows);
     connect(pane, &ChannelPane::threadOpenRequested, this, &MainWindow::openThread);
     connect(pane, &ChannelPane::backRequested, this, &MainWindow::goBack);
+    connect(pane->messageView(), &MessageView::replyClicked, this,
+            [this](Snowflake messageId) { openMessage(pane->channelId(), messageId); });
     connect(pane, &ChannelPane::userCardWanted, this, [this](Snowflake userId, const QPoint &pos, bool leftOfPos) {
         const Channel *c = this->store->channel(pane->channelId());
         auto *card = new UserCard(this->store, this->client, userId, c ? c->guildId : 0, this);

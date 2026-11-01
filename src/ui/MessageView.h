@@ -68,6 +68,8 @@ public:
     Snowflake threadAt(int row, int width, const QPoint &pos) const;
     // the author whose avatar or name is under pos, or 0
     Snowflake authorAt(int row, int width, const QPoint &pos) const;
+    // the message a reply's quote line under pos points at, or 0
+    Snowflake replyAt(int row, int width, const QPoint &pos) const;
 
 private:
     struct EmbedLayout {
@@ -143,6 +145,8 @@ signals:
     void presentWanted();
     // someone's avatar or name, for their card
     void userClicked(Snowflake userId, const QPoint &globalPos);
+    // the quote line above a reply: go to what it answers
+    void replyClicked(Snowflake messageId);
     // load more was clicked
     void olderWanted();
 
@@ -161,6 +165,7 @@ private:
     std::pair<Snowflake, int> reactionAt(const QPoint &viewportPos) const;
     Snowflake threadAt(const QPoint &viewportPos) const;
     Snowflake authorAt(const QPoint &viewportPos) const;
+    Snowflake replyAt(const QPoint &viewportPos) const;
     bool atBottom() const;
     // re-lay out after a change, following new messages only if we were at the bottom
     void settle(bool stickToBottom);
@@ -178,6 +183,7 @@ private:
     std::pair<Snowflake, int> pressedReaction { 0, -1 };
     Snowflake pressedThread = 0;
     Snowflake pressedAuthor = 0;
+    Snowflake pressedReply = 0;
 };
 
 } // namespace tc

@@ -538,6 +538,12 @@ Snowflake MessageDelegate::authorAt(int row, int width, const QPoint &pos) const
     return name.contains(pos) ? m.authorId : 0;
 }
 
+Snowflake MessageDelegate::replyAt(int row, int width, const QPoint &pos) const
+{
+    const Layout L = layoutFor(row, width, false);
+    return L.replyRect.contains(pos) ? model->at(row).replyTo : 0;
+}
+
 Snowflake MessageDelegate::threadAt(int row, int width, const QPoint &pos) const
 {
     const Layout L = layoutFor(row, width);
@@ -1068,6 +1074,15 @@ Snowflake MessageView::authorAt(const QPoint &viewportPos) const
     return delegate->authorAt(index.row(), r.width(), viewportPos - r.topLeft());
 }
 
+Snowflake MessageView::replyAt(const QPoint &viewportPos) const
+{
+    const QModelIndex index = indexAt(viewportPos);
+    if (!index.isValid())
+        return 0;
+    const QRect r = visualRect(index);
+    return delegate->replyAt(index.row(), r.width(), viewportPos - r.topLeft());
+}
+
 Snowflake MessageView::threadAt(const QPoint &viewportPos) const
 {
     const QModelIndex index = indexAt(viewportPos);
@@ -1090,7 +1105,10 @@ void MessageView::mouseMoveEvent(QMouseEvent *e)
         tip = r.me ? tr("%1, click to remove yours").arg(r.emoji) : tr("%1, click to add yours").arg(r.emoji);
     }
     const Snowflake author = authorAt(pos);
-    viewport()->setCursor(url.isEmpty() && reaction < 0 && !thread && !author ? Qt::ArrowCursor : Qt::PointingHandCursor);
+    const Snowflake reply = replyAt(pos);
+    if (reply)
+        tip = tr("Go to the message this answers");
+    viewport()->setCursor(url.isEmpty() && reaction < 0 && !thread && !author && !reply ? Qt::ArrowCursor : Qt::PointingHandCursor);
     viewport()->setToolTip(tip);
     QListView::mouseMoveEvent(e);
 }
@@ -1102,6 +1120,7 @@ void MessageView::mousePressEvent(QMouseEvent *e)
     pressedReaction = left ? reactionAt(e->position().toPoint()) : std::pair<Snowflake, int> { 0, -1 };
     pressedThread = left || e->button() == Qt::MiddleButton ? threadAt(e->position().toPoint()) : 0;
     pressedAuthor = left ? authorAt(e->position().toPoint()) : 0;
+    pressedReply = left ? replyAt(e->position().toPoint()) : 0;
     QListView::mousePressEvent(e);
 }
 
@@ -1118,6 +1137,8 @@ void MessageView::mouseReleaseEvent(QMouseEvent *e)
         emit threadClicked(thread, e->button() == Qt::MiddleButton);
     else if (const Snowflake author = std::exchange(pressedAuthor, 0); author && authorAt(e->position().toPoint()) == author)
         emit userClicked(author, e->globalPosition().toPoint() + QPoint(8, 8));
+    else if (const Snowflake reply = std::exchange(pressedReply, 0); reply && replyAt(e->position().toPoint()) == reply)
+        emit replyClicked(reply);
     QListView::mouseReleaseEvent(e);
 }
 
