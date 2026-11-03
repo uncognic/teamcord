@@ -377,17 +377,8 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
         else if (k == Prefs::ShowChannelTopic && current)
             refreshHeader();
     });
-    connect(emoji, &QToolButton::clicked, this, [this, emoji] {
-        const Channel *ch = this->store->channel(current);
-        if (!ch)
-            return;
-        auto *picker = new EmojiPicker(this->store, ch->guildId, this);
-        connect(picker, &EmojiPicker::picked, this, [this](const Reaction &, const QString &markup) {
-            compose->insertPlainText(markup);
-            compose->setFocus();
-        });
-        picker->popup(emoji->mapToGlobal(QPoint(emoji->width(), 0)));
-    });
+    emojiBtn = emoji;
+    connect(emoji, &QToolButton::clicked, this, &ChannelPane::showEmojiPicker);
     connect(attach, &QToolButton::clicked, this, [this] {
         const QStringList paths = QFileDialog::getOpenFileNames(this, tr("Upload Files"));
         static const QMimeDatabase mimes;
@@ -442,6 +433,31 @@ void ChannelPane::showPins()
 {
     if (current)
         emit pinsWanted(current, pinsBtn->mapToGlobal(QPoint(pinsBtn->width(), pinsBtn->height())));
+}
+
+void ChannelPane::showEmojiPicker()
+{
+    const Channel *ch = store->channel(current);
+    if (!ch)
+        return;
+    auto *picker = new EmojiPicker(store, ch->guildId, this);
+    connect(picker, &EmojiPicker::picked, this, [this](const Reaction &r, const QString &markup) {
+        // a custom one goes in as :name: and is sent as its markup, like from the completer
+        if (r.emojiId) {
+            completer->addPicked(r.emoji, markup);
+            compose->insertPlainText(r.emoji + QLatin1Char(' '));
+        } else {
+            compose->insertPlainText(markup);
+        }
+        compose->setFocus();
+    });
+    picker->popup(emojiBtn->mapToGlobal(QPoint(emojiBtn->width(), 0)));
+}
+
+void ChannelPane::focusSearch()
+{
+    search->setFocus();
+    search->selectAll();
 }
 
 void ChannelPane::insertMention(Snowflake userId)

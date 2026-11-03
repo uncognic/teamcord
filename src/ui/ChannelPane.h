@@ -89,6 +89,9 @@ public:
     void browseThreads();
     // @name into the message box, sent as a mention
     void insertMention(Snowflake userId);
+    // the emoji button, from the keyboard too
+    void showEmojiPicker();
+    void focusSearch();
     // the same for the pins button
     void showPins();
     // whether there's somewhere to go back or forward to
@@ -150,6 +153,7 @@ private:
     QToolButton *mentionBtn;
     ComposeEdit *compose;
     QFrame *filesBar;
+    QToolButton *emojiBtn;
     class Completer *completer;
     QList<OutgoingFile> staged;
 

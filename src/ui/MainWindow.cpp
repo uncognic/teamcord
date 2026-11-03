@@ -407,6 +407,37 @@ void MainWindow::openThread(Snowflake threadId, bool newTab)
     });
 }
 
+void MainWindow::showShortcuts()
+{
+    // straight from the menus and the toolbar, so it can't fall out of date
+    QStringList rows;
+    const std::function<void(const QList<QAction *> &, const QString &)> collect = [&](const QList<QAction *> &actions, const QString &where) {
+        for (QAction *a : actions) {
+            if (a->menu()) {
+                collect(a->menu()->actions(), QString(a->text()).remove(QLatin1Char('&')));
+                continue;
+            }
+            for (const QKeySequence &key : a->shortcuts())
+                rows << QStringLiteral("<tr><td><b>%1</b></td><td>&nbsp;&nbsp;%2</td><td style=\"color:%3\">&nbsp;&nbsp;%4</td></tr>")
+                            .arg(key.toString(QKeySequence::NativeText).toHtmlEscaped(),
+                                 QString(a->text()).remove(QLatin1Char('&')).toHtmlEscaped(), theme::colors().textMuted.name(),
+                                 where.toHtmlEscaped());
+        }
+    };
+    collect(menuBar()->actions(), {});
+    if (toolBar)
+        collect(toolBar->actions(), tr("Toolbar"));
+    rows << QStringLiteral("<tr><td><b>Esc</b></td><td>&nbsp;&nbsp;%1</td></tr>").arg(tr("Cancel a reply or edit, close suggestions"))
+         << QStringLiteral("<tr><td><b>Up</b></td><td>&nbsp;&nbsp;%1</td></tr>").arg(tr("Edit your last message (in an empty box)"))
+         << QStringLiteral("<tr><td><b>Tab</b></td><td>&nbsp;&nbsp;%1</td></tr>").arg(tr("Pick a suggestion while typing @, # or :"))
+         << QStringLiteral("<tr><td><b>Shift+Enter</b></td><td>&nbsp;&nbsp;%1</td></tr>").arg(tr("New line (or send, with Ctrl+Enter sending)"));
+    QMessageBox box(this);
+    box.setWindowTitle(tr("Keyboard Shortcuts"));
+    box.setTextFormat(Qt::RichText);
+    box.setText(QStringLiteral("<table>%1</table>").arg(rows.join(QString())));
+    box.exec();
+}
+
 void MainWindow::showPreferences()
 {
     // one at a time, it isn't modal so chat stays usable while it's open
@@ -487,7 +518,8 @@ void MainWindow::setupMenus()
     logoutAct->setEnabled(false);
     file->addSeparator();
     // through close(), so the layout gets saved the same way as with the window button
-    file->addAction(tr("&Quit"), QKeySequence::Quit, this, &MainWindow::quit);
+    // explicit: the platform's standard keys for these are empty on windows
+    file->addAction(tr("&Quit"), QKeySequence(Qt::CTRL | Qt::Key_Q), this, &MainWindow::quit);
 
     QMenu *view = mb->addMenu(tr("&View"));
     view->addAction(icons::get(QStringLiteral("search")), tr("&Go To..."), QKeySequence(Qt::CTRL | Qt::Key_K), this,
@@ -579,9 +611,23 @@ void MainWindow::setupMenus()
     channel->addAction(icons::get(QStringLiteral("thread")), tr("&Threads"), this, [this] { pane->browseThreads(); });
     channel->addSeparator();
     channel->addAction(tr("&Close Tab"), QKeySequence(Qt::CTRL | Qt::Key_W), this, [this] { closeTab(tabs->currentIndex()); });
+    channel->addSeparator();
+    // moving through the channel list without the mouse, like discord's alt+arrows
+    const auto step = [this](int by, bool unread) {
+        if (const Snowflake id = nav->neighbour(pane->channelId(), by, unread))
+            openChannel(id, false);
+    };
+    channel->addAction(tr("Pre&vious Channel"), QKeySequence(Qt::ALT | Qt::Key_Up), this, [step] { step(-1, false); });
+    channel->addAction(tr("Ne&xt Channel"), QKeySequence(Qt::ALT | Qt::Key_Down), this, [step] { step(1, false); });
+    channel->addAction(tr("Previous &Unread Channel"), QKeySequence(Qt::ALT | Qt::SHIFT | Qt::Key_Up), this, [step] { step(-1, true); });
+    channel->addAction(tr("Next U&nread Channel"), QKeySequence(Qt::ALT | Qt::SHIFT | Qt::Key_Down), this, [step] { step(1, true); });
+    channel->addSeparator();
+    channel->addAction(icons::get(QStringLiteral("search")), tr("&Search..."), QKeySequence::Find, this, [this] { pane->focusSearch(); });
+    channel->addAction(icons::get(QStringLiteral("smile")), tr("&Emoji..."), QKeySequence(Qt::CTRL | Qt::Key_E), this,
+                       [this] { pane->showEmojiPicker(); });
 
     QMenu *tools = mb->addMenu(tr("&Tools"));
-    tools->addAction(icons::get(QStringLiteral("gear")), tr("&Preferences..."), QKeySequence::Preferences, this,
+    tools->addAction(icons::get(QStringLiteral("gear")), tr("&Preferences..."), QKeySequence(Qt::CTRL | Qt::Key_Comma), this,
                      &MainWindow::showPreferences);
     tools->addAction(tr("&Voice Settings..."));
 
@@ -591,6 +637,9 @@ void MainWindow::setupMenus()
                            tr("<b>Teamcord</b> 0.1<br>A small desktop chat client.<br>Licensed under the GPL v3."));
     });
     help->addAction(tr("About &Qt"), qApp, &QApplication::aboutQt);
+    help->insertAction(help->actions().value(0), new QAction(tr("&Keyboard Shortcuts"), help));
+    connect(help->actions().value(0), &QAction::triggered, this, &MainWindow::showShortcuts);
+    help->insertSeparator(help->actions().value(1));
 }
 
 void MainWindow::setupToolBar()
@@ -636,6 +685,8 @@ void MainWindow::setupToolBar()
         });
     });
     QAction *inbox = tb->addAction(icons::get(QStringLiteral("inbox")), tr("Unread channels"));
+    inbox->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_I));
+    inbox->setToolTip(tr("Unread channels (Ctrl+I)"));
     connect(inbox, &QAction::triggered, this, [this] {
         auto *box = QuickSwitcher::inbox(store, this);
         connect(box, &QuickSwitcher::chosen, this, &MainWindow::openChannel);

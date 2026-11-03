@@ -37,6 +37,7 @@ public:
     // a thread, fetched first if we don't know it yet
     void openThread(Snowflake threadId, bool newTab);
     void showPreferences();
+    void showShortcuts();
     // really quit, also when closing only hides to the tray
     void quit();
     // through the channels looked at, like a browser's back and forward

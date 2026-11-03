@@ -40,6 +40,9 @@ public:
     void updatePresence(Snowflake userId);
     // lets the window add its own items to the right click menu: (menu, kind, id)
     std::function<void(QMenu *, int, Snowflake)> extendMenu;
+    // the text channel or dm step places from this one in tree order, wrapping around. with
+    // unreadOnly only ones with something unread count. 0 if there's none
+    Snowflake neighbour(Snowflake from, int step, bool unreadOnly) const;
     // the text channels the tree shows for a server, so the ones we can see
     QList<Snowflake> guildChannels(Snowflake guildId) const;
 

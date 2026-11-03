@@ -139,6 +139,32 @@ QList<Snowflake> NavTree::channelsUnder(QTreeWidgetItem *item)
     return ids;
 }
 
+Snowflake NavTree::neighbour(Snowflake from, int step, bool unreadOnly) const
+{
+    QList<QTreeWidgetItem *> order;
+    for (QTreeWidgetItemIterator it(const_cast<NavTree *>(this)); *it; ++it) {
+        const int kind = (*it)->data(0, KindRole).toInt();
+        if ((kind == TextChannel || kind == Dm) && (*it)->data(0, SubKindRole).toInt() != int(ChannelKind::Forum))
+            order << *it;
+    }
+    if (order.isEmpty())
+        return 0;
+    qsizetype at = -1;
+    for (qsizetype i = 0; i < order.size(); ++i)
+        if (order.at(i)->data(0, IdRole).toULongLong() == from)
+            at = i;
+    const qsizetype n = order.size();
+    for (qsizetype k = 1; k <= n; ++k) {
+        const qsizetype i = ((at < 0 ? (step > 0 ? -1 : 0) : at) + step * k % n + n * 2) % n;
+        QTreeWidgetItem *item = order.at(i);
+        const bool unread = (item->data(0, UnreadRole).toInt() && !item->data(0, MutedRole).toBool())
+                            || item->data(0, MentionRole).toInt();
+        if (!unreadOnly || unread)
+            return item->data(0, IdRole).toULongLong();
+    }
+    return 0;
+}
+
 QList<Snowflake> NavTree::guildChannels(Snowflake guildId) const
 {
     for (QTreeWidgetItemIterator it(const_cast<NavTree *>(this)); *it; ++it)
