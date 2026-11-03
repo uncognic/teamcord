@@ -315,7 +315,7 @@ QTextDocument *MessageDelegate::bodyDoc(const Message &m, Snowflake guildId, int
 
     const Store *st = model->store();
     const auto &c = theme::colors();
-    QString html = markdown::toHtml(m.content, [st, guildId](Snowflake id) { return st->nameIn(guildId, id); });
+    QString html = markdown::toHtml(m.content, [st, guildId](Snowflake id) { return st->nameIn(guildId, id); }, revealed.value(m.id));
     if (m.edited)
         html += QStringLiteral(" <span style=\"color:%1;font-size:8pt\">(edited)</span>").arg(c.textMuted.name());
     if (uploading)
@@ -536,6 +536,21 @@ Snowflake MessageDelegate::authorAt(int row, int width, const QPoint &pos) const
     const int nameW = QFontMetrics(bold).horizontalAdvance(model->store()->nameIn(ch ? ch->guildId : 0, m.authorId));
     const QRect name(L.headerRect.left(), L.headerRect.top(), nameW, L.headerRect.height());
     return name.contains(pos) ? m.authorId : 0;
+}
+
+int MessageDelegate::spoilerAt(int row, int width, const QPoint &pos) const
+{
+    const Layout L = layoutFor(row, width);
+    if (!L.body || !L.bodyRect.contains(pos))
+        return -1;
+    const QString anchor = L.body->documentLayout()->anchorAt(pos - L.bodyRect.topLeft());
+    return anchor.startsWith(QLatin1String("spoiler:")) ? anchor.mid(8).toInt() : -1;
+}
+
+void MessageDelegate::reveal(Snowflake messageId, int spoiler)
+{
+    revealed[messageId].insert(spoiler);
+    forget(messageId);
 }
 
 Snowflake MessageDelegate::replyAt(int row, int width, const QPoint &pos) const
@@ -973,6 +988,7 @@ void MessageView::setChannel(Snowflake channelId)
     setLoadingOlder(false);
     delegate->highlighted = 0;
     delegate->unreadAfter = 0;
+    delegate->revealed.clear();
     placePresent();
 }
 
@@ -1074,6 +1090,16 @@ Snowflake MessageView::authorAt(const QPoint &viewportPos) const
     return delegate->authorAt(index.row(), r.width(), viewportPos - r.topLeft());
 }
 
+std::pair<Snowflake, int> MessageView::spoilerAt(const QPoint &viewportPos) const
+{
+    const QModelIndex index = indexAt(viewportPos);
+    if (!index.isValid())
+        return { 0, -1 };
+    const QRect r = visualRect(index);
+    const int n = delegate->spoilerAt(index.row(), r.width(), viewportPos - r.topLeft());
+    return { n >= 0 ? model->at(index.row()).id : 0, n };
+}
+
 Snowflake MessageView::replyAt(const QPoint &viewportPos) const
 {
     const QModelIndex index = indexAt(viewportPos);
@@ -1108,7 +1134,11 @@ void MessageView::mouseMoveEvent(QMouseEvent *e)
     const Snowflake reply = replyAt(pos);
     if (reply)
         tip = tr("Go to the message this answers");
-    viewport()->setCursor(url.isEmpty() && reaction < 0 && !thread && !author && !reply ? Qt::ArrowCursor : Qt::PointingHandCursor);
+    const bool spoiler = spoilerAt(pos).second >= 0;
+    if (spoiler)
+        tip = tr("Spoiler, click to show");
+    viewport()->setCursor(url.isEmpty() && reaction < 0 && !thread && !author && !reply && !spoiler ? Qt::ArrowCursor
+                                                                                                      : Qt::PointingHandCursor);
     viewport()->setToolTip(tip);
     QListView::mouseMoveEvent(e);
 }
@@ -1121,6 +1151,7 @@ void MessageView::mousePressEvent(QMouseEvent *e)
     pressedThread = left || e->button() == Qt::MiddleButton ? threadAt(e->position().toPoint()) : 0;
     pressedAuthor = left ? authorAt(e->position().toPoint()) : 0;
     pressedReply = left ? replyAt(e->position().toPoint()) : 0;
+    pressedSpoiler = left ? spoilerAt(e->position().toPoint()) : std::pair<Snowflake, int> { 0, -1 };
     QListView::mousePressEvent(e);
 }
 
@@ -1139,6 +1170,13 @@ void MessageView::mouseReleaseEvent(QMouseEvent *e)
         emit userClicked(author, e->globalPosition().toPoint() + QPoint(8, 8));
     else if (const Snowflake reply = std::exchange(pressedReply, 0); reply && replyAt(e->position().toPoint()) == reply)
         emit replyClicked(reply);
+    else if (const auto spoiler = std::exchange(pressedSpoiler, { 0, -1 }); spoiler.second >= 0 && spoilerAt(e->position().toPoint()) == spoiler) {
+        const Message *m = model->store()->message(model->channelId(), spoiler.first);
+        delegate->reveal(spoiler.first, spoiler.second);
+        if (m)
+            model->updateMessage(*m);
+        settle(atBottom());
+    }
     QListView::mouseReleaseEvent(e);
 }
 

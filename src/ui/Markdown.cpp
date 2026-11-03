@@ -56,7 +56,7 @@ QString replaceAll(const QString &s, const QRegularExpression &re, const std::fu
 
 } // namespace
 
-QString toHtml(const QString &src, const UserResolver &resolveUser)
+QString toHtml(const QString &src, const UserResolver &resolveUser, const QSet<int> &revealed)
 {
     const auto &c = theme::colors();
     Stash stash;
@@ -119,8 +119,15 @@ QString toHtml(const QString &src, const UserResolver &resolveUser)
     }
 
     static const QRegularExpression spoiler(QStringLiteral("\\|\\|(.+?)\\|\\|"));
+    int spoilerIndex = 0;
     s = replaceAll(s, spoiler, [&](const auto &m) {
-        return QStringLiteral("<span style=\"background-color:#111;color:#111\">%1</span>").arg(m.captured(1));
+        const int n = spoilerIndex++;
+        if (revealed.contains(n))
+            return QStringLiteral("<span style=\"background-color:%1\">%2</span>").arg(c.codeBg.name(), m.captured(1));
+        // hidden: a dark bar that's a link, clicking it shows what's under
+        return QStringLiteral("<a href=\"spoiler:%1\" style=\"background-color:#111;color:#111;text-decoration:none\">%2</a>")
+            .arg(n)
+            .arg(m.captured(1));
     });
 
     s.replace(QLatin1Char('\n'), QStringLiteral("<br>"));

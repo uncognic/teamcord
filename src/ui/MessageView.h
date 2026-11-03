@@ -60,6 +60,8 @@ public:
     Snowflake highlighted = 0;
     // messages after this one came in since we last read the channel, 0 for no line
     Snowflake unreadAfter = 0;
+    // spoilers clicked open, per message
+    QHash<Snowflake, QSet<int>> revealed;
     // the link, attachment or embed title under pos (relative to the row), or empty
     QString urlAt(int row, int width, const QPoint &pos) const;
     // the index of the reaction under pos, or -1
@@ -70,6 +72,10 @@ public:
     Snowflake authorAt(int row, int width, const QPoint &pos) const;
     // the message a reply's quote line under pos points at, or 0
     Snowflake replyAt(int row, int width, const QPoint &pos) const;
+    // the hidden spoiler under pos in the message text, or -1
+    int spoilerAt(int row, int width, const QPoint &pos) const;
+    // show that spoiler from now on
+    void reveal(Snowflake messageId, int spoiler);
 
 private:
     struct EmbedLayout {
@@ -166,6 +172,7 @@ private:
     Snowflake threadAt(const QPoint &viewportPos) const;
     Snowflake authorAt(const QPoint &viewportPos) const;
     Snowflake replyAt(const QPoint &viewportPos) const;
+    std::pair<Snowflake, int> spoilerAt(const QPoint &viewportPos) const;
     bool atBottom() const;
     // re-lay out after a change, following new messages only if we were at the bottom
     void settle(bool stickToBottom);
@@ -184,6 +191,7 @@ private:
     Snowflake pressedThread = 0;
     Snowflake pressedAuthor = 0;
     Snowflake pressedReply = 0;
+    std::pair<Snowflake, int> pressedSpoiler { 0, -1 };
 };
 
 } // namespace tc
