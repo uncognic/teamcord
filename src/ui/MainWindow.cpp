@@ -629,7 +629,7 @@ void MainWindow::setupMenus()
     QMenu *tools = mb->addMenu(tr("&Tools"));
     tools->addAction(icons::get(QStringLiteral("gear")), tr("&Preferences..."), QKeySequence(Qt::CTRL | Qt::Key_Comma), this,
                      &MainWindow::showPreferences);
-    tools->addAction(tr("&Voice Settings..."));
+    tools->addAction(tr("&Voice Settings... (voice isn't supported yet)"))->setEnabled(false);
 
     QMenu *help = mb->addMenu(tr("&Help"));
     help->addAction(tr("&About Teamcord"), this, [this] {
@@ -652,16 +652,32 @@ void MainWindow::setupToolBar()
     tb->setIconSize(QSize(16, 16));
     tb->setToolButtonStyle(Qt::ToolButtonIconOnly);
 
-    tb->addAction(icons::get(QStringLiteral("accounts")), tr("Accounts"));
+    // who we're logged in as, and the way out or in
+    auto *accountMenu = new QMenu(this);
+    connect(accountMenu, &QMenu::aboutToShow, this, [this, accountMenu] {
+        accountMenu->clear();
+        const User *me = store->user(store->selfId);
+        accountMenu->addAction(me ? tr("Logged in as %1").arg(me->shownName()) : tr("Not logged in"))->setEnabled(false);
+        accountMenu->addSeparator();
+        accountMenu->addAction(loginAct);
+        accountMenu->addAction(logoutAct);
+    });
+    QAction *accounts = tb->addAction(icons::get(QStringLiteral("accounts")), tr("Account"));
+    accounts->setMenu(accountMenu);
+    if (auto *button = qobject_cast<QToolButton *>(tb->widgetForAction(accounts)))
+        button->setPopupMode(QToolButton::InstantPopup);
     tb->addAction(icons::get(QStringLiteral("gear")), tr("Preferences"), this, &MainWindow::showPreferences);
     tb->addSeparator();
 
-    QAction *mute = tb->addAction(icons::get(QStringLiteral("mic")), tr("Mute microphone"));
+    // voice isn't in yet, the buttons say so instead of doing nothing
+    QAction *mute = tb->addAction(icons::get(QStringLiteral("mic")), tr("Mute microphone (voice isn't supported yet)"));
+    mute->setEnabled(false);
     mute->setCheckable(true);
     connect(mute, &QAction::toggled, this, [mute](bool on) {
         mute->setIcon(on ? icons::get(QStringLiteral("mic-off"), theme::colors().dnd) : icons::get(QStringLiteral("mic")));
     });
-    QAction *deafen = tb->addAction(icons::get(QStringLiteral("headphones")), tr("Deafen"));
+    QAction *deafen = tb->addAction(icons::get(QStringLiteral("headphones")), tr("Deafen (voice isn't supported yet)"));
+    deafen->setEnabled(false);
     deafen->setCheckable(true);
     connect(deafen, &QAction::toggled, this, [deafen](bool on) {
         deafen->setIcon(on ? icons::get(QStringLiteral("headphones-off"), theme::colors().dnd)
@@ -713,20 +729,6 @@ void MainWindow::setupToolBar()
     auto *spacer = new QWidget(tb);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     tb->addWidget(spacer);
-
-    // voice connection, teamspeak style: where you are + hang up
-    for (const Channel &ch : std::as_const(store->channels)) {
-        if (ch.kind == ChannelKind::Voice && ch.voiceUsers.contains(store->selfId)) {
-            auto *voice = new QLabel(tb);
-            voice->setText(tr("<span style='color:%1'>●</span> Voice: <b>%2</b> / %3")
-                               .arg(c.online.name(), ch.name.toHtmlEscaped(),
-                                    store->guilds.value(ch.guildId).name.toHtmlEscaped()));
-            voice->setContentsMargins(0, 0, 4, 0);
-            tb->addWidget(voice);
-            tb->addAction(icons::get(QStringLiteral("hangup"), c.dnd), tr("Disconnect from voice"));
-            break;
-        }
-    }
 }
 
 void MainWindow::setupStatusBar()
