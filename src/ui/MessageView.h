@@ -8,6 +8,7 @@
 #include <QStyledItemDelegate>
 
 class QTextDocument;
+class QTimer;
 class QToolButton;
 
 namespace tc {
@@ -31,6 +32,8 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
 
     const Message &at(int row) const { return msgs.at(row); }
+    // where that message is, -1 if it isn't
+    int rowOf(Snowflake id) const;
     // first message of a run from the same author
     bool startsGroup(int row) const;
     // first message of a new calendar day
@@ -76,6 +79,24 @@ public:
     int spoilerAt(int row, int width, const QPoint &pos) const;
     // show that spoiler from now on
     void reveal(Snowflake messageId, int spoiler);
+
+    // selected text, from one place in a message's text to another, rows in order. none while fromRow < 0
+    struct Selection {
+        int fromRow = -1;
+        int fromPos = 0;
+        int toRow = -1;
+        int toPos = 0;
+    };
+    Selection selection;
+    // the place in the message text nearest pos: before the text is its start, after it its end.
+    // -1 for a message with no text
+    int textPosAt(int row, int width, const QPoint &pos) const;
+    // the end of a message's text, -1 if it has none
+    int textEnd(int row, int width) const;
+    // start and end of the word at pos, or -1, -1
+    std::pair<int, int> wordAt(int row, int width, const QPoint &pos) const;
+    // the message text from one place to another as plain text, custom emoji as :name:
+    QString textOf(int row, int width, int from, int to) const;
 
 private:
     struct EmbedLayout {
@@ -141,6 +162,12 @@ public:
     void messageRemoved(Snowflake id);
     MessageModel *messageModel() const { return model; }
 
+    bool hasSelection() const;
+    // what's selected, one message as it is, several as "[time] name: text" lines
+    QString selectedText() const;
+    void copySelection() const;
+    void clearSelection();
+
 signals:
     void messageMenuRequested(Snowflake messageId, const QPoint &globalPos);
     // a reaction was clicked, to add ours or take it back
@@ -153,6 +180,8 @@ signals:
     void userClicked(Snowflake userId, const QPoint &globalPos);
     // the quote line above a reply: go to what it answers
     void replyClicked(Snowflake messageId);
+    // typing with the chat focused, for the message box
+    void textTyped(const QString &text);
     // load more was clicked
     void olderWanted();
 
@@ -163,6 +192,8 @@ protected:
     void mouseMoveEvent(QMouseEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
+    void mouseDoubleClickEvent(QMouseEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
     void leaveEvent(QEvent *e) override;
 
 private:
@@ -181,6 +212,15 @@ private:
     void placePresent();
     void setLoadingOlder(bool on);
 
+    // one end of a selection: a message and a place in its text
+    struct SelEnd {
+        Snowflake id = 0;
+        int pos = 0;
+    };
+    SelEnd selEndAt(const QPoint &viewportPos) const;
+    // after either end moved or rows came and went: tell the delegate which rows that is now
+    void updateSelection();
+
     MessageModel *model;
     MessageDelegate *delegate;
     QToolButton *loadMoreBtn;
@@ -192,6 +232,14 @@ private:
     Snowflake pressedAuthor = 0;
     Snowflake pressedReply = 0;
     std::pair<Snowflake, int> pressedSpoiler { 0, -1 };
+    SelEnd selAnchor;
+    SelEnd selHead;
+    SelEnd pressedAt; // where a drag would start
+    QPoint pressPos;
+    bool dragArmed = false; // left button down, a drag past the threshold starts selecting
+    bool selecting = false;
+    bool keepOnRelease = false; // the release after a double click
+    QTimer *dragScroll; // scrolls while a drag is above or below the view
 };
 
 } // namespace tc

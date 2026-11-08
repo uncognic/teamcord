@@ -267,6 +267,12 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     members->setMinimumWidth(120);
     connect(members, &MemberList::userClicked, this,
             [this](Snowflake id, const QPoint &pos) { emit userCardWanted(id, pos, true); });
+    connect(messages, &MessageView::textTyped, this, [this](const QString &text) {
+        if (!compose->isEnabled() || compose->isReadOnly())
+            return;
+        compose->setFocus();
+        compose->insertPlainText(text);
+    });
     connect(messages, &MessageView::userClicked, this,
             [this](Snowflake id, const QPoint &pos) { emit userCardWanted(id, pos, false); });
     connect(members, &MemberList::rowsWanted, this, [this](int first, int last) {

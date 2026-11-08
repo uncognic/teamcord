@@ -9,7 +9,12 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
+#include <QClipboard>
+#include <QTextBlock>
+#include <QTextCursor>
 #include <QContextMenuEvent>
+#include <QKeyEvent>
+#include <climits>
 #include <QDesktopServices>
 #include <QLocale>
 #include <QMouseEvent>
@@ -231,6 +236,15 @@ QVariant MessageModel::data(const QModelIndex &index, int role) const
     if (!index.isValid() || role != Qt::DisplayRole)
         return {};
     return msgs.at(index.row()).content;
+}
+
+int MessageModel::rowOf(Snowflake id) const
+{
+    // the newest are at the end and get asked about most
+    for (qsizetype row = msgs.size() - 1; row >= 0; --row)
+        if (msgs.at(row).id == id)
+            return int(row);
+    return -1;
 }
 
 bool MessageModel::startsGroup(int row) const
@@ -538,6 +552,90 @@ Snowflake MessageDelegate::authorAt(int row, int width, const QPoint &pos) const
     return name.contains(pos) ? m.authorId : 0;
 }
 
+int MessageDelegate::textPosAt(int row, int width, const QPoint &pos) const
+{
+    const Layout L = layoutFor(row, width);
+    if (!L.body)
+        return -1;
+    const int end = L.body->characterCount() - 1;
+    if (pos.y() < L.bodyRect.top())
+        return 0;
+    if (pos.y() > L.bodyRect.bottom())
+        return end;
+    // left of the text is the line's start, right of it the line's end
+    const QPointF inside(qBound(0, pos.x() - L.bodyRect.left(), L.bodyRect.width()), pos.y() - L.bodyRect.top());
+    const int at = L.body->documentLayout()->hitTest(inside, Qt::FuzzyHit);
+    return at < 0 ? end : qBound(0, at, end);
+}
+
+int MessageDelegate::textEnd(int row, int width) const
+{
+    const Layout L = layoutFor(row, width);
+    return L.body ? L.body->characterCount() - 1 : -1;
+}
+
+std::pair<int, int> MessageDelegate::wordAt(int row, int width, const QPoint &pos) const
+{
+    const Layout L = layoutFor(row, width);
+    if (!L.body || !L.bodyRect.contains(pos))
+        return { -1, -1 };
+    const int at = L.body->documentLayout()->hitTest(pos - L.bodyRect.topLeft(), Qt::FuzzyHit);
+    if (at < 0)
+        return { -1, -1 };
+    QTextCursor cur(L.body);
+    cur.setPosition(at);
+    cur.select(QTextCursor::WordUnderCursor);
+    if (!cur.hasSelection())
+        return { -1, -1 };
+    return { cur.selectionStart(), cur.selectionEnd() };
+}
+
+QString MessageDelegate::textOf(int row, int width, int from, int to) const
+{
+    const Layout L = layoutFor(row, width);
+    if (!L.body)
+        return {};
+    const Message &m = model->at(row);
+    const int end = L.body->characterCount() - 1;
+    from = qBound(0, from, end);
+    to = qBound(0, to, end);
+    // custom emoji are pictures in the text, their names are in what the message says
+    QHash<QString, QString> emojiNames;
+    static const QRegularExpression custom(QStringLiteral("<a?:(\\w+):(\\d+)>"));
+    for (auto it = custom.globalMatch(m.content); it.hasNext();) {
+        const auto match = it.next();
+        emojiNames.insert(match.captured(2), QLatin1Char(':') + match.captured(1) + QLatin1Char(':'));
+    }
+    QString out;
+    for (QTextBlock b = L.body->begin(); b.isValid() && b.position() < to; b = b.next()) {
+        // the break before this paragraph, if it's inside
+        if (b.position() > 0 && b.position() - 1 >= from)
+            out += QLatin1Char('\n');
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment f = it.fragment();
+            const int s = qMax(from, f.position());
+            const int e = qMin(to, f.position() + f.length());
+            if (s >= e)
+                continue;
+            if (f.charFormat().isImageFormat()) {
+                const QString name = emojiNames.value(QUrl(f.charFormat().toImageFormat().name()).path());
+                for (int i = s; i < e; ++i)
+                    out += name;
+            } else {
+                out += f.text().mid(s - f.position(), e - s);
+            }
+        }
+    }
+    out.replace(QChar::Nbsp, QLatin1Char(' '));
+    out.replace(QChar::LineSeparator, QLatin1Char('\n'));
+    // what we add after the text isn't part of the message
+    if (to >= end && (m.edited || m.pending || !m.sendError.isEmpty())) {
+        static const QRegularExpression status(QStringLiteral("\\s*\\((edited|uploading\\.\\.\\.|not sent: .*)\\)\\s*$"));
+        out.remove(status);
+    }
+    return out;
+}
+
 int MessageDelegate::spoilerAt(int row, int width, const QPoint &pos) const
 {
     const Layout L = layoutFor(row, width);
@@ -724,6 +822,21 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
         p->translate(br.topLeft());
         QAbstractTextDocumentLayout::PaintContext ctx;
         ctx.palette.setColor(QPalette::Text, c.text);
+        const int row = index.row();
+        if (selection.fromRow >= 0 && row >= selection.fromRow && row <= selection.toRow) {
+            const int end = L.body->characterCount() - 1;
+            const int a = qBound(0, row == selection.fromRow ? selection.fromPos : 0, end);
+            const int b = qBound(0, row == selection.toRow ? selection.toPos : end, end);
+            if (b > a) {
+                QAbstractTextDocumentLayout::Selection sel;
+                sel.cursor = QTextCursor(L.body);
+                sel.cursor.setPosition(a);
+                sel.cursor.setPosition(b, QTextCursor::KeepAnchor);
+                sel.format.setBackground(c.highlight);
+                sel.format.setForeground(c.highlightText);
+                ctx.selections << sel;
+            }
+        }
         L.body->documentLayout()->draw(p, ctx);
         p->restore();
     }
@@ -862,7 +975,28 @@ MessageView::MessageView(const Store *store, QWidget *parent)
     setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     verticalScrollBar()->setSingleStep(16);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // selecting is ours, across messages' text
     setSelectionMode(QAbstractItemView::NoSelection);
+    setAutoScroll(false);
+    dragScroll = new QTimer(this);
+    dragScroll->setInterval(30);
+    connect(dragScroll, &QTimer::timeout, this, [this] {
+        const QPoint p = viewport()->mapFromGlobal(QCursor::pos());
+        const int h = viewport()->height();
+        const int over = p.y() < 0 ? p.y() : p.y() >= h ? p.y() - h + 1 : 0;
+        if (!selecting || !over) {
+            dragScroll->stop();
+            return;
+        }
+        // faster the further out
+        QScrollBar *bar = verticalScrollBar();
+        bar->setValue(bar->value() + qBound(-60, over, 60) / 2 + (over < 0 ? -2 : 2));
+        selHead = selEndAt(p);
+        updateSelection();
+    });
+    connect(model, &QAbstractItemModel::rowsInserted, this, &MessageView::updateSelection);
+    connect(model, &QAbstractItemModel::rowsRemoved, this, &MessageView::updateSelection);
+    connect(model, &QAbstractItemModel::modelReset, this, &MessageView::updateSelection);
     setResizeMode(QListView::Adjust);
     setUniformItemSizes(false);
     setMouseTracking(true);
@@ -989,6 +1123,7 @@ void MessageView::setChannel(Snowflake channelId)
     delegate->highlighted = 0;
     delegate->unreadAfter = 0;
     delegate->revealed.clear();
+    clearSelection();
     placePresent();
 }
 
@@ -1121,6 +1256,26 @@ Snowflake MessageView::threadAt(const QPoint &viewportPos) const
 void MessageView::mouseMoveEvent(QMouseEvent *e)
 {
     const QPoint pos = e->position().toPoint();
+    if (dragArmed && (e->buttons() & Qt::LeftButton)) {
+        if (!selecting && (pos - pressPos).manhattanLength() >= QApplication::startDragDistance()) {
+            // a drag, not a click: nothing that was pressed fires
+            selecting = true;
+            selAnchor = pressedAt;
+            pressedUrl.clear();
+            pressedReaction = { 0, -1 };
+            pressedThread = pressedAuthor = pressedReply = 0;
+            pressedSpoiler = { 0, -1 };
+            setFocus();
+        }
+        if (selecting) {
+            selHead = selEndAt(pos);
+            updateSelection();
+            viewport()->setCursor(Qt::IBeamCursor);
+            if ((pos.y() < 0 || pos.y() >= viewport()->height()) && !dragScroll->isActive())
+                dragScroll->start();
+            return;
+        }
+    }
     const QString url = urlAt(pos);
     const auto [msgId, reaction] = reactionAt(pos);
     const Snowflake thread = threadAt(pos);
@@ -1143,9 +1298,147 @@ void MessageView::mouseMoveEvent(QMouseEvent *e)
     QListView::mouseMoveEvent(e);
 }
 
+MessageView::SelEnd MessageView::selEndAt(const QPoint &p) const
+{
+    const int rows = model->rowCount();
+    if (!rows)
+        return {};
+    const QPoint clamped(qBound(0, p.x(), viewport()->width() - 1), qBound(0, p.y(), viewport()->height() - 1));
+    QModelIndex index = indexAt(clamped);
+    if (!index.isValid()) {
+        // the empty space below the newest, or above the oldest in a short channel
+        const QModelIndex last = model->index(rows - 1);
+        index = clamped.y() >= visualRect(last).top() ? last : model->index(0);
+    }
+    const QRect r = visualRect(index);
+    return { model->at(index.row()).id, qMax(0, delegate->textPosAt(index.row(), r.width(), p - r.topLeft())) };
+}
+
+void MessageView::updateSelection()
+{
+    MessageDelegate::Selection s;
+    int a = selAnchor.id ? model->rowOf(selAnchor.id) : -1;
+    int b = selHead.id ? model->rowOf(selHead.id) : -1;
+    if (a >= 0 && b >= 0) {
+        int ap = selAnchor.pos;
+        int bp = selHead.pos;
+        if (a > b || (a == b && ap > bp)) {
+            std::swap(a, b);
+            std::swap(ap, bp);
+        }
+        if (a != b || ap != bp)
+            s = { a, ap, b, bp };
+    } else {
+        // one end's message went away
+        selAnchor = selHead = {};
+    }
+    delegate->selection = s;
+    viewport()->update();
+}
+
+bool MessageView::hasSelection() const
+{
+    return delegate->selection.fromRow >= 0;
+}
+
+void MessageView::clearSelection()
+{
+    selAnchor = selHead = {};
+    selecting = false;
+    dragScroll->stop();
+    updateSelection();
+}
+
+QString MessageView::selectedText() const
+{
+    const MessageDelegate::Selection s = delegate->selection;
+    if (s.fromRow < 0)
+        return {};
+    const int w = viewport()->width();
+    if (s.fromRow == s.toRow)
+        return delegate->textOf(s.fromRow, w, s.fromPos, s.toPos);
+    // across messages: who said each, irc style, and their files' links too
+    const Store *st = model->store();
+    const Channel *ch = st->channel(model->channelId());
+    QStringList lines;
+    for (int row = s.fromRow; row <= s.toRow; ++row) {
+        const Message &m = model->at(row);
+        const int to = row == s.toRow ? s.toPos : INT_MAX;
+        QString text = delegate->textOf(row, w, row == s.fromRow ? s.fromPos : 0, to);
+        const int end = delegate->textEnd(row, w);
+        if (row < s.toRow || end < 0 || to >= end)
+            for (const Attachment &a : m.attachments)
+                text += (text.isEmpty() ? QString() : QStringLiteral(" ")) + a.url;
+        lines << QStringLiteral("[%1] %2: %3").arg(timeText(m.timestamp), st->nameIn(ch ? ch->guildId : 0, m.authorId), text);
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+void MessageView::copySelection() const
+{
+    const QString text = selectedText();
+    if (!text.isEmpty())
+        QGuiApplication::clipboard()->setText(text);
+}
+
+void MessageView::mouseDoubleClickEvent(QMouseEvent *e)
+{
+    if (e->button() != Qt::LeftButton) {
+        QListView::mouseDoubleClickEvent(e);
+        return;
+    }
+    const QModelIndex index = indexAt(e->position().toPoint());
+    if (!index.isValid())
+        return;
+    const QRect r = visualRect(index);
+    const auto [from, to] = delegate->wordAt(index.row(), r.width(), e->position().toPoint() - r.topLeft());
+    if (from < 0)
+        return;
+    const Snowflake id = model->at(index.row()).id;
+    selAnchor = { id, from };
+    selHead = { id, to };
+    keepOnRelease = true;
+    setFocus();
+    updateSelection();
+    if (QGuiApplication::clipboard()->supportsSelection())
+        QGuiApplication::clipboard()->setText(selectedText(), QClipboard::Selection);
+}
+
+void MessageView::keyPressEvent(QKeyEvent *e)
+{
+    if (e->matches(QKeySequence::Copy)) {
+        copySelection();
+        return;
+    }
+    if (e->key() == Qt::Key_Escape && hasSelection()) {
+        clearSelection();
+        return;
+    }
+    // typing while the chat has focus goes to the message box, like ripcord
+    const QString text = e->text();
+    if (!text.isEmpty() && text.at(0).isPrint() && !(e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))) {
+        emit textTyped(text);
+        return;
+    }
+    QListView::keyPressEvent(e);
+}
+
 void MessageView::mousePressEvent(QMouseEvent *e)
 {
     const bool left = e->button() == Qt::LeftButton;
+    if (left) {
+        // shift extends what's selected to here
+        if ((e->modifiers() & Qt::ShiftModifier) && selAnchor.id) {
+            selHead = selEndAt(e->position().toPoint());
+            selecting = true;
+            dragArmed = true;
+            updateSelection();
+            return;
+        }
+        pressPos = e->position().toPoint();
+        pressedAt = selEndAt(pressPos);
+        dragArmed = true;
+    }
     pressedUrl = left ? urlAt(e->position().toPoint()) : QString();
     pressedReaction = left ? reactionAt(e->position().toPoint()) : std::pair<Snowflake, int> { 0, -1 };
     pressedThread = left || e->button() == Qt::MiddleButton ? threadAt(e->position().toPoint()) : 0;
@@ -1157,6 +1450,20 @@ void MessageView::mousePressEvent(QMouseEvent *e)
 
 void MessageView::mouseReleaseEvent(QMouseEvent *e)
 {
+    if (e->button() == Qt::LeftButton) {
+        dragArmed = false;
+        if (selecting) {
+            selecting = false;
+            dragScroll->stop();
+            viewport()->unsetCursor();
+            if (QGuiApplication::clipboard()->supportsSelection() && hasSelection())
+                QGuiApplication::clipboard()->setText(selectedText(), QClipboard::Selection);
+            return;
+        }
+        // a plain click drops what was selected, except the release of a double click
+        if (!std::exchange(keepOnRelease, false) && hasSelection())
+            clearSelection();
+    }
     const QString url = std::exchange(pressedUrl, QString());
     const auto reaction = std::exchange(pressedReaction, { 0, -1 });
     const bool left = e->button() == Qt::LeftButton;

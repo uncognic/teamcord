@@ -6,6 +6,7 @@
 #include "ui/ChannelPane.h"
 #include "ui/EmojiPicker.h"
 #include "ui/Markdown.h"
+#include "ui/MessageView.h"
 
 #include <QClipboard>
 #include <QInputDialog>
@@ -48,6 +49,12 @@ void show(Client *client, const Store *store, ChannelPane *pane, Snowflake messa
     QPointer<QWidget> owner(parent);
 
     QMenu menu(parent);
+    MessageView *view = pane->messageView();
+    if (view->hasSelection()) {
+        QAction *copySel = menu.addAction(tr("&Copy"), view, &MessageView::copySelection);
+        copySel->setShortcut(QKeySequence::Copy);
+        menu.addSeparator();
+    }
     if (failed) {
         menu.addAction(tr("Resend"), [=] { client->resendMessage(channelId, messageId); });
         menu.addAction(tr("Remove"), [=] { client->deleteMessage(channelId, messageId); });
