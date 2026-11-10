@@ -17,6 +17,7 @@
 #include "ui/IdleWatcher.h"
 #include "ui/MessageListPopup.h"
 #include "ui/FriendsDialog.h"
+#include "ui/Licenses.h"
 #include "ui/Tray.h"
 #include "ui/UserCard.h"
 #include "ui/ThreadBrowser.h"
@@ -699,6 +700,7 @@ void MainWindow::setupMenus()
                            tr("<b>Teamcord</b> 0.1<br>A small desktop chat client.<br>Licensed under the GPL v3."));
     });
     help->addAction(tr("About &Qt"), qApp, &QApplication::aboutQt);
+    help->addAction(tr("Third-Party &Licenses..."), this, [this] { licenses::show(this); });
     help->insertAction(help->actions().value(0), new QAction(tr("&Keyboard Shortcuts"), help));
     connect(help->actions().value(0), &QAction::triggered, this, &MainWindow::showShortcuts);
     help->insertSeparator(help->actions().value(1));

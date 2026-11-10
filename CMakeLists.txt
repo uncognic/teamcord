@@ -16,7 +16,12 @@ qt_add_resources(teamcord "ui"
     PREFIX "/ui"
     BASE resources
     FILES resources/arrow-down.svg resources/arrow-up.svg resources/check.svg resources/radio.svg
-          resources/emoji.txt)
+          resources/emoji.txt
+          resources/licenses/boringssl.txt resources/licenses/brotli.txt resources/licenses/cares.txt resources/licenses/curl-impersonate.txt resources/licenses/curl.txt resources/licenses/lgpl-3.0.txt resources/licenses/nghttp2.txt resources/licenses/nghttp3.txt resources/licenses/ngtcp2.txt resources/licenses/qtkeychain.txt resources/licenses/unicode.txt resources/licenses/zlib.txt resources/licenses/zstd.txt)
+# our own licence, for help > third-party licenses
+qt_add_resources(teamcord "license"
+    PREFIX "/license"
+    FILES LICENSE)
 target_link_libraries(teamcord PRIVATE Qt6::Widgets Qt6::Svg Qt6::Network Qt6::WebSockets)
 
 if(MSVC)
