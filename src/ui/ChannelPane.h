@@ -156,6 +156,15 @@ private:
     QToolButton *emojiBtn;
     class Completer *completer;
     QList<OutgoingFile> staged;
+    // what was being written in other channels, picked up again on coming back
+    struct Draft {
+        QString text;
+        Snowflake replyTo = 0;
+        bool ping = true;
+        QList<OutgoingFile> files;
+        QHash<QString, QString> picked;
+    };
+    QHash<Snowflake, Draft> drafts;
 
     QTimer *membersTimer;
 

@@ -539,14 +539,40 @@ void ChannelPane::dropEvent(QDropEvent *e)
 
 void ChannelPane::showChannel(Snowflake channelId)
 {
-    if (channelId != current) {
+    const bool switching = channelId != current;
+    if (switching) {
+        // the half written message, the reply and the files stay with the channel they're for
+        if (current) {
+            Draft d;
+            d.text = editing ? draft : compose->toPlainText();
+            d.replyTo = editing ? 0 : replyingTo;
+            d.ping = mentionBtn->isChecked();
+            d.files = staged;
+            d.picked = completer->pickedSoFar();
+            if (d.text.trimmed().isEmpty() && !d.replyTo && d.files.isEmpty())
+                drafts.remove(current);
+            else
+                drafts.insert(current, d);
+        }
         cancelCompose();
+        compose->clear();
         completer->setChannel(channelId);
-        // they were picked for the other channel
         staged.clear();
-        refreshFiles();
     }
     current = channelId;
+    if (switching) {
+        const Draft d = drafts.take(channelId);
+        compose->setPlainText(d.text);
+        compose->moveCursor(QTextCursor::End);
+        completer->setPicked(d.picked);
+        staged = d.files;
+        refreshFiles();
+        if (d.replyTo && store->message(channelId, d.replyTo)) {
+            startReply(d.replyTo);
+            mentionBtn->setChecked(d.ping);
+            mentionBtn->setText(d.ping ? tr("@ On") : tr("@ Off"));
+        }
+    }
     setTyping(store->typingNames(channelId));
     if (!store->channel(channelId))
         return;

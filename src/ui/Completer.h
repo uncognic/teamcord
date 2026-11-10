@@ -30,6 +30,9 @@ public:
     void clearPicked();
     // something put in the box from elsewhere (a card's mention button) that resolves the same way
     void addPicked(const QString &text, const QString &markup) { picked.insert(text, markup); }
+    // for a draft put away and brought back with its channel
+    QHash<QString, QString> pickedSoFar() const { return picked; }
+    void setPicked(const QHash<QString, QString> &p) { picked = p; }
 
 private:
     struct Suggestion {
