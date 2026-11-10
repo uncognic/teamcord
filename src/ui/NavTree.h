@@ -16,7 +16,7 @@ class NavTree : public QTreeWidget
 {
     Q_OBJECT
 public:
-    enum Kind { Section, Server, Category, TextChannel, VoiceChannel, VoiceUser, Dm, Folder };
+    enum Kind { Section, Server, Category, TextChannel, VoiceChannel, VoiceUser, Dm, Folder, Friends };
     enum Roles {
         KindRole = Qt::UserRole + 1,
         IdRole,
@@ -38,6 +38,8 @@ public:
     void updateVoice(Snowflake channelId);
     // the status dot of dms with this user, or of every dm for 0
     void updatePresence(Snowflake userId);
+    // the count of friend requests on the friends row
+    void updateFriends();
     // lets the window add its own items to the right click menu: (menu, kind, id)
     std::function<void(QMenu *, int, Snowflake)> extendMenu;
     // the text channel or dm step places from this one in tree order, wrapping around. with
@@ -52,6 +54,7 @@ signals:
     void leaveThreadRequested(Snowflake threadId);
     // a forum has posts, not messages: browse them, beside this rect of the tree
     void forumActivated(Snowflake forumId, const QRect &globalItemRect);
+    void friendsActivated();
 
 protected:
     void drawRow(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;

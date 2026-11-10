@@ -47,6 +47,10 @@ public:
     QHash<Snowflake, VoiceState> voiceStates;            // per user in a server voice channel
     QHash<Snowflake, QList<MemberListRow>> memberLists;  // per guild, the list for the viewed channel
     QHash<Snowflake, QHash<Snowflake, qint64>> typing;   // channel -> user -> expiry (ms since epoch)
+    QHash<Snowflake, Relationship> relationships;        // friends, requests and blocks, per user
+
+    // friend requests waiting for us to answer
+    int incomingRequests() const;
 
     void clear();
 

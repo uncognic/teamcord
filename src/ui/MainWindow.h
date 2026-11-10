@@ -38,6 +38,10 @@ public:
     void openThread(Snowflake threadId, bool newTab);
     void showPreferences();
     void showShortcuts();
+    // friends, requests and blocks in one window
+    void showFriends();
+    // the dm with someone, opened (and made if it has to be)
+    void messageUser(Snowflake userId);
     // really quit, also when closing only hides to the tray
     void quit();
     // through the channels looked at, like a browser's back and forward
@@ -102,6 +106,7 @@ private:
     void navigateTo(int index);
     void updateNavigation();
     QPointer<QDialog> preferences;
+    QPointer<QDialog> friends;
     QAction *channelListAct = nullptr;
     QAction *memberListAct = nullptr;
     QAction *loginAct = nullptr;

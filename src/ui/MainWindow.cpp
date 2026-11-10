@@ -16,6 +16,7 @@
 #include "ui/GuildActions.h"
 #include "ui/IdleWatcher.h"
 #include "ui/MessageListPopup.h"
+#include "ui/FriendsDialog.h"
 #include "ui/Tray.h"
 #include "ui/UserCard.h"
 #include "ui/ThreadBrowser.h"
@@ -221,6 +222,8 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     connect(nav, &NavTree::channelActivated, this,
             [this](Snowflake id, bool newTab) { openChannel(id, newTab != pref(Prefs::OpenInNewTab)); });
     connect(nav, &NavTree::markReadRequested, client, &Client::markAllRead);
+    connect(nav, &NavTree::friendsActivated, this, &MainWindow::showFriends);
+    connect(client, &Client::relationshipsChanged, nav, &NavTree::updateFriends);
     connect(pane, &ChannelPane::memberRowsWanted, client, &Client::requestMemberRows);
     connect(pane, &ChannelPane::threadOpenRequested, this, &MainWindow::openThread);
     connect(pane, &ChannelPane::backRequested, this, &MainWindow::goBack);
@@ -230,13 +233,7 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         const Channel *c = this->store->channel(pane->channelId());
         auto *card = new UserCard(this->store, this->client, userId, c ? c->guildId : 0, this);
         connect(card, &UserCard::mentionWanted, pane, &ChannelPane::insertMention);
-        connect(card, &UserCard::messageWanted, this, [this](Snowflake id) {
-            QPointer<MainWindow> self(this);
-            this->client->openDm(id, [self](Snowflake dm) {
-                if (self && dm)
-                    self->openChannel(dm, false);
-            });
-        });
+        connect(card, &UserCard::messageWanted, this, &MainWindow::messageUser);
         card->adjustSize();
         // from the member list it opens to the left of it, from chat at the click
         card->popup(leftOfPos ? pos - QPoint(card->width() + 4, 0) : pos);
@@ -405,6 +402,31 @@ void MainWindow::openThread(Snowflake threadId, bool newTab)
         if (self && ok)
             self->openChannel(threadId, newTab);
     });
+}
+
+void MainWindow::messageUser(Snowflake userId)
+{
+    QPointer<MainWindow> self(this);
+    client->openDm(userId, [self](Snowflake dm) {
+        if (self && dm)
+            self->openChannel(dm, false);
+    });
+}
+
+void MainWindow::showFriends()
+{
+    if (!friends) {
+        auto *dialog = new FriendsDialog(store, client, this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        connect(dialog, &FriendsDialog::messageWanted, this, &MainWindow::messageUser);
+        friends = dialog;
+    }
+    // requests waiting: that's what you came for
+    if (store->incomingRequests())
+        static_cast<FriendsDialog *>(friends.data())->showPage(FriendsDialog::Pending);
+    friends->show();
+    friends->raise();
+    friends->activateWindow();
 }
 
 void MainWindow::showShortcuts()
@@ -629,6 +651,8 @@ void MainWindow::setupMenus()
     QMenu *tools = mb->addMenu(tr("&Tools"));
     tools->addAction(icons::get(QStringLiteral("gear")), tr("&Preferences..."), QKeySequence(Qt::CTRL | Qt::Key_Comma), this,
                      &MainWindow::showPreferences);
+    tools->addAction(icons::get(QStringLiteral("users")), tr("&Friends..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F), this,
+                     &MainWindow::showFriends);
     tools->addAction(tr("&Voice Settings... (voice isn't supported yet)"))->setEnabled(false);
 
     QMenu *help = mb->addMenu(tr("&Help"));

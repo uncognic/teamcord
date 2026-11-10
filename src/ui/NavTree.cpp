@@ -97,6 +97,8 @@ NavTree::NavTree(const Store *store, QWidget *parent)
         const int kind = item->data(0, KindRole).toInt();
         if (kind == TextChannel || kind == Dm)
             activate(item, false);
+        else if (kind == Friends)
+            emit friendsActivated();
         else if (kind == Server || kind == Folder || kind == Category || kind == Section)
             item->setExpanded(!item->isExpanded());
     });
@@ -163,6 +165,15 @@ Snowflake NavTree::neighbour(Snowflake from, int step, bool unreadOnly) const
             return item->data(0, IdRole).toULongLong();
     }
     return 0;
+}
+
+void NavTree::updateFriends()
+{
+    for (QTreeWidgetItemIterator it(this); *it; ++it)
+        if ((*it)->data(0, KindRole).toInt() == Friends) {
+            (*it)->setData(0, MentionRole, store->incomingRequests());
+            return;
+        }
 }
 
 QList<Snowflake> NavTree::guildChannels(Snowflake guildId) const
@@ -367,6 +378,10 @@ void NavTree::rebuild()
     auto *dms = new QTreeWidgetItem(this);
     dms->setData(0, KindRole, Section);
     dms->setText(0, QStringLiteral("Direct Messages"));
+    auto *friends = new QTreeWidgetItem(dms);
+    friends->setData(0, KindRole, Friends);
+    friends->setText(0, tr("Friends"));
+    friends->setData(0, MentionRole, store->incomingRequests());
     int dmUnread = 0;
     for (Snowflake id : store->dmOrder) {
         const Channel *c = store->channel(id);
@@ -572,7 +587,7 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
 
     if (selected && kind != NavTree::Section && kind != NavTree::Server && kind != NavTree::Folder)
         p->fillRect(r, c.highlight);
-    else if (hover && (kind == NavTree::TextChannel || kind == NavTree::Dm || kind == NavTree::VoiceChannel))
+    else if (hover && (kind == NavTree::TextChannel || kind == NavTree::Dm || kind == NavTree::VoiceChannel || kind == NavTree::Friends))
         p->fillRect(r, QColor(0x38, 0x38, 0x38));
 
     QFont font = theme::uiFont();
@@ -671,6 +686,15 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
         p->setPen(c.text);
         p->drawText(QRect(x, r.top(), right - x, r.height()), Qt::AlignLeft | Qt::AlignVCenter,
                     fm.elidedText(text, Qt::ElideRight, right - x));
+        break;
+    }
+    case NavTree::Friends: {
+        p->drawPixmap(x, cy - 7, icons::pixmap(QStringLiteral("users"), 14, selected ? c.highlightText : c.textDim));
+        x += 20;
+        badgeW = paintBadge(p, r, mentions, true);
+        p->setFont(mentions > 0 ? bold : font);
+        p->setPen(textColor(mentions > 0 ? c.textBright : QColor(0xb4, 0xb4, 0xb4)));
+        p->drawText(QRect(x, r.top(), r.right() - x - badgeW, r.height()), Qt::AlignLeft | Qt::AlignVCenter, text);
         break;
     }
     case NavTree::Dm: {

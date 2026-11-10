@@ -22,6 +22,15 @@ void Store::clear()
     memberLists.clear();
     typing.clear();
     voiceStates.clear();
+    relationships.clear();
+}
+
+int Store::incomingRequests() const
+{
+    int n = 0;
+    for (const Relationship r : relationships)
+        n += r == Relationship::Incoming;
+    return n;
 }
 
 const User *Store::user(Snowflake id) const

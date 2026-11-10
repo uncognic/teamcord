@@ -1118,6 +1118,89 @@ void Client::closeDm(Snowflake channelId)
     });
 }
 
+namespace {
+
+// discord asks for a captcha before some friend requests, which only its own app can show
+QString relationshipError(const RestReply &r)
+{
+    if (r.json.object().contains(QLatin1String("captcha_key")))
+        return Client::tr("Discord wants a captcha for this, try it from the Discord app");
+    return r.error;
+}
+
+} // namespace
+
+void Client::addFriend(Snowflake userId)
+{
+    const quint64 mine = attempt;
+    rest.put(QStringLiteral("/users/@me/relationships/%1").arg(userId), QByteArrayLiteral("{}"), [this, mine](const RestReply &r) {
+        if (attempt == mine && !r.ok())
+            emit requestFailed(tr("Couldn't send the friend request: %1").arg(relationshipError(r)));
+    });
+}
+
+void Client::sendFriendRequest(const QString &username, std::function<void(bool, const QString &)> done)
+{
+    // usernames are lowercase now, an old style name#1234 still has its number
+    QString name = username.trimmed();
+    if (name.startsWith(QLatin1Char('@')))
+        name.remove(0, 1);
+    QJsonObject body { { str("username"), name }, { str("discriminator"), QJsonValue::Null } };
+    const qsizetype hash = name.lastIndexOf(QLatin1Char('#'));
+    if (hash > 0 && name.size() - hash == 5) {
+        body[str("username")] = name.left(hash);
+        body[str("discriminator")] = name.mid(hash + 1);
+    }
+    const quint64 mine = attempt;
+    rest.post(QStringLiteral("/users/@me/relationships"), QJsonDocument(body).toJson(QJsonDocument::Compact),
+              [this, mine, done](const RestReply &r) {
+                  if (attempt != mine)
+                      return;
+                  done(r.ok(), r.ok() ? QString() : relationshipError(r));
+              });
+}
+
+void Client::removeRelationship(Snowflake userId)
+{
+    const quint64 mine = attempt;
+    rest.del(QStringLiteral("/users/@me/relationships/%1").arg(userId), [this, mine, userId](const RestReply &r) {
+        if (attempt != mine)
+            return;
+        if (!r.ok()) {
+            emit requestFailed(tr("Couldn't do that: %1").arg(r.error));
+            return;
+        }
+        // RELATIONSHIP_REMOVE says the same
+        if (store->relationships.remove(userId))
+            emit relationshipsChanged();
+    });
+}
+
+void Client::blockUser(Snowflake userId)
+{
+    const quint64 mine = attempt;
+    rest.put(QStringLiteral("/users/@me/relationships/%1").arg(userId), QByteArrayLiteral("{\"type\":2}"), [this, mine](const RestReply &r) {
+        if (attempt == mine && !r.ok())
+            emit requestFailed(tr("Couldn't block them: %1").arg(r.error));
+    });
+}
+
+void Client::storeRelationship(const QJsonObject &r)
+{
+    // the user comes along, or is in READY's users
+    storeUser(r.value(str("user")).toObject());
+    Snowflake id = json::id(r.value(str("id")));
+    if (!id)
+        id = json::id(r.value(str("user_id")));
+    const int type = r.value(str("type")).toInt();
+    if (!id)
+        return;
+    if (type >= 1 && type <= 4)
+        store->relationships.insert(id, Relationship(type));
+    else
+        store->relationships.remove(id);
+}
+
 void Client::leaveGuild(Snowflake guildId)
 {
     // GUILD_DELETE takes it away once discord has done it
@@ -1761,6 +1844,16 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         handleMemberListUpdate(d);
     } else if (type == QLatin1String("PRESENCE_UPDATE")) {
         handlePresenceUpdate(d);
+    } else if (type == QLatin1String("RELATIONSHIP_ADD") || type == QLatin1String("RELATIONSHIP_UPDATE")) {
+        // an update may only carry the nickname, keep the type we know then
+        QJsonObject r = d;
+        if (!r.contains(str("type")))
+            r[str("type")] = int(store->relationships.value(json::id(d.value(str("id")))));
+        storeRelationship(r);
+        emit relationshipsChanged();
+    } else if (type == QLatin1String("RELATIONSHIP_REMOVE")) {
+        if (store->relationships.remove(json::id(d.value(str("id")))))
+            emit relationshipsChanged();
     } else if (type == QLatin1String("USER_SETTINGS_PROTO_UPDATE")) {
         const QJsonObject s = d.value(str("settings")).toObject();
         if (s.value(str("type")).toInt() == SettingsTypePreloaded) {
@@ -1819,6 +1912,8 @@ void Client::handleReady(const QJsonObject &d)
     // everyone READY mentions, listed once and referred to by id elsewhere
     for (const QJsonValue &v : d.value(str("users")).toArray())
         storeUser(v.toObject());
+    for (const QJsonValue &v : d.value(str("relationships")).toArray())
+        storeRelationship(v.toObject());
 
     // merged_members[i] is our own member object in guilds[i]
     const QJsonArray guilds = d.value(str("guilds")).toArray();

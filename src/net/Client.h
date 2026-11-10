@@ -46,6 +46,13 @@ public:
     void leaveGuild(Snowflake guildId);
     // close a dm (it comes back when someone writes) or leave a group dm
     void closeDm(Snowflake channelId);
+    // a friend request to someone we know the id of, or accepting theirs: discord tells which
+    void addFriend(Snowflake userId);
+    // a friend request by username. done says whether it went, and why not
+    void sendFriendRequest(const QString &username, std::function<void(bool ok, const QString &error)> done);
+    // unfriend, ignore their request, take ours back, or unblock: all the same to discord
+    void removeRelationship(Snowflake userId);
+    void blockUser(Snowflake userId);
     // an invite to this channel. maxAge in seconds, 0 never expires. done gets the code, or empty and why not
     void createInvite(Snowflake channelId, int maxAge, std::function<void(const QString &code, const QString &error)> done);
     // bring a message into the store, fetching the page around it if it isn't there. jumped()
@@ -133,6 +140,8 @@ signals:
     void memberListChanged(Snowflake guildId);
     // someone went online, idle, offline or changed their status text. 0 when many did at once
     void presenceChanged(Snowflake userId);
+    // store->relationships changed: a friend, request or block came or went
+    void relationshipsChanged();
     // who's sitting in this voice channel changed
     void voiceChanged(Snowflake channelId);
     // live changes to a channel's messages, only for channels whose history is loaded
@@ -155,6 +164,7 @@ signals:
 
 private:
     void onDispatch(const QString &type, const QJsonObject &d);
+    void storeRelationship(const QJsonObject &r);
     void handleReady(const QJsonObject &d);
 
     void storeUser(const QJsonObject &u);

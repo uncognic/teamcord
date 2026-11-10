@@ -123,6 +123,37 @@ UserCard::UserCard(const Store *store, Client *client, Snowflake userId, Snowfla
             emit messageWanted(userId);
         });
         buttons->addWidget(message);
+        // what we can do depends on what they are to us
+        const Relationship rel = store->relationships.value(userId);
+        const User *u = store->user(userId);
+        QString label;
+        switch (rel) {
+        case Relationship::None:
+            label = u && u->bot ? QString() : tr("Add Friend");
+            break;
+        case Relationship::Incoming:
+            label = tr("Accept Request");
+            break;
+        case Relationship::Outgoing:
+            label = tr("Cancel Request");
+            break;
+        case Relationship::Blocked:
+            label = tr("Unblock");
+            break;
+        case Relationship::Friend:
+            break; // unfriending lives in the friends list, it's not a one click thing
+        }
+        if (!label.isEmpty()) {
+            auto *friendBtn = new QPushButton(label, this);
+            connect(friendBtn, &QPushButton::clicked, this, [this, client, userId, rel] {
+                if (rel == Relationship::None || rel == Relationship::Incoming)
+                    client->addFriend(userId);
+                else
+                    client->removeRelationship(userId);
+                close();
+            });
+            buttons->addWidget(friendBtn);
+        }
     }
     auto *mention = new QPushButton(tr("Mention"), this);
     connect(mention, &QPushButton::clicked, this, [this, userId] {

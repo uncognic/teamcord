@@ -24,6 +24,9 @@ struct User {
     QString shownName() const { return displayName.isEmpty() ? name : displayName; }
 };
 
+// what someone is to us, numbered as discord does
+enum class Relationship { None = 0, Friend = 1, Blocked = 2, Incoming = 3, Outgoing = 4 };
+
 struct Overwrite {
     Snowflake id = 0;
     int type = 0; // 0 role, 1 member
