@@ -249,8 +249,15 @@ void NavTree::contextMenuEvent(QContextMenuEvent *e)
     if (!item)
         return;
     const int kind = item->data(0, KindRole).toInt();
-    if (kind == VoiceUser)
+    if (kind == VoiceUser) {
+        // what the window offers for someone in a call: their volume, for one
+        QMenu menu(this);
+        if (extendMenu)
+            extendMenu(&menu, accountOf(item), kind, item->data(0, IdRole).toULongLong());
+        if (!menu.isEmpty())
+            menu.exec(e->globalPos());
         return;
+    }
     const Snowflake id = item->data(0, IdRole).toULongLong();
     const QList<Snowflake> ids = channelsUnder(item);
     const int account = accountOf(item);

@@ -48,6 +48,8 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSettings>
+#include <QSlider>
+#include <QWidgetAction>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -210,6 +212,40 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         Account *a = accountAt(account);
         if (!a)
             return;
+        if (kind == NavTree::VoiceUser) {
+#ifdef TEAMCORD_VOICE
+            if (id == a->store->selfId)
+                return;
+            // a slider for how loud they are, for us only, and muting them just for us
+            auto *row = new QWidget(menu);
+            auto *rl = new QHBoxLayout(row);
+            rl->setContentsMargins(8, 4, 8, 4);
+            rl->addWidget(new QLabel(tr("Volume"), row));
+            auto *slider = new QSlider(Qt::Horizontal, row);
+            slider->setRange(0, 200);
+            slider->setFixedWidth(140);
+            slider->setValue(qRound(VoiceConnection::userVolume(id) * 100));
+            auto *value = new QLabel(QStringLiteral("%1%").arg(slider->value()), row);
+            value->setMinimumWidth(QFontMetrics(value->font()).horizontalAdvance(QStringLiteral("200%")));
+            rl->addWidget(slider);
+            rl->addWidget(value);
+            connect(slider, &QSlider::valueChanged, menu, [id, value](int v) {
+                value->setText(QStringLiteral("%1%").arg(v));
+                VoiceConnection::setUserVolume(id, v / 100.0);
+            });
+            auto *slide = new QWidgetAction(menu);
+            slide->setDefaultWidget(row);
+            menu->addAction(slide);
+            QAction *quiet = menu->addAction(tr("&Mute for Me"));
+            quiet->setCheckable(true);
+            quiet->setChecked(VoiceConnection::userVolume(id) == 0);
+            connect(quiet, &QAction::toggled, menu, [id, slider](bool on) {
+                VoiceConnection::setUserVolume(id, on ? 0.0 : 1.0);
+                slider->setValue(on ? 0 : 100);
+            });
+#endif
+            return;
+        }
         if (kind == NavTree::Account) {
             menu->addAction(tr("Log &Out"), this, [this, a] { logout(a); });
             if (accounts.size() > 1)

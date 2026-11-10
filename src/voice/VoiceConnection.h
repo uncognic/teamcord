@@ -44,15 +44,20 @@ public:
 
     void setMuted(bool muted);
     void setDeafened(bool deafened);
-    // someone's volume, 0 to 2 (1 as they come), and whether they're muted just for us
-    void setUserVolume(Snowflake userId, double volume);
+    // someone's volume for us, 0 (muted just for us) to 2, 1 as they come. kept between calls
+    static double userVolume(Snowflake userId);
+    static void setUserVolume(Snowflake userId, double volume);
 
 signals:
     void stateChanged(tc::VoiceConnection::State state);
     // someone (us included) started or stopped talking
     void speakingChanged(Snowflake userId, bool speaking);
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *e) override;
+
 private:
+    bool pushToTalkHeld() const;
     void connectSocket();
     void onText(const QString &text);
     void onBinary(const QByteArray &data);
@@ -111,6 +116,7 @@ private:
     bool muted = false;
     bool deafened = false;
     bool talking = false;
+    bool keyHeld = false;    // the push to talk key, as our windows saw it
     int quietFrames = 0;     // since the voice dropped below the threshold
     int silenceToSend = 0;   // the five silent frames discord wants after talking
     QElapsedTimer clock;

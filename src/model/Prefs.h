@@ -85,6 +85,10 @@ public:
         VoiceThreshold,     // dB: louder than this counts as talking
         VoiceMuted,         // kept between calls, like discord
         VoiceDeafened,
+        PushToTalk,         // talk only while a key is held, else on voice activity
+        PushToTalkKey,      // the qt key, for showing it and for other systems
+        PushToTalkNative,   // its windows virtual key code, read even while another app has focus
+        PushToTalkRelease,  // ms the microphone stays open after letting go
 
         KeyCount
     };

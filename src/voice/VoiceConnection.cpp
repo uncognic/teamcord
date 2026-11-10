@@ -9,12 +9,15 @@
 #include <QAudioFormat>
 #include <QAudioSink>
 #include <QAudioSource>
+#include <QCoreApplication>
 #include <QDateTime>
+#include <QKeyEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMediaDevices>
 #include <QNetworkRequest>
+#include <QSettings>
 #include <QUdpSocket>
 #include <QtEndian>
 #include <QtMath>
@@ -23,6 +26,11 @@
 
 #include <algorithm>
 #include <cmath>
+
+#ifdef Q_OS_WIN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace tc {
 
@@ -197,6 +205,7 @@ VoiceConnection::VoiceConnection(const VoiceServer &s, QObject *parent)
         }
     });
     silenceTimer.start();
+    qApp->installEventFilter(this);
     int err = 0;
     encoder = opus_encoder_create(Rate, 2, OPUS_APPLICATION_VOIP, &err);
     if (encoder) {
@@ -547,7 +556,7 @@ void VoiceConnection::receivePacket(const QByteArray &p)
     if (frame.size() > 3)
         markSpeaking(user);
     if (mixer)
-        mixer->push(theirs, pcm, frames, 1.0f);
+        mixer->push(theirs, pcm, frames, float(userVolume(user)));
 }
 
 void VoiceConnection::markSpeaking(Snowflake userId)
@@ -654,9 +663,19 @@ void VoiceConnection::sendFrame(const QByteArray &mono)
         sum += double(pcm[i]) * pcm[i];
     const double rms = std::sqrt(sum / FrameSamples) / 32768.0;
     const double db = rms > 0 ? 20 * std::log10(rms) : -100;
-    const bool loud = db > prefInt(Prefs::VoiceThreshold);
-    quietFrames = loud ? 0 : quietFrames + 1;
-    const bool wantTalk = !muted && (loud || quietFrames < 15); // 300 ms of hangover
+    bool wantTalk = false;
+    if (pref(Prefs::PushToTalk)) {
+        // held, or let go less than the release delay ago
+        if (pushToTalkHeld())
+            quietFrames = 0;
+        else
+            ++quietFrames;
+        wantTalk = !muted && quietFrames * 20 <= prefInt(Prefs::PushToTalkRelease) && (quietFrames == 0 || talking);
+    } else {
+        const bool loud = db > prefInt(Prefs::VoiceThreshold);
+        quietFrames = loud ? 0 : quietFrames + 1;
+        wantTalk = !muted && (loud || quietFrames < 15); // 300 ms of hangover
+    }
 
     if (wantTalk && !talking)
         setSpeaking(true);
@@ -701,6 +720,27 @@ void VoiceConnection::sendFrame(const QByteArray &mono)
     udp->writeDatagram(header + sealed + nonceBytes.left(4), QHostAddress(udpHost), udpPort);
 }
 
+bool VoiceConnection::pushToTalkHeld() const
+{
+#ifdef Q_OS_WIN
+    // the key's state right now, whichever window has focus (a game, say)
+    if (const int vk = prefInt(Prefs::PushToTalkNative))
+        return GetAsyncKeyState(vk) & 0x8000;
+#endif
+    return keyHeld;
+}
+
+bool VoiceConnection::eventFilter(QObject *watched, QEvent *e)
+{
+    // elsewhere, or a key windows has no code for: while one of our windows has focus
+    if (e->type() == QEvent::KeyPress || e->type() == QEvent::KeyRelease) {
+        auto *k = static_cast<QKeyEvent *>(e);
+        if (!k->isAutoRepeat() && k->key() == prefInt(Prefs::PushToTalkKey) && k->key())
+            keyHeld = e->type() == QEvent::KeyPress;
+    }
+    return QObject::eventFilter(watched, e);
+}
+
 void VoiceConnection::setSpeaking(bool on)
 {
     talking = on;
@@ -730,9 +770,38 @@ void VoiceConnection::setDeafened(bool d)
     setMuted(d || muted);
 }
 
-void VoiceConnection::setUserVolume(Snowflake, double)
+namespace {
+
+QHash<Snowflake, double> &volumes()
 {
-    // per person volume comes with the voice settings
+    static QHash<Snowflake, double> v = [] {
+        QHash<Snowflake, double> out;
+        const QVariantMap saved = QSettings().value(QStringLiteral("voice/volumes")).toMap();
+        for (auto it = saved.cbegin(); it != saved.cend(); ++it)
+            out.insert(it.key().toULongLong(), it.value().toDouble());
+        return out;
+    }();
+    return v;
+}
+
+} // namespace
+
+double VoiceConnection::userVolume(Snowflake userId)
+{
+    return volumes().value(userId, 1.0);
+}
+
+void VoiceConnection::setUserVolume(Snowflake userId, double volume)
+{
+    volume = std::clamp(volume, 0.0, 2.0);
+    if (qFuzzyCompare(volume, 1.0))
+        volumes().remove(userId);
+    else
+        volumes().insert(userId, volume);
+    QVariantMap saved;
+    for (auto it = volumes().cbegin(); it != volumes().cend(); ++it)
+        saved.insert(QString::number(it.key()), it.value());
+    QSettings().setValue(QStringLiteral("voice/volumes"), saved);
 }
 
 } // namespace tc

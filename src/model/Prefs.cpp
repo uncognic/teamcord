@@ -89,6 +89,10 @@ QVariant Prefs::defaultValue(Key k)
     case VoiceThreshold: return -50;
     case VoiceMuted: return false;
     case VoiceDeafened: return false;
+    case PushToTalk: return false;
+    case PushToTalkKey: return 0;
+    case PushToTalkNative: return 0;
+    case PushToTalkRelease: return 200;
     case KeyCount: break;
     }
     return {};

@@ -20,10 +20,19 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QVBoxLayout>
+#include <QKeyEvent>
+#include <QKeySequence>
+
+#include <memory>
 
 #ifdef TEAMCORD_VOICE
 #include <QAudioDevice>
+#include <QAudioSource>
 #include <QMediaDevices>
+#include <QPointer>
+#include <QProgressBar>
+#include <QtEndian>
+#include <cmath>
 #endif
 
 namespace tc {
@@ -302,10 +311,126 @@ void PreferencesDialog::buildPages()
         outputs.append({ d.description(), QString::fromUtf8(d.id()) });
     combo(voice, devices, Prefs::VoiceInputDevice, tr("Microphone"), inputs);
     combo(voice, devices, Prefs::VoiceOutputDevice, tr("Speakers"), outputs);
-    QGroupBox *activity = addGroup(voice, 0, tr("Voice Activity"));
-    spin(voice, activity, Prefs::VoiceThreshold, tr("Talking when louder than"), -90, 0, tr(" dB"));
-    note(activity, tr("Lower picks up quieter speech, and more background noise. -50 suits most microphones. "
-                             "Changes apply from the next call."));
+    QGroupBox *activity = addGroup(voice, 0, tr("Transmit"));
+    combo(voice, activity, Prefs::PushToTalk, tr("Talk"), { { tr("When I'm speaking (voice activity)"), false }, { tr("While I hold a key (push to talk)"), true } });
+    spin(voice, activity, Prefs::VoiceThreshold, tr("Speaking when louder than"), -90, 0, tr(" dB"));
+    note(activity, tr("Lower picks up quieter speech, and more background noise. -50 suits most microphones."));
+
+    // a microphone test: how loud you are against the threshold, while the button is down
+    auto *testRow = new QWidget(activity);
+    auto *tl = new QHBoxLayout(testRow);
+    tl->setContentsMargins(0, 0, 0, 0);
+    auto *testBtn = new QPushButton(tr("Test"), testRow);
+    testBtn->setCheckable(true);
+    auto *meter = new QProgressBar(testRow);
+    meter->setRange(-90, 0);
+    meter->setValue(-90);
+    meter->setTextVisible(true);
+    meter->setFormat(tr("%v dB"));
+    tl->addWidget(testBtn);
+    tl->addWidget(meter, 1);
+    static_cast<QFormLayout *>(activity->layout())->addRow(tr("Microphone level"), testRow);
+    QSpinBox *thresholdBox = nullptr;
+    for (QSpinBox *b : activity->findChildren<QSpinBox *>())
+        if (b->minimum() == -90)
+            thresholdBox = b;
+    auto source = std::make_shared<QPointer<QAudioSource>>();
+    connect(testBtn, &QPushButton::toggled, testRow, [this, testBtn, meter, source, thresholdBox](bool on) {
+        if (*source) {
+            (*source)->stop();
+            (*source)->deleteLater();
+            *source = nullptr;
+        }
+        meter->setValue(-90);
+        if (!on)
+            return;
+        // the microphone picked above, as it is now in the box, not as saved
+        QAudioDevice dev = QMediaDevices::defaultAudioInput();
+        const QString wanted = read.value(Prefs::VoiceInputDevice) ? read.value(Prefs::VoiceInputDevice)().toString() : QString();
+        for (const QAudioDevice &d : QMediaDevices::audioInputs())
+            if (QString::fromUtf8(d.id()) == wanted)
+                dev = d;
+        QAudioFormat f;
+        f.setSampleRate(48000);
+        f.setChannelCount(1);
+        f.setSampleFormat(QAudioFormat::Int16);
+        if (!dev.isFormatSupported(f))
+            f = dev.preferredFormat();
+        auto *src = new QAudioSource(dev, f, testBtn);
+        *source = src;
+        QIODevice *io = src->start();
+        if (!io) {
+            testBtn->setChecked(false);
+            return;
+        }
+        connect(io, &QIODevice::readyRead, src, [io, f, meter, thresholdBox] {
+            const QByteArray data = io->readAll();
+            const int bytes = f.bytesPerSample();
+            if (bytes <= 0 || data.size() < bytes)
+                return;
+            double sum = 0;
+            qsizetype n = 0;
+            for (qsizetype i = 0; i + bytes <= data.size(); i += bytes, ++n) {
+                double v = 0;
+                switch (f.sampleFormat()) {
+                case QAudioFormat::Int16: v = qFromUnaligned<qint16>(data.constData() + i) / 32768.0; break;
+                case QAudioFormat::Int32: v = qFromUnaligned<qint32>(data.constData() + i) / 2147483648.0; break;
+                case QAudioFormat::Float: v = qFromUnaligned<float>(data.constData() + i); break;
+                case QAudioFormat::UInt8: v = (quint8(data.at(i)) - 128) / 128.0; break;
+                default: break;
+                }
+                sum += v * v;
+            }
+            const double rms = n ? std::sqrt(sum / double(n)) : 0;
+            const int db = rms > 0 ? qMax(-90, int(20 * std::log10(rms))) : -90;
+            meter->setValue(db);
+            // green when it would count as talking
+            const bool talking = thresholdBox && db > thresholdBox->value();
+            meter->setStyleSheet(talking ? QStringLiteral("QProgressBar::chunk { background: #43b581; }") : QString());
+        });
+    });
+
+    // the push to talk key: click, then press it
+    auto *keyBtn = new QPushButton(activity);
+    auto keyQt = std::make_shared<int>(prefInt(Prefs::PushToTalkKey));
+    auto keyNative = std::make_shared<int>(prefInt(Prefs::PushToTalkNative));
+    const auto showKey = [keyBtn, keyQt] {
+        keyBtn->setText(*keyQt ? QKeySequence(*keyQt).toString(QKeySequence::NativeText) : tr("Not set, click to choose"));
+    };
+    showKey();
+    struct Capture : QObject {
+        std::function<bool(QKeyEvent *)> onKey;
+        bool eventFilter(QObject *, QEvent *e) override
+        {
+            return e->type() == QEvent::KeyPress && onKey(static_cast<QKeyEvent *>(e));
+        }
+    };
+    auto *capture = new Capture;
+    capture->setParent(keyBtn);
+    capture->onKey = [keyBtn, keyQt, keyNative, showKey, capture](QKeyEvent *k) {
+        // esc gives up, anything else is the key
+        if (k->key() != Qt::Key_Escape) {
+            *keyQt = k->key();
+            *keyNative = int(k->nativeVirtualKey());
+        }
+        keyBtn->releaseKeyboard();
+        keyBtn->removeEventFilter(capture);
+        showKey();
+        return true;
+    };
+    connect(keyBtn, &QPushButton::clicked, keyBtn, [keyBtn, capture] {
+        keyBtn->setText(tr("Press a key... (Esc to cancel)"));
+        keyBtn->installEventFilter(capture);
+        keyBtn->grabKeyboard();
+    });
+    static_cast<QFormLayout *>(activity->layout())->addRow(tr("Push to talk key"), keyBtn);
+    read.insert(Prefs::PushToTalkKey, [keyQt] { return QVariant(*keyQt); });
+    write.insert(Prefs::PushToTalkKey, [keyQt, showKey](const QVariant &v) { *keyQt = v.toInt(); showKey(); });
+    read.insert(Prefs::PushToTalkNative, [keyNative] { return QVariant(*keyNative); });
+    write.insert(Prefs::PushToTalkNative, [keyNative](const QVariant &v) { *keyNative = v.toInt(); });
+    voice.keys << Prefs::PushToTalkKey << Prefs::PushToTalkNative;
+    spin(voice, activity, Prefs::PushToTalkRelease, tr("Keep talking after letting go for"), 0, 2000, tr(" ms"));
+    note(activity, tr("Push to talk works while other programs are in front, on Windows. Changes apply right away."));
 #else
     QGroupBox *none = addGroup(voice, 0, tr("Voice"));
     note(none, tr("This build of Teamcord has no voice support. Build it with TEAMCORD_VOICE on to join calls."));
