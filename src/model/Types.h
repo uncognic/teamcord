@@ -139,6 +139,12 @@ struct EmbedMedia {
     bool isNull() const { return url.isEmpty() && proxyUrl.isEmpty(); }
 };
 
+struct EmbedField {
+    QString name;
+    QString value;
+    bool inlined = false; // sits beside other inline ones, three to a row
+};
+
 struct Embed {
     QString type; // rich, image, video, gifv, article, link
     QString provider;
@@ -149,8 +155,13 @@ struct Embed {
     EmbedMedia image;
     EmbedMedia thumbnail;
     EmbedMedia video;
+    QList<EmbedField> fields;
+    QString footer;
+    QDateTime timestamp;
+    // what goes in its text block under the title
+    bool hasText() const { return !description.isEmpty() || !fields.isEmpty() || !footer.isEmpty() || timestamp.isValid(); }
     // only a picture (a pasted image link, a gif): drawn bare, like an attachment
-    bool mediaOnly() const { return title.isEmpty() && description.isEmpty() && (!image.isNull() || !thumbnail.isNull()); }
+    bool mediaOnly() const { return title.isEmpty() && !hasText() && (!image.isNull() || !thumbnail.isNull()); }
 };
 
 struct Attachment {

@@ -49,6 +49,14 @@ Embed embed(const QJsonObject &o)
     e.image = embedMedia(o.value(QStringLiteral("image")));
     e.thumbnail = embedMedia(o.value(QStringLiteral("thumbnail")));
     e.video = embedMedia(o.value(QStringLiteral("video")));
+    for (const QJsonValue &v : o.value(QStringLiteral("fields")).toArray()) {
+        const QJsonObject f = v.toObject();
+        e.fields << EmbedField { f.value(QStringLiteral("name")).toString(), f.value(QStringLiteral("value")).toString(),
+                                 f.value(QStringLiteral("inline")).toBool() };
+    }
+    e.footer = o.value(QStringLiteral("footer")).toObject().value(QStringLiteral("text")).toString();
+    if (o.contains(QStringLiteral("timestamp")))
+        e.timestamp = QDateTime::fromString(o.value(QStringLiteral("timestamp")).toString(), Qt::ISODateWithMs);
     e.title = o.value(QStringLiteral("title")).toString();
     e.url = o.value(QStringLiteral("url")).toString();
     e.description = o.value(QStringLiteral("description")).toString();
@@ -358,7 +366,7 @@ Message message(const QJsonObject &o, Snowflake selfId)
 
     for (const QJsonValue &v : o.value(QStringLiteral("embeds")).toArray()) {
         Embed e = embed(v.toObject());
-        if (!e.title.isEmpty() || !e.description.isEmpty() || e.mediaOnly())
+        if (!e.title.isEmpty() || e.hasText() || e.mediaOnly())
             m.embeds << e;
     }
     for (const QJsonValue &v : o.value(QStringLiteral("attachments")).toArray())

@@ -429,7 +429,7 @@ QTextDocument *MessageDelegate::bodyDoc(const Message &m, Snowflake guildId, int
 
 QTextDocument *MessageDelegate::embedDoc(Snowflake msgId, int idx, const Embed &e, int width) const
 {
-    if (e.description.isEmpty())
+    if (!e.hasText())
         return nullptr;
     const QString key = QStringLiteral("%1/%2").arg(msgId).arg(idx);
     if (QTextDocument *doc = embedDocs.object(key)) {
@@ -437,9 +437,41 @@ QTextDocument *MessageDelegate::embedDoc(Snowflake msgId, int idx, const Embed &
             doc->setTextWidth(width);
         return doc;
     }
-    QTextDocument *doc = makeDoc(QStringLiteral("<span style=\"color:%1\">%2</span>")
-                                     .arg(theme::colors().text.name(), markdown::toHtml(e.description, {})),
-                                 theme::chatFont(), width);
+    const auto &c = theme::colors();
+    QString html;
+    if (!e.description.isEmpty())
+        html += markdown::toHtml(e.description, {});
+    // fields: a run of inline ones shares rows three across, the others get a row each
+    if (!e.fields.isEmpty()) {
+        html += QStringLiteral("<table width=\"100%\" cellspacing=\"0\" cellpadding=\"2\" style=\"margin-top:3px\">");
+        for (qsizetype i = 0; i < e.fields.size();) {
+            QList<EmbedField> row;
+            if (e.fields.at(i).inlined)
+                while (i < e.fields.size() && e.fields.at(i).inlined && row.size() < 3)
+                    row << e.fields.at(i++);
+            else
+                row << e.fields.at(i++);
+            html += QStringLiteral("<tr>");
+            for (const EmbedField &f : std::as_const(row))
+                html += QStringLiteral("<td valign=\"top\" width=\"%1%\" colspan=\"%2\"><b style=\"color:%3\">%4</b><br>%5</td>")
+                            .arg(row.size() == 1 && !f.inlined ? 100 : 33)
+                            .arg(row.size() == 1 && !f.inlined ? 3 : 1)
+                            .arg(c.textBright.name(), markdown::toHtml(f.name, {}), markdown::toHtml(f.value, {}));
+            for (qsizetype k = row.size(); k < 3 && row.first().inlined; ++k)
+                html += QStringLiteral("<td width=\"33%\"></td>");
+            html += QStringLiteral("</tr>");
+        }
+        html += QStringLiteral("</table>");
+    }
+    QStringList foot;
+    if (!e.footer.isEmpty())
+        foot << e.footer.toHtmlEscaped();
+    if (e.timestamp.isValid())
+        foot << QLocale().toString(e.timestamp.toLocalTime(), QLocale::ShortFormat).toHtmlEscaped();
+    if (!foot.isEmpty())
+        html += QStringLiteral("<p style=\"margin-top:4px\"><span style=\"color:%1;font-size:8pt\">%2</span></p>")
+                    .arg(c.textMuted.name(), foot.join(QStringLiteral(" &bull; ")));
+    QTextDocument *doc = makeDoc(QStringLiteral("<div style=\"color:%1\">%2</div>").arg(c.text.name(), html), theme::chatFont(), width);
     embedDocs.insert(key, doc);
     return doc;
 }
@@ -581,7 +613,7 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
         }
         el.textW = innerW;
         int descH = 0;
-        if (!e.description.isEmpty()) {
+        if (e.hasText()) {
             const auto [doc, h] = textHeight(QStringLiteral("%1/%2").arg(m.id).arg(i), innerW,
                                              [&] { return embedDoc(m.id, i, e, innerW); });
             el.desc = doc;
