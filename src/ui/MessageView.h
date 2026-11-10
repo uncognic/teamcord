@@ -114,6 +114,10 @@ private:
         QRect title;
         QPoint descPos;
         QTextDocument *desc = nullptr;
+        int textW = 0;
+        QRect media;  // the big picture: the image, a video's thumbnail, or all of a bare one
+        QRect thumb;  // a small one at the top right
+        bool bare = false; // no box, only the picture
     };
     struct Layout {
         int height = 0;

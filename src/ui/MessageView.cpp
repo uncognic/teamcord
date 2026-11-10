@@ -127,14 +127,81 @@ QSize thumbSize(const Attachment &a, int maxW)
     return s.expandedTo(QSize(1, 1));
 }
 
-// the media proxy scales it down for us, so a huge photo arrives at thumbnail size
+bool isVideo(const Attachment &a)
+{
+    return pref(Prefs::ShowImages) && a.contentType.startsWith(QLatin1String("video/")) && a.width > 0 && a.height > 0
+           && !a.proxyUrl.isEmpty();
+}
+
+// the media proxy scales it down for us, so a huge photo arrives at thumbnail size, and for a
+// video it makes a still of the first frame
+QString sizedUrl(const QString &proxyUrl, const QString &url, QSize size, qreal dpr, bool still = false)
+{
+    if (proxyUrl.isEmpty())
+        return url;
+    const QChar sep = proxyUrl.contains(QLatin1Char('?')) ? QLatin1Char('&') : QLatin1Char('?');
+    return proxyUrl + sep + QStringLiteral("width=%1&height=%2").arg(qRound(size.width() * dpr)).arg(qRound(size.height() * dpr))
+           + (still ? QStringLiteral("&format=webp") : QString());
+}
+
 QString thumbUrl(const Attachment &a, QSize size, qreal dpr)
 {
-    if (a.proxyUrl.isEmpty())
-        return a.url;
-    const QChar sep = a.proxyUrl.contains(QLatin1Char('?')) ? QLatin1Char('&') : QLatin1Char('?');
-    return a.proxyUrl + sep
-           + QStringLiteral("width=%1&height=%2").arg(qRound(size.width() * dpr)).arg(qRound(size.height() * dpr));
+    return sizedUrl(a.proxyUrl, a.url, size, dpr, isVideo(a));
+}
+
+// fits in maxW x ImageMaxH, never scaled up. a picture without a size is a square
+QSize mediaSize(const EmbedMedia &m, int maxW, int maxH = ImageMaxH)
+{
+    QSize s(m.width > 0 ? m.width : maxH, m.height > 0 ? m.height : maxH);
+    if (s.width() > maxW || s.height() > maxH)
+        s.scale(maxW, maxH, Qt::KeepAspectRatio);
+    return s.expandedTo(QSize(1, 1));
+}
+
+// the picture a link preview shows big: its image, or for a video, gif or picture link its thumbnail
+const EmbedMedia &bigMedia(const Embed &e)
+{
+    if (!e.image.isNull())
+        return e.image;
+    static const EmbedMedia none;
+    const bool thumbIsBig = e.type == QLatin1String("video") || e.type == QLatin1String("gifv") || e.type == QLatin1String("image")
+                            || e.mediaOnly();
+    return thumbIsBig ? e.thumbnail : none;
+}
+
+// a play button over videos, a tag over gifs
+void paintMediaBadge(QPainter *p, const QRect &r, bool video, bool gif)
+{
+    const auto &c = theme::colors();
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing);
+    if (video) {
+        const int d = qMin(44, qMin(r.width(), r.height()) - 8);
+        if (d > 12) {
+            const QRectF circle(r.center().x() - d / 2.0, r.center().y() - d / 2.0, d, d);
+            p->setPen(Qt::NoPen);
+            p->setBrush(QColor(0, 0, 0, 170));
+            p->drawEllipse(circle);
+            p->setBrush(Qt::white);
+            const QPointF m = circle.center();
+            const qreal s = d / 4.5;
+            const QPointF tri[3] = { m + QPointF(-s * 0.7, -s), m + QPointF(-s * 0.7, s), m + QPointF(s * 1.1, 0) };
+            p->drawPolygon(tri, 3);
+        }
+    }
+    if (gif) {
+        QFont f = theme::smallFont();
+        f.setBold(true);
+        const QFontMetrics fm(f);
+        const QRect tag(r.left() + 4, r.top() + 4, fm.horizontalAdvance(QStringLiteral("GIF")) + 8, fm.height() + 2);
+        p->setPen(Qt::NoPen);
+        p->setBrush(QColor(0, 0, 0, 170));
+        p->drawRoundedRect(tag, 3, 3);
+        p->setFont(f);
+        p->setPen(c.textBright);
+        p->drawText(tag, Qt::AlignCenter, QStringLiteral("GIF"));
+    }
+    p->restore();
 }
 
 QString sizeText(qint64 bytes)
@@ -316,9 +383,18 @@ static QTextDocument *makeDoc(const QString &html, const QFont &font, int width)
 }
 
 // a message with nothing to say in text: only files, embeds or reactions
+// a message that's only the link of the gif or picture shown under it says nothing more, like discord
+static bool onlyMediaLink(const Message &m)
+{
+    if (m.embeds.size() != 1 || !m.embeds.first().mediaOnly() || !pref(Prefs::ShowEmbeds) || !pref(Prefs::ShowImages))
+        return false;
+    const QString text = m.content.trimmed();
+    return !text.isEmpty() && (text == m.embeds.first().url || text == bigMedia(m.embeds.first()).url);
+}
+
 static bool hasBody(const Message &m)
 {
-    return !m.content.isEmpty() || !m.sendError.isEmpty() || (m.pending && !m.attachments.isEmpty());
+    return (!m.content.isEmpty() && !onlyMediaLink(m)) || !m.sendError.isEmpty() || (m.pending && !m.attachments.isEmpty());
 }
 
 QTextDocument *MessageDelegate::bodyDoc(const Message &m, Snowflake guildId, int width) const
@@ -460,7 +536,7 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
 
     for (const Attachment &a : m.attachments) {
         y += 3;
-        if (isImage(a)) {
+        if (isImage(a) || isVideo(a)) {
             const QSize s = thumbSize(a, textW);
             L.attachments << QRect(QPoint(textX, y), s);
             y += s.height();
@@ -481,11 +557,29 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
 
     for (int i = 0; i < m.embeds.size() && pref(Prefs::ShowEmbeds); ++i) {
         const Embed &e = m.embeds.at(i);
-        const int ew = qMin(EmbedMax, textW);
-        const int innerW = ew - 3 - EmbedPad * 2;
-        const int innerX = textX + 3 + EmbedPad;
+        const bool pictures = pref(Prefs::ShowImages);
         y += 3;
         EmbedLayout el;
+        if (e.mediaOnly()) {
+            // a picture link or a gif: just the picture, or with images off its address in a box
+            const QSize s = pictures ? mediaSize(bigMedia(e), qMin(textW, ImageMaxW)) : QSize(qMin(EmbedMax, textW), fm.height() + 8);
+            el.rect = el.media = QRect(QPoint(textX, y), s);
+            el.bare = pictures;
+            y += s.height();
+            L.embeds << el;
+            continue;
+        }
+        const int ew = qMin(EmbedMax, textW);
+        int innerW = ew - 3 - EmbedPad * 2;
+        const int innerX = textX + 3 + EmbedPad;
+        const EmbedMedia &big = bigMedia(e);
+        constexpr int Thumb = 80;
+        // a small thumbnail sits right of the text, which gets narrower for it
+        if (pictures && big.isNull() && !e.thumbnail.isNull() && innerW > Thumb * 2) {
+            el.thumb = QRect(QPoint(textX + ew - EmbedPad - Thumb, y + EmbedPad), mediaSize(e.thumbnail, Thumb, Thumb));
+            innerW -= Thumb + EmbedPad;
+        }
+        el.textW = innerW;
         int descH = 0;
         if (!e.description.isEmpty()) {
             const auto [doc, h] = textHeight(QStringLiteral("%1/%2").arg(m.id).arg(i), innerW,
@@ -502,6 +596,14 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
         }
         el.descPos = QPoint(innerX, y + h);
         h += descH;
+        if (pictures && !big.isNull()) {
+            if (h > EmbedPad)
+                h += 4;
+            el.media = QRect(QPoint(innerX, y + h), mediaSize(big, ew - 3 - EmbedPad * 2));
+            h += el.media.height();
+        }
+        if (!el.thumb.isNull())
+            h = qMax(h, el.thumb.bottom() + 1 - y);
         h += EmbedPad;
         el.rect = QRect(textX, y, ew, h);
         y += h;
@@ -557,7 +659,10 @@ QString MessageDelegate::urlAt(int row, int width, const QPoint &pos) const
         if (!el.rect.contains(pos))
             continue;
         const Embed &e = m.embeds.at(i);
-        if (el.title.contains(pos) && pos.x() < el.title.left() + QFontMetrics(theme::chatFont()).horizontalAdvance(e.title) + 8)
+        if (el.media.contains(pos) || el.thumb.contains(pos)) {
+            const EmbedMedia &shown = el.thumb.contains(pos) ? e.thumbnail : bigMedia(e);
+            url = !e.url.isEmpty() ? e.url : shown.url;
+        } else if (el.title.contains(pos) && pos.x() < el.title.left() + QFontMetrics(theme::chatFont()).horizontalAdvance(e.title) + 8)
             url = e.url;
         else
             url = anchor(el.desc, el.descPos);
@@ -937,13 +1042,15 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
     for (int i = 0; i < L.attachments.size(); ++i) {
         const Attachment &a = m.attachments.at(i);
         const QRect ar = L.attachments.at(i).translated(o);
-        if (isImage(a)) {
+        if (isImage(a) || isVideo(a)) {
             QPixmap pm;
             if (!isSpoiler(a))
                 if (ImageCache *images = avatars::imageCache())
                     pm = images->get(thumbUrl(a, ar.size(), dpr), ar.size(), dpr);
             if (!pm.isNull()) {
                 p->drawPixmap(ar, pm);
+                if (isVideo(a))
+                    paintMediaBadge(p, ar, true, false);
                 continue;
             }
             // still loading, or hidden: a box the size it'll be
@@ -1005,12 +1112,45 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
         const Embed &e = m.embeds.at(i);
         const EmbedLayout &el = L.embeds.at(i);
         const QRect er = el.rect.translated(o);
+        const bool video = e.type == QLatin1String("video") || !e.video.isNull();
+        const bool gif = e.type == QLatin1String("gifv");
+        // a picture from the preview, through the proxy at the size it's shown
+        const auto picture = [&](const EmbedMedia &media, const QRect &at) {
+            ImageCache *images = avatars::imageCache();
+            const QPixmap pm = images ? images->get(sizedUrl(media.proxyUrl, media.url, at.size(), dpr), at.size(), dpr) : QPixmap();
+            if (pm.isNull()) {
+                p->fillRect(at, c.sectionBg);
+                return;
+            }
+            p->drawPixmap(at, pm);
+        };
+        if (e.mediaOnly()) {
+            if (el.bare) {
+                picture(bigMedia(e), er);
+                paintMediaBadge(p, er, video && !gif, gif);
+            } else {
+                p->fillRect(er, c.embedBg);
+                p->setPen(c.border);
+                p->drawRect(er.adjusted(0, 0, -1, -1));
+                p->setFont(font);
+                p->setPen(c.link);
+                p->drawText(er.adjusted(6, 0, -6, 0), Qt::AlignLeft | Qt::AlignVCenter,
+                            fm.elidedText(e.url.isEmpty() ? bigMedia(e).url : e.url, Qt::ElideMiddle, er.width() - 12));
+            }
+            continue;
+        }
         p->fillRect(er, c.embedBg);
         p->fillRect(QRect(er.left(), er.top(), 3, er.height()), e.color.isValid() ? e.color : c.sectionBg);
+        if (!el.media.isNull()) {
+            picture(bigMedia(e), el.media.translated(o));
+            paintMediaBadge(p, el.media.translated(o), video && !gif, gif);
+        }
+        if (!el.thumb.isNull())
+            picture(e.thumbnail, el.thumb.translated(o));
 
         int x = er.left() + 3 + EmbedPad;
         int y = er.top() + EmbedPad;
-        const int w = er.width() - 3 - EmbedPad * 2;
+        const int w = el.textW;
         if (!e.provider.isEmpty()) {
             const QFontMetrics sfm(theme::smallFont());
             p->setFont(theme::smallFont());

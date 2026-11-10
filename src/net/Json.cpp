@@ -31,9 +31,24 @@ QString systemText(int type, const QJsonObject &o)
     }
 }
 
+EmbedMedia embedMedia(const QJsonValue &v)
+{
+    const QJsonObject o = v.toObject();
+    EmbedMedia m;
+    m.url = o.value(QStringLiteral("url")).toString();
+    m.proxyUrl = o.value(QStringLiteral("proxy_url")).toString();
+    m.width = o.value(QStringLiteral("width")).toInt();
+    m.height = o.value(QStringLiteral("height")).toInt();
+    return m;
+}
+
 Embed embed(const QJsonObject &o)
 {
     Embed e;
+    e.type = o.value(QStringLiteral("type")).toString();
+    e.image = embedMedia(o.value(QStringLiteral("image")));
+    e.thumbnail = embedMedia(o.value(QStringLiteral("thumbnail")));
+    e.video = embedMedia(o.value(QStringLiteral("video")));
     e.title = o.value(QStringLiteral("title")).toString();
     e.url = o.value(QStringLiteral("url")).toString();
     e.description = o.value(QStringLiteral("description")).toString();
@@ -343,8 +358,7 @@ Message message(const QJsonObject &o, Snowflake selfId)
 
     for (const QJsonValue &v : o.value(QStringLiteral("embeds")).toArray()) {
         Embed e = embed(v.toObject());
-        // link previews that are only an image or video have nothing to show as text yet
-        if (!e.title.isEmpty() || !e.description.isEmpty())
+        if (!e.title.isEmpty() || !e.description.isEmpty() || e.mediaOnly())
             m.embeds << e;
     }
     for (const QJsonValue &v : o.value(QStringLiteral("attachments")).toArray())

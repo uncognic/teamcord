@@ -130,12 +130,27 @@ struct Reaction {
     bool sameEmoji(const Reaction &o) const { return emojiId || o.emojiId ? emojiId == o.emojiId : name == o.name; }
 };
 
+// a picture or video in a link preview
+struct EmbedMedia {
+    QString url;
+    QString proxyUrl; // discord's copy, resizes on request
+    int width = 0;
+    int height = 0;
+    bool isNull() const { return url.isEmpty() && proxyUrl.isEmpty(); }
+};
+
 struct Embed {
+    QString type; // rich, image, video, gifv, article, link
     QString provider;
     QString title;
     QString url;
     QString description;
     QColor color;
+    EmbedMedia image;
+    EmbedMedia thumbnail;
+    EmbedMedia video;
+    // only a picture (a pasted image link, a gif): drawn bare, like an attachment
+    bool mediaOnly() const { return title.isEmpty() && description.isEmpty() && (!image.isNull() || !thumbnail.isNull()); }
 };
 
 struct Attachment {
