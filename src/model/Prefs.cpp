@@ -52,6 +52,7 @@ QVariant Prefs::defaultValue(Key k)
     case ComposeMaxLines: return 8;
     case ScrollLines: return 3;
     case InvertScroll: return false;
+    case OpenImagesInViewer: return true;
     case AnimateEmoji: return 1;
     case HideBlocked: return true;
     case ChatFontFamily: return QString();

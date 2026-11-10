@@ -191,6 +191,8 @@ void PreferencesDialog::buildPages()
     check(general, display, Prefs::CustomEmojiImages, tr("Show custom emoji as images"),
           tr("Off, they're written as :name:"));
     check(general, display, Prefs::JumboEmoji, tr("Large emoji in emoji-only messages"));
+    check(general, display, Prefs::OpenImagesInViewer, tr("Open pictures in Teamcord's viewer"),
+          tr("Off, clicking one opens it in the browser"));
     combo(general, display, Prefs::AnimateEmoji, tr("Animated emoji"),
           { { tr("Don't animate"), 0 }, { tr("Animate while Teamcord is active"), 1 }, { tr("Always animate"), 2 } });
     check(general, display, Prefs::DayDividers, tr("Show day dividers"));

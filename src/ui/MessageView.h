@@ -75,6 +75,8 @@ public:
     Snowflake authorAt(int row, int width, const QPoint &pos) const;
     // the message a reply's quote line under pos points at, or 0
     Snowflake replyAt(int row, int width, const QPoint &pos) const;
+    // which of the message's pictures (in viewImages order) is under pos, or -1
+    int imageAt(int row, int width, const QPoint &pos) const;
     // the name of the sticker under pos, or empty
     QString stickerAt(int row, int width, const QPoint &pos) const;
     // the hidden spoiler under pos in the message text, or -1
@@ -204,6 +206,8 @@ signals:
     void replyClicked(Snowflake messageId);
     // typing with the chat focused, for the message box
     void textTyped(const QString &text);
+    // a picture, for the viewer: the message and which of its pictures
+    void imageClicked(Snowflake messageId, int index);
     // load more was clicked
     void olderWanted();
 
@@ -255,6 +259,7 @@ private:
     Snowflake pressedReply = 0;
     std::pair<Snowflake, int> pressedSpoiler { 0, -1 };
     Snowflake pressedBlocked = 0;
+    std::pair<Snowflake, int> pressedImage { 0, -1 };
     SelEnd selAnchor;
     SelEnd selHead;
     SelEnd pressedAt; // where a drag would start

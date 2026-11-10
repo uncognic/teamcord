@@ -5,6 +5,7 @@
 #include "ui/Animations.h"
 #include "ui/Avatars.h"
 #include "ui/Icons.h"
+#include "ui/ImageViewer.h"
 #include "ui/Markdown.h"
 #include "ui/Theme.h"
 
@@ -167,6 +168,13 @@ const EmbedMedia &bigMedia(const Embed &e)
     const bool thumbIsBig = e.type == QLatin1String("video") || e.type == QLatin1String("gifv") || e.type == QLatin1String("image")
                             || e.mediaOnly();
     return thumbIsBig ? e.thumbnail : none;
+}
+
+// a link preview's picture the viewer can show: not a video's or a gif's still
+bool viewableEmbed(const Embed &e)
+{
+    return pref(Prefs::ShowEmbeds) && pref(Prefs::ShowImages) && !bigMedia(e).isNull() && e.type != QLatin1String("video")
+           && e.type != QLatin1String("gifv") && e.video.isNull();
 }
 
 // a play button over videos, a tag over gifs
@@ -839,6 +847,28 @@ QString MessageDelegate::textOf(int row, int width, int from, int to) const
         out.remove(status);
     }
     return out;
+}
+
+int MessageDelegate::imageAt(int row, int width, const QPoint &pos) const
+{
+    const Message &m = model->at(row);
+    const Layout L = layoutFor(row, width, false);
+    int n = 0;
+    for (int i = 0; i < m.attachments.size(); ++i) {
+        if (!isImage(m.attachments.at(i)))
+            continue;
+        if (i < L.attachments.size() && L.attachments.at(i).contains(pos))
+            return n;
+        ++n;
+    }
+    for (int i = 0; i < m.embeds.size() && i < L.embeds.size(); ++i) {
+        if (!viewableEmbed(m.embeds.at(i)))
+            continue;
+        if (L.embeds.at(i).media.contains(pos))
+            return n;
+        ++n;
+    }
+    return -1;
 }
 
 QString MessageDelegate::stickerAt(int row, int width, const QPoint &pos) const
@@ -1562,6 +1592,7 @@ void MessageView::mouseMoveEvent(QMouseEvent *e)
             pressedReaction = { 0, -1 };
             pressedThread = pressedAuthor = pressedReply = 0;
             pressedSpoiler = { 0, -1 };
+            pressedImage = { 0, -1 };
             setFocus();
         }
         if (selecting) {
@@ -1754,8 +1785,12 @@ void MessageView::mousePressEvent(QMouseEvent *e)
     pressedReply = left ? replyAt(e->position().toPoint()) : 0;
     pressedSpoiler = left ? spoilerAt(e->position().toPoint()) : std::pair<Snowflake, int> { 0, -1 };
     pressedBlocked = 0;
+    pressedImage = { 0, -1 };
     if (const QModelIndex index = indexAt(e->position().toPoint()); left && index.isValid()) {
         const QRect r = visualRect(index);
+        if (pref(Prefs::OpenImagesInViewer))
+            if (const int img = delegate->imageAt(index.row(), r.width(), e->position().toPoint() - r.topLeft()); img >= 0)
+                pressedImage = { model->at(index.row()).id, img };
         if (delegate->blockedAt(index.row(), r.width(), e->position().toPoint() - r.topLeft()))
             pressedBlocked = model->at(index.row()).id;
     }
@@ -1781,7 +1816,18 @@ void MessageView::mouseReleaseEvent(QMouseEvent *e)
     const QString url = std::exchange(pressedUrl, QString());
     const auto reaction = std::exchange(pressedReaction, { 0, -1 });
     const bool left = e->button() == Qt::LeftButton;
-    if (left && !url.isEmpty() && urlAt(e->position().toPoint()) == url)
+    const auto image = std::exchange(pressedImage, { 0, -1 });
+    const auto imageNow = [&] {
+        const QModelIndex index = indexAt(e->position().toPoint());
+        if (!index.isValid())
+            return std::pair<Snowflake, int> { 0, -1 };
+        const QRect r = visualRect(index);
+        return std::pair<Snowflake, int> { model->at(index.row()).id,
+                                           delegate->imageAt(index.row(), r.width(), e->position().toPoint() - r.topLeft()) };
+    };
+    if (left && image.second >= 0 && imageNow() == image)
+        emit imageClicked(image.first, image.second);
+    else if (left && !url.isEmpty() && urlAt(e->position().toPoint()) == url)
         QDesktopServices::openUrl(QUrl(url));
     else if (left && reaction.second >= 0 && reactionAt(e->position().toPoint()) == reaction)
         emit reactionClicked(reaction.first, reaction.second);
@@ -1837,6 +1883,20 @@ void MessageView::resizeEvent(QResizeEvent *e)
         scrollToBottom();
     placeLoadMore();
     placePresent();
+}
+
+QList<ViewImage> viewImages(const Message &m)
+{
+    QList<ViewImage> out;
+    for (const Attachment &a : m.attachments)
+        if (isImage(a))
+            out << ViewImage { a.url, a.proxyUrl, a.filename, a.width, a.height };
+    for (const Embed &e : m.embeds)
+        if (viewableEmbed(e)) {
+            const EmbedMedia &media = bigMedia(e);
+            out << ViewImage { media.url, media.proxyUrl, QUrl(media.url).fileName(), media.width, media.height };
+        }
+    return out;
 }
 
 } // namespace tc

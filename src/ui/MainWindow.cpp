@@ -17,6 +17,7 @@
 #include "ui/IdleWatcher.h"
 #include "ui/MessageListPopup.h"
 #include "ui/FriendsDialog.h"
+#include "ui/ImageViewer.h"
 #include "ui/Licenses.h"
 #include "ui/Tray.h"
 #include "ui/UserCard.h"
@@ -296,6 +297,12 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     connect(pane, &ChannelPane::joinThreadRequested, client, [this](Snowflake id) { this->client->setThreadJoined(id, true); });
     connect(nav, &NavTree::leaveThreadRequested, client, [this](Snowflake id) { this->client->setThreadJoined(id, false); });
     connect(pane->messageView(), &MessageView::threadClicked, this, &MainWindow::openThread);
+    connect(pane->messageView(), &MessageView::imageClicked, this, [this](Snowflake messageId, int index) {
+        const Message *m = this->store->message(pane->channelId(), messageId);
+        const QList<ViewImage> list = m ? viewImages(*m) : QList<ViewImage>();
+        if (index >= 0 && index < list.size())
+            new ImageViewer(list, index, this);
+    });
     connect(pane, &ChannelPane::threadsWanted, this,
             [this](Snowflake channelId, const QPoint &pos) { browseThreads(channelId, {}, pos); });
     connect(nav, &NavTree::forumActivated, this,
