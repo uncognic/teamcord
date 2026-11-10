@@ -933,7 +933,7 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
     const QPoint o = r.topLeft();
 
     const bool hover = option.state & QStyle::State_MouseOver;
-    const bool mentionsMe = m.content.contains(QStringLiteral("<@%1>").arg(st->selfId));
+    const bool mentionsMe = m.mentionsMe || m.content.contains(QStringLiteral("<@%1>").arg(st->selfId));
 
     p->save();
     p->setClipRect(r);

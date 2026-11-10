@@ -43,6 +43,8 @@ public:
     void setMuted(Snowflake guildId, Snowflake channelId, int seconds);
     // 0 all messages, 1 only mentions, 2 nothing
     void setNotifyLevel(Snowflake guildId, int level);
+    // whether @everyone and @here, or our roles, count as mentioning us in this server
+    void setSuppress(Snowflake guildId, bool everyone, bool roles);
     void leaveGuild(Snowflake guildId);
     // close a dm (it comes back when someone writes) or leave a group dm
     void closeDm(Snowflake channelId);
@@ -110,6 +112,9 @@ public:
     // (content is its first message, forums need one). done gets the thread's id, 0 if it failed
     void createThread(Snowflake channelId, Snowflake fromMessage, const QString &name, const QString &content,
                       const QList<Snowflake> &tags, std::function<void(Snowflake)> done);
+    // whether a message in this server mentions us: by name, by a role we have, or @everyone,
+    // minus what our settings for the server leave out
+    bool mentionsUs(const Message &m, Snowflake guildId) const;
     // moderated forum tags, archiving and locking other people's threads
     bool canManageThreads(Snowflake channelId) const;
     // join or leave a thread: it shows in the tree or stops showing

@@ -761,6 +761,29 @@ void Client::pruneTyping()
         emit typingChanged(id);
 }
 
+bool Client::mentionsUs(const Message &m, Snowflake guildId) const
+{
+    if (m.mentionsDirect)
+        return true;
+    if (!guildId)
+        return m.mentionsEveryone;
+    const Guild g = store->guilds.value(guildId);
+    if (m.mentionsEveryone && !g.suppressEveryone)
+        return true;
+    if (m.mentionRoles.isEmpty() || g.suppressRoles)
+        return false;
+    const auto members = store->members.constFind(guildId);
+    if (members == store->members.constEnd())
+        return false;
+    const auto me = members->constFind(store->selfId);
+    if (me == members->constEnd())
+        return false;
+    for (Snowflake r : m.mentionRoles)
+        if (me->roles.contains(r))
+            return true;
+    return false;
+}
+
 bool Client::canManageThreads(Snowflake channelId) const
 {
     const Channel *c = store->channel(channelId);
@@ -825,7 +848,8 @@ void Client::handleMessageCreate(const QJsonObject &d)
     }
 
     storeMessageThread(d);
-    const Message m = json::message(d, store->selfId);
+    Message m = json::message(d, store->selfId);
+    m.mentionsMe = mentionsUs(m, c->guildId);
     // their message is what they were typing
     stopTyping(channelId, m.authorId);
     c->lastMessageId = qMax(c->lastMessageId, m.id);
@@ -886,6 +910,8 @@ void Client::handleMessageUpdate(const QJsonObject &d)
     storeUser(d.value(str("author")).toObject());
     storeMessageThread(d);
     json::applyMessageUpdate(*m, d, store->selfId);
+    if (const Channel *ch = store->channel(m->channelId))
+        m->mentionsMe = mentionsUs(*m, ch->guildId);
     emit messageChanged(channelId, id);
 }
 
@@ -963,7 +989,10 @@ QList<Message> Client::readPage(const QJsonArray &arr, QList<Snowflake> &people)
         storeUser(replied);
         people << json::id(replied.value(str("id")));
         storeMessageThread(o);
-        page.prepend(json::message(o, store->selfId)); // the api sends newest first
+        Message m = json::message(o, store->selfId);
+        if (const Channel *ch = store->channel(m.channelId))
+            m.mentionsMe = mentionsUs(m, ch->guildId);
+        page.prepend(m); // the api sends newest first
     }
     return page;
 }
@@ -1098,6 +1127,28 @@ void Client::setNotifyLevel(Snowflake guildId, int level)
                        return;
                    if (auto g = store->guilds.find(guildId); g != store->guilds.end())
                        g->notify = before;
+                   emit requestFailed(tr("Couldn't change notifications: %1").arg(r.error));
+               });
+}
+
+void Client::setSuppress(Snowflake guildId, bool everyone, bool roles)
+{
+    auto g = store->guilds.find(guildId);
+    if (g == store->guilds.end())
+        return;
+    const std::pair<bool, bool> before { g->suppressEveryone, g->suppressRoles };
+    g->suppressEveryone = everyone;
+    g->suppressRoles = roles;
+    const quint64 mine = attempt;
+    rest.patch(QStringLiteral("/users/@me/guilds/%1/settings").arg(guildId),
+               json::object({ { "suppress_everyone", everyone }, { "suppress_roles", roles } }).text,
+               [this, mine, guildId, before](const RestReply &r) {
+                   if (attempt != mine || r.ok())
+                       return;
+                   if (auto g = store->guilds.find(guildId); g != store->guilds.end()) {
+                       g->suppressEveryone = before.first;
+                       g->suppressRoles = before.second;
+                   }
                    emit requestFailed(tr("Couldn't change notifications: %1").arg(r.error));
                });
 }
@@ -2360,6 +2411,8 @@ void Client::applyGuildSettings(const QJsonObject &e)
         g->muted = muteActive(e);
         const QJsonValue level = e.value(str("message_notifications"));
         g->notify = level.isDouble() ? level.toInt() : 3;
+        g->suppressEveryone = e.value(str("suppress_everyone")).toBool();
+        g->suppressRoles = e.value(str("suppress_roles")).toBool();
     }
     // the entry lists every override, one that's gone means unmuted (null guild_id is the dms)
     for (Channel &c : store->channels)

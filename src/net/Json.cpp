@@ -90,14 +90,19 @@ Reaction reaction(const QJsonObject &o)
     return r;
 }
 
-bool mentions(const QJsonObject &o, Snowflake selfId)
+// who a message mentions as far as it says: us by name, everyone, roles. what counts in the end
+// depends on our roles and settings, which the client knows
+bool mentions(Message &m, const QJsonObject &o, Snowflake selfId)
 {
-    if (o.value(QStringLiteral("mention_everyone")).toBool())
-        return true;
+    m.mentionsEveryone = o.value(QStringLiteral("mention_everyone")).toBool();
+    m.mentionsDirect = false;
     for (const QJsonValue &v : o.value(QStringLiteral("mentions")).toArray())
         if (id(v.toObject().value(QStringLiteral("id"))) == selfId)
-            return true;
-    return false;
+            m.mentionsDirect = true;
+    m.mentionRoles.clear();
+    for (const QJsonValue &v : o.value(QStringLiteral("mention_roles")).toArray())
+        m.mentionRoles << id(v);
+    return m.mentionsDirect || m.mentionsEveryone;
 }
 
 } // namespace
@@ -348,7 +353,7 @@ Message message(const QJsonObject &o, Snowflake selfId)
         m.timestamp = snowflakeTime(m.id);
     m.edited = !o.value(QStringLiteral("edited_timestamp")).toString().isEmpty();
     m.nonce = o.value(QStringLiteral("nonce")).toVariant().toString();
-    m.mentionsMe = mentions(o, selfId);
+    m.mentionsMe = mentions(m, o, selfId);
 
     const QString sys = systemText(m.type, o);
     m.content = sys.isEmpty() ? o.value(QStringLiteral("content")).toString() : sys;
@@ -396,7 +401,7 @@ void applyMessageUpdate(Message &m, const QJsonObject &o, Snowflake selfId)
     if (o.contains(QStringLiteral("edited_timestamp")))
         m.edited = !o.value(QStringLiteral("edited_timestamp")).toString().isEmpty();
     if (o.contains(QStringLiteral("mentions")) || o.contains(QStringLiteral("mention_everyone")))
-        m.mentionsMe = mentions(o, selfId);
+        m.mentionsMe = mentions(m, o, selfId);
     if (o.contains(QStringLiteral("embeds"))) {
         m.embeds.clear();
         for (const QJsonValue &v : o.value(QStringLiteral("embeds")).toArray()) {

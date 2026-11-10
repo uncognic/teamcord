@@ -109,6 +109,8 @@ struct Guild {
     QList<GuildEmoji> emojis;
     int memberCount = 0;
     bool muted = false;
+    bool suppressEveryone = false; // @everyone and @here don't count as mentioning us
+    bool suppressRoles = false;    // nor do our roles
     int notify = 3;        // our setting: 0 all messages, 1 only mentions, 2 nothing, 3 the server's default
     int defaultNotify = 1; // the server's default for everyone
     int notifyLevel() const { return notify >= 0 && notify <= 2 ? notify : defaultNotify; }
@@ -212,7 +214,10 @@ struct Message {
     bool pending = false;         // sent by us, not confirmed yet
     QString sendError;            // why discord refused it, the message stays to show that
     QString nonce;
-    bool mentionsMe = false;
+    bool mentionsMe = false;      // what counts in the end, see Client::mentionsUs
+    bool mentionsDirect = false;  // <@us>
+    bool mentionsEveryone = false;
+    QList<Snowflake> mentionRoles;
     Snowflake replyTo = 0;
     bool replyPing = true;        // our own replies: whether the author we reply to gets mentioned
     Snowflake replyAuthorId = 0;  // from referenced_message, so replies render without the original loaded

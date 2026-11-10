@@ -129,6 +129,15 @@ void addServerItems(QMenu *menu, const Store *store, Client *client, QWidget *pa
         a->setChecked(g->notifyLevel() == level);
         levels->addAction(a);
     }
+    notify->addSeparator();
+    const bool everyone = g->suppressEveryone;
+    const bool roles = g->suppressRoles;
+    QAction *se = notify->addAction(tr("Suppress @everyone and @here"), client, [=] { client->setSuppress(guildId, !everyone, roles); });
+    se->setCheckable(true);
+    se->setChecked(everyone);
+    QAction *sr = notify->addAction(tr("Suppress All Role @mentions"), client, [=] { client->setSuppress(guildId, everyone, !roles); });
+    sr->setCheckable(true);
+    sr->setChecked(roles);
 
     menu->addSeparator();
     // to the channel on screen if it's in this server, else the first one we can see
