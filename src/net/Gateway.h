@@ -9,6 +9,8 @@
 #include <QNetworkProxy>
 #include <QWebSocket>
 
+#include <memory>
+
 namespace tc {
 
 // the realtime websocket connection: heartbeats, identify/resume, reconnects
@@ -20,6 +22,7 @@ public:
     Q_ENUM(State)
 
     explicit Gateway(QObject *parent = nullptr);
+    ~Gateway() override;
 
     void start(const QString &token);
     void stop();
@@ -46,6 +49,9 @@ signals:
 private:
     void open(bool resume);
     void onText(const QString &text);
+    // compressed: pieces of the stream, a message is complete when it ends in 00 00 ff ff
+    void onBinary(const QByteArray &data);
+    void onMessage(const QByteArray &json);
     void onClosed();
     void sendOp(int op, const QByteArray &data);
     void heartbeat();
@@ -55,6 +61,10 @@ private:
     void scheduleReconnect();
 
     QWebSocket ws;
+    // one zlib stream for the whole connection, so every message builds on the ones before
+    struct Inflater;
+    std::unique_ptr<Inflater> inflater;
+    QByteArray pending; // compressed bytes of a message not complete yet
     QTimer heartbeatTimer;
     QTimer reconnectTimer;
     QElapsedTimer heartbeatClock;

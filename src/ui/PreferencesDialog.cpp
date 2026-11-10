@@ -285,6 +285,8 @@ void PreferencesDialog::buildPages()
     note(proxy, tr("Used for new connections. The gateway picks it up the next time it reconnects."));
 
     QGroupBox *data = addGroup(net, 0, tr("Data"));
+    check(net, data, Prefs::GatewayCompression, tr("Compress what Discord sends"),
+          tr("Much less to download when connecting, a little more work for the processor. From the next connection"));
     check(net, data, Prefs::LoadAvatars, tr("Load avatars and server icons"), tr("Off, they're colored letters and never downloaded"));
     spin(net, data, Prefs::HistoryPageSize, tr("Messages per page"), 10, 100, {},
          tr("How many come in when a channel opens or you load more"));

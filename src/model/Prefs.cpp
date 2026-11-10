@@ -70,6 +70,7 @@ QVariant Prefs::defaultValue(Key k)
     case DesktopNotifications: return 1;
     case NotificationText: return true;
     case BeepOnNotify: return false;
+    case GatewayCompression: return true;
     case ProxyMode: return 0;
     case ProxyHost: return QString();
     case ProxyPort: return 1080;

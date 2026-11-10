@@ -64,6 +64,7 @@ public:
         NotificationText,   // the message in the popup, else only who and where
         BeepOnNotify,
         // network and storage
+        GatewayCompression, // zlib-stream, from the next connection
         ProxyMode,          // 0 none, 1 the system's, 2 http, 3 socks5
         ProxyHost,
         ProxyPort,

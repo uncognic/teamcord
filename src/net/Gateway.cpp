@@ -1,5 +1,6 @@
 #include "net/Gateway.h"
 
+#include "model/Prefs.h"
 #include "net/Identity.h"
 #include "net/Json.h"
 
@@ -7,11 +8,15 @@
 #include <QNetworkRequest>
 #include <QRandomGenerator>
 
+#include <zlib.h>
+
 namespace tc {
 
 namespace {
 
 const char *GatewayUrl = "wss://gateway.discord.gg/?encoding=json&v=9";
+// what discord ends each compressed message with
+const QByteArrayView ZlibSuffix("\x00\x00\xff\xff", 4);
 
 // what a user client advertises, it changes the READY shape (deduped users, lazy guilds etc)
 constexpr int Capabilities = (1 << 0) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8)
@@ -64,6 +69,19 @@ json::Raw presence(const QString &status, bool afk = false, qint64 since = 0)
 
 } // namespace
 
+struct Gateway::Inflater {
+    z_stream z {};
+    bool ok = false;
+    Inflater() { ok = inflateInit(&z) == Z_OK; }
+    ~Inflater()
+    {
+        if (ok)
+            inflateEnd(&z);
+    }
+};
+
+Gateway::~Gateway() = default;
+
 Gateway::Gateway(QObject *parent)
     : QObject(parent),
       ws(QStringLiteral("https://discord.com"), QWebSocketProtocol::VersionLatest, this)
@@ -72,6 +90,7 @@ Gateway::Gateway(QObject *parent)
     ws.setMaxAllowedIncomingFrameSize(MaxMessageSize);
 
     connect(&ws, &QWebSocket::textMessageReceived, this, &Gateway::onText);
+    connect(&ws, &QWebSocket::binaryMessageReceived, this, &Gateway::onBinary);
     connect(&ws, &QWebSocket::disconnected, this, &Gateway::onClosed);
     connect(&heartbeatTimer, &QTimer::timeout, this, &Gateway::heartbeat);
     reconnectTimer.setSingleShot(true);
@@ -111,6 +130,16 @@ void Gateway::open(bool resume)
     heartbeatTimer.stop();
     resumeNext = resume;
     QUrl url(QString::fromLatin1(GatewayUrl));
+    // a big READY comes down a fraction of the size. a new stream for every connection
+    pending.clear();
+    inflater.reset();
+    if (pref(Prefs::GatewayCompression)) {
+        inflater = std::make_unique<Inflater>();
+        if (inflater->ok)
+            url.setQuery(url.query() + QStringLiteral("&compress=zlib-stream"));
+        else
+            inflater.reset();
+    }
     if (resume && !resumeUrl.isEmpty()) {
         // resume_gateway_url is a bare host, keep our query
         QUrl r(resumeUrl);
@@ -163,9 +192,43 @@ void Gateway::sendOp(int op, const QByteArray &data)
     ws.sendTextMessage(QString::fromUtf8(payload));
 }
 
+void Gateway::onBinary(const QByteArray &data)
+{
+    if (!inflater)
+        return;
+    pending += data;
+    if (!pending.endsWith(ZlibSuffix))
+        return;
+    z_stream &z = inflater->z;
+    z.next_in = reinterpret_cast<Bytef *>(pending.data());
+    z.avail_in = uInt(pending.size());
+    QByteArray out;
+    char chunk[32 * 1024];
+    do {
+        z.next_out = reinterpret_cast<Bytef *>(chunk);
+        z.avail_out = sizeof chunk;
+        const int r = inflate(&z, Z_SYNC_FLUSH);
+        if (r != Z_OK && r != Z_BUF_ERROR) {
+            // the stream is broken, only a new connection fixes that
+            qWarning("gateway: couldn't decompress (%d), reconnecting", r);
+            pending.clear();
+            ws.abort();
+            return;
+        }
+        out.append(chunk, qsizetype(sizeof chunk - z.avail_out));
+    } while (z.avail_out == 0);
+    pending.clear();
+    onMessage(out);
+}
+
 void Gateway::onText(const QString &text)
 {
-    const QJsonObject msg = QJsonDocument::fromJson(text.toUtf8()).object();
+    onMessage(text.toUtf8());
+}
+
+void Gateway::onMessage(const QByteArray &json)
+{
+    const QJsonObject msg = QJsonDocument::fromJson(json).object();
     const int op = msg.value(QStringLiteral("op")).toInt(-1);
     const QJsonValue d = msg.value(QStringLiteral("d"));
     const QJsonValue s = msg.value(QStringLiteral("s"));

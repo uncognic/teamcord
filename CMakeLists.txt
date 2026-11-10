@@ -23,6 +23,14 @@ qt_add_resources(teamcord "license"
     PREFIX "/license"
     FILES LICENSE)
 target_link_libraries(teamcord PRIVATE Qt6::Widgets Qt6::Svg Qt6::Network Qt6::WebSockets)
+# zlib for the compressed gateway: windows qt carries its own (exported from QtCore), linux has the system one
+if(WIN32)
+    find_package(Qt6 REQUIRED COMPONENTS ZlibPrivate)
+    target_link_libraries(teamcord PRIVATE Qt6::ZlibPrivate)
+else()
+    find_package(ZLIB REQUIRED)
+    target_link_libraries(teamcord PRIVATE ZLIB::ZLIB)
+endif()
 
 if(MSVC)
     target_compile_options(teamcord PRIVATE /utf-8 /W3 /permissive-)
