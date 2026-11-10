@@ -7,10 +7,14 @@
 #include <QMainWindow>
 #include <QPointer>
 
+#include <memory>
+#include <vector>
+
 class QAction;
 class QLabel;
 class QComboBox;
 class QSplitter;
+class QStackedWidget;
 class QToolBar;
 class QTabBar;
 
@@ -18,17 +22,21 @@ namespace tc {
 
 class ChannelPane;
 class Client;
+class Http;
 class NavTree;
 
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
 public:
+    // the first account's store and client come from outside, more accounts are made here
     MainWindow(Store *store, Client *client, QWidget *parent = nullptr);
+    ~MainWindow() override;
 
-    // log in with the saved token (or TEAMCORD_TOKEN), or ask for one
+    // log every saved account in (the first with TEAMCORD_TOKEN if set), or ask for a login
     void startSession();
 
+    // these act on the account on screen
     void openChannel(Snowflake channelId, bool newTab);
     // asks for a name (and for a forum the first message), then makes it and opens it
     void newThread(Snowflake channelId);
@@ -56,7 +64,10 @@ public:
     void showQuickSwitcher();
     // the thread or post list of a channel, as a popup
     void browseThreads(Snowflake channelId, const QRect &besideGlobal, const QPoint &orAtGlobal);
+    // log in one more account
+    void addAccount();
     ChannelPane *channelPane() const { return pane; }
+    int accountCount() const { return int(accounts.size()); }
 
 protected:
     void closeEvent(QCloseEvent *e) override;
@@ -64,47 +75,85 @@ protected:
     bool eventFilter(QObject *watched, QEvent *e) override;
 
 private:
+    // one logged in discord account: its own connection, data and chat pane
+    struct Account {
+        QString key; // which saved login, see tokens::accounts()
+        std::unique_ptr<Store> ownStore;
+        std::unique_ptr<Http> ownHttp;
+        std::unique_ptr<Client> ownClient;
+        Store *store = nullptr;
+        Client *client = nullptr;
+        ChannelPane *pane = nullptr;
+        QString unsavedToken;    // saved to the keychain once READY proves it works
+        bool tokenSaved = false; // so a rejected saved token gets forgotten
+        bool listed = false;     // in the saved list of accounts
+        bool tabsRestored = false;
+    };
+
+    Account *makeAccount(const QString &key);
+    // every signal of its client and pane, to this window
+    void wireAccount(Account *a);
+    // the account on screen: store, client and pane point at it
+    void setCurrent(Account *a);
+    int indexOf(const Account *a) const;
+    Account *accountAt(int index) const;
+    Account *accountOf(const Client *c) const;
+    // logged out and forgotten, its tabs closed
+    void removeAccount(Account *a);
+    void refreshTree();
+
+    void openChannel(Account *a, Snowflake channelId, bool newTab);
+    void openMessage(Account *a, Snowflake channelId, Snowflake messageId);
+    void openThread(Account *a, Snowflake threadId, bool newTab);
+    void messageUser(Account *a, Snowflake userId);
+
     // size, position, pane widths and which lists show, as they were last time
     void restoreLayout();
     void saveLayout() const;
     void setupMenus();
     void setupToolBar();
     void setupStatusBar();
-    int tabFor(Snowflake channelId) const;
+    int tabFor(const Account *a, Snowflake channelId) const;
+    Snowflake tabChannel(int index) const;
+    Account *tabAccount(int index) const;
     // a new tab for the channel, not switched to
-    int addTabFor(Snowflake channelId);
+    int addTabFor(Account *a, Snowflake channelId);
     // close buttons, highlight, bars: what the preferences say
     void applyWindowPrefs();
-    // the tabs open last time, once the channels are known
-    void restoreTabs();
-    bool tabsRestored = false;
-    void setTab(int index, Snowflake channelId);
+    // the tabs this account had open last time, once its channels are known
+    void restoreTabs(Account *a);
+    void setTab(int index, Account *a, Snowflake channelId);
     void closeTab(int index);
     // after servers or channels changed: retitle tabs, drop ones whose channel is gone
     void syncTabs();
-    void showLogin(const QString &error);
-    // put a channel in the pane and have the client load it
-    void showInPane(Snowflake channelId);
-    void logout();
+    // a login for this account, or for a new one with a null account
+    void showLogin(Account *a, const QString &error);
+    // put a channel in its account's pane and have the client load it
+    void showInPane(Account *a, Snowflake channelId);
+    void logout(Account *a);
     void showState(Gateway::State state);
 
+    std::vector<std::unique_ptr<Account>> accounts;
+    Account *current = nullptr;
+    // the current account's, for everything that acts on what's on screen
     Store *store;
     Client *client;
-    QString unsavedToken;      // saved to the keychain once READY proves it works
-    bool tokenIsSaved = false; // so a rejected saved token gets forgotten
+    ChannelPane *pane = nullptr;
+
     NavTree *nav;
     QTabBar *tabs;
-    ChannelPane *pane;
+    QStackedWidget *panes;
     QSplitter *split;
     QToolBar *toolBar = nullptr;
     class Tray *tray = nullptr;
     QComboBox *statusBox = nullptr;
     bool quitting = false;
     std::pair<Snowflake, Snowflake> pendingJump { 0, 0 }; // channel, message, waiting to be scrolled to
-    QList<Snowflake> visited; // channels in the order they were shown
+    // channels in the order they were shown, with whose
+    QList<std::pair<Account *, Snowflake>> visited;
     int visitedAt = -1;
     bool navigating = false;  // going back or forward, not a new visit
-    QList<Snowflake> closedTabs;
+    QList<std::pair<Account *, Snowflake>> closedTabs;
     void navigateTo(int index);
     void updateNavigation();
     QPointer<QDialog> preferences;
@@ -117,6 +166,7 @@ private:
     QAction *logoutAct = nullptr;
     QLabel *statusLeft = nullptr;
     QLabel *statusRight = nullptr;
+    QByteArray paneSplit; // the chat and member list widths, the same for every account's pane
 };
 
 } // namespace tc

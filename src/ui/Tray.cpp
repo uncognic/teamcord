@@ -40,8 +40,8 @@ QIcon appIcon(bool dot)
 
 } // namespace
 
-Tray::Tray(MainWindow *window, Store *store, Client *client)
-    : QObject(window), window(window), store(store), client(client)
+Tray::Tray(MainWindow *window)
+    : QObject(window), window(window)
 {
     window->setWindowIcon(appIcon(false));
     icon = new QSystemTrayIcon(appIcon(false), this);
@@ -63,14 +63,28 @@ Tray::Tray(MainWindow *window, Store *store, Client *client)
     });
     connect(icon, &QSystemTrayIcon::messageClicked, this, [this] {
         showWindow();
-        if (lastNotified)
-            this->window->openChannel(lastNotified, false);
+        if (lastNotified && lastNotifiedBy)
+            emit notificationClicked(lastNotifiedBy, lastNotified);
     });
-    connect(client, &Client::notableMessage, this, &Tray::notify);
-    connect(client, &Client::channelStateChanged, this, &Tray::updateIcon);
-    connect(client, &Client::structureChanged, this, &Tray::updateIcon);
     connect(&Prefs::instance(), &Prefs::changed, this, &Tray::applyPrefs);
     icon->setVisible(pref(Prefs::ShowTrayIcon) && QSystemTrayIcon::isSystemTrayAvailable());
+}
+
+void Tray::addAccount(Store *store, Client *client)
+{
+    accounts << std::pair { store, client };
+    connect(client, &Client::notableMessage, this, [this, store, client](const Message &m) { notify(store, client, m); });
+    connect(client, &Client::channelStateChanged, this, &Tray::updateIcon);
+    connect(client, &Client::structureChanged, this, &Tray::updateIcon);
+}
+
+void Tray::removeAccount(Client *client)
+{
+    accounts.removeIf([client](const auto &a) { return a.second == client; });
+    disconnect(client, nullptr, this, nullptr);
+    if (lastNotifiedBy == client)
+        lastNotifiedBy = nullptr;
+    updateIcon();
 }
 
 void Tray::applyPrefs()
@@ -107,8 +121,9 @@ void Tray::showWindow()
 void Tray::updateIcon()
 {
     int mentions = 0;
-    for (const Channel &c : std::as_const(store->channels))
-        mentions += c.mentions;
+    for (const auto &[store, client] : std::as_const(accounts))
+        for (const Channel &c : std::as_const(store->channels))
+            mentions += c.mentions;
     const bool dot = mentions > 0;
     icon->setToolTip(mentions == 1 ? tr("Teamcord - 1 mention")
                      : dot         ? tr("Teamcord - %1 mentions").arg(mentions)
@@ -118,7 +133,7 @@ void Tray::updateIcon()
     icon->setIcon(appIcon(dot));
 }
 
-void Tray::notify(const Message &m)
+void Tray::notify(Store *store, Client *client, const Message &m)
 {
     const bool background = !window->isActiveWindow() || !window->isVisible() || window->isMinimized();
     const int when = prefInt(Prefs::DesktopNotifications);
@@ -149,6 +164,7 @@ void Tray::notify(const Message &m)
     if (body.isEmpty())
         body = c->isDm() ? tr("New message") : tr("Mentioned you");
     lastNotified = c->id;
+    lastNotifiedBy = client;
     icon->showMessage(title, body, QSystemTrayIcon::Information, 6000);
 }
 

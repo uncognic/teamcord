@@ -18,26 +18,33 @@ class Tray : public QObject
 {
     Q_OBJECT
 public:
-    Tray(MainWindow *window, Store *store, Client *client);
+    explicit Tray(MainWindow *window);
+    // notifications and the mention dot cover every account added
+    void addAccount(Store *store, Client *client);
+    void removeAccount(Client *client);
 
     // closing the window only hides it to the tray
     bool closesToTray() const;
     // the window minimized: hide it to the tray instead, if that's on. true when it did
     bool minimizeToTray();
 
+signals:
+    // a notification was clicked: that account's channel
+    void notificationClicked(Client *client, Snowflake channelId);
+
 private:
     void applyPrefs();
-    void notify(const Message &m);
+    void notify(Store *store, Client *client, const Message &m);
     // the icon, with a red dot while something mentions us
     void updateIcon();
     void showWindow();
 
     MainWindow *window;
-    Store *store;
-    Client *client;
+    QList<std::pair<Store *, Client *>> accounts;
     QSystemTrayIcon *icon;
     QMenu *menu;
-    Snowflake lastNotified = 0; // the channel a click on the popup opens
+    Client *lastNotifiedBy = nullptr; // whose channel a click on the popup opens
+    Snowflake lastNotified = 0;
     bool dotShown = false;
 };
 

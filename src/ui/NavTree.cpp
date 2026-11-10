@@ -66,7 +66,7 @@ int paintBadge(QPainter *p, const QRect &row, int count, bool mention)
 // ---- tree ----
 
 NavTree::NavTree(const Store *store, QWidget *parent)
-    : QTreeWidget(parent), store(store)
+    : QTreeWidget(parent), stores({ store })
 {
     const QVariantMap saved = QSettings().value(QStringLiteral("nav/open")).toMap();
     for (auto it = saved.cbegin(); it != saved.cend(); ++it)
@@ -88,7 +88,7 @@ NavTree::NavTree(const Store *store, QWidget *parent)
     setExpandsOnDoubleClick(true);
     setMouseTracking(true);
     setFrameShape(QFrame::NoFrame);
-    setItemDelegate(new NavDelegate(store, this));
+    setItemDelegate(new NavDelegate(&stores, this));
     if (ImageCache *images = avatars::imageCache())
         connect(images, &ImageCache::loaded, viewport(), qOverload<>(&QWidget::update));
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -98,10 +98,37 @@ NavTree::NavTree(const Store *store, QWidget *parent)
         if (kind == TextChannel || kind == Dm)
             activate(item, false);
         else if (kind == Friends)
-            emit friendsActivated();
-        else if (kind == Server || kind == Folder || kind == Category || kind == Section)
+            emit friendsActivated(accountOf(item));
+        else if (kind == Server || kind == Folder || kind == Category || kind == Section || kind == Account)
             item->setExpanded(!item->isExpanded());
     });
+}
+
+void NavTree::setStores(const QList<const Store *> &list)
+{
+    stores = list;
+    rebuild();
+}
+
+int NavTree::accountOf(const QTreeWidgetItem *item)
+{
+    return item ? item->data(0, AccountRole).toInt() : 0;
+}
+
+const Store *NavTree::storeOf(const QTreeWidgetItem *item) const
+{
+    return stores.value(accountOf(item));
+}
+
+QTreeWidgetItem *NavTree::findChannel(int account, Snowflake channelId, bool voiceToo) const
+{
+    for (QTreeWidgetItemIterator it(const_cast<NavTree *>(this)); *it; ++it) {
+        const int kind = (*it)->data(0, KindRole).toInt();
+        if ((kind == TextChannel || kind == Dm || (voiceToo && kind == VoiceChannel)) && accountOf(*it) == account
+            && (*it)->data(0, IdRole).toULongLong() == channelId)
+            return *it;
+    }
+    return nullptr;
 }
 
 void NavTree::activate(QTreeWidgetItem *item, bool newTab)
@@ -109,10 +136,10 @@ void NavTree::activate(QTreeWidgetItem *item, bool newTab)
     const Snowflake id = item->data(0, IdRole).toULongLong();
     if (item->data(0, SubKindRole).toInt() == int(ChannelKind::Forum)) {
         const QRect r = visualItemRect(item);
-        emit forumActivated(id, QRect(viewport()->mapToGlobal(r.topLeft()), r.size()));
+        emit forumActivated(accountOf(item), id, QRect(viewport()->mapToGlobal(r.topLeft()), r.size()));
         return;
     }
-    emit channelActivated(id, newTab);
+    emit channelActivated(accountOf(item), id, newTab);
 }
 
 void NavTree::mousePressEvent(QMouseEvent *e)
@@ -141,7 +168,7 @@ QList<Snowflake> NavTree::channelsUnder(QTreeWidgetItem *item)
     return ids;
 }
 
-Snowflake NavTree::neighbour(Snowflake from, int step, bool unreadOnly) const
+std::pair<int, Snowflake> NavTree::neighbour(int account, Snowflake from, int step, bool unreadOnly) const
 {
     QList<QTreeWidgetItem *> order;
     for (QTreeWidgetItemIterator it(const_cast<NavTree *>(this)); *it; ++it) {
@@ -150,10 +177,10 @@ Snowflake NavTree::neighbour(Snowflake from, int step, bool unreadOnly) const
             order << *it;
     }
     if (order.isEmpty())
-        return 0;
+        return { -1, 0 };
     qsizetype at = -1;
     for (qsizetype i = 0; i < order.size(); ++i)
-        if (order.at(i)->data(0, IdRole).toULongLong() == from)
+        if (order.at(i)->data(0, IdRole).toULongLong() == from && accountOf(order.at(i)) == account)
             at = i;
     const qsizetype n = order.size();
     for (qsizetype k = 1; k <= n; ++k) {
@@ -162,24 +189,27 @@ Snowflake NavTree::neighbour(Snowflake from, int step, bool unreadOnly) const
         const bool unread = (item->data(0, UnreadRole).toInt() && !item->data(0, MutedRole).toBool())
                             || item->data(0, MentionRole).toInt();
         if (!unreadOnly || unread)
-            return item->data(0, IdRole).toULongLong();
+            return { accountOf(item), item->data(0, IdRole).toULongLong() };
     }
-    return 0;
+    return { -1, 0 };
 }
 
-void NavTree::updateFriends()
+void NavTree::updateFriends(int account)
 {
+    const Store *store = stores.value(account);
+    if (!store)
+        return;
     for (QTreeWidgetItemIterator it(this); *it; ++it)
-        if ((*it)->data(0, KindRole).toInt() == Friends) {
+        if ((*it)->data(0, KindRole).toInt() == Friends && accountOf(*it) == account) {
             (*it)->setData(0, MentionRole, store->incomingRequests());
             return;
         }
 }
 
-QList<Snowflake> NavTree::guildChannels(Snowflake guildId) const
+QList<Snowflake> NavTree::guildChannels(int account, Snowflake guildId) const
 {
     for (QTreeWidgetItemIterator it(const_cast<NavTree *>(this)); *it; ++it)
-        if ((*it)->data(0, KindRole).toInt() == Server && (*it)->data(0, IdRole).toULongLong() == guildId)
+        if ((*it)->data(0, KindRole).toInt() == Server && (*it)->data(0, IdRole).toULongLong() == guildId && accountOf(*it) == account)
             return channelsUnder(*it);
     return {};
 }
@@ -194,31 +224,35 @@ void NavTree::contextMenuEvent(QContextMenuEvent *e)
         return;
     const Snowflake id = item->data(0, IdRole).toULongLong();
     const QList<Snowflake> ids = channelsUnder(item);
+    const int account = accountOf(item);
+    const Store *store = storeOf(item);
+    if (!store)
+        return;
 
     QMenu menu(this);
     if (item->data(0, SubKindRole).toInt() == int(ChannelKind::Forum)) {
         menu.addAction(tr("&Browse Posts"), this, [this, item] { activate(item, false); });
         menu.addSeparator();
     } else if (kind == TextChannel || kind == Dm) {
-        menu.addAction(tr("&Open"), this, [this, id] { emit channelActivated(id, false); });
-        menu.addAction(tr("Open in New &Tab"), this, [this, id] { emit channelActivated(id, true); });
+        menu.addAction(tr("&Open"), this, [this, account, id] { emit channelActivated(account, id, false); });
+        menu.addAction(tr("Open in New &Tab"), this, [this, account, id] { emit channelActivated(account, id, true); });
         menu.addSeparator();
     }
     bool unread = false;
     for (Snowflake cid : ids)
         if (const Channel *c = store->channel(cid); c && (c->hasUnread() || c->mentions))
             unread = true;
-    QAction *read = menu.addAction(tr("Mark as &Read"), this, [this, ids] { emit markReadRequested(ids); });
+    QAction *read = menu.addAction(tr("Mark as &Read"), this, [this, account, ids] { emit markReadRequested(account, ids); });
     read->setEnabled(unread);
     if (item->data(0, SubKindRole).toInt() == int(ChannelKind::Thread)) {
         menu.addSeparator();
-        menu.addAction(tr("&Leave Thread"), this, [this, id] { emit leaveThreadRequested(id); });
+        menu.addAction(tr("&Leave Thread"), this, [this, account, id] { emit leaveThreadRequested(account, id); });
     }
-    if (extendMenu && (kind == Server || kind == TextChannel || kind == Dm)) {
+    if (extendMenu && (kind == Server || kind == TextChannel || kind == Dm || kind == Account)) {
         menu.addSeparator();
-        extendMenu(&menu, kind, id);
+        extendMenu(&menu, account, kind, id);
     }
-    if (kind == Server || kind == Category || kind == Folder) {
+    if (kind == Server || kind == Category || kind == Folder || kind == Account) {
         menu.addSeparator();
         menu.addAction(item->isExpanded() ? tr("&Collapse") : tr("&Expand"), this,
                        [item] { item->setExpanded(!item->isExpanded()); });
@@ -226,7 +260,7 @@ void NavTree::contextMenuEvent(QContextMenuEvent *e)
     menu.exec(e->globalPos());
 }
 
-QTreeWidgetItem *NavTree::addChannel(QTreeWidgetItem *parent, const Channel &c)
+QTreeWidgetItem *NavTree::addChannel(const Store *store, QTreeWidgetItem *parent, const Channel &c)
 {
     auto *item = new QTreeWidgetItem(parent);
     const bool voice = c.kind == ChannelKind::Voice;
@@ -237,11 +271,11 @@ QTreeWidgetItem *NavTree::addChannel(QTreeWidgetItem *parent, const Channel &c)
     item->setData(0, MentionRole, c.mentions);
     item->setData(0, MutedRole, c.muted);
     item->setText(0, c.name);
-    addVoiceUsers(item, c);
+    addVoiceUsers(store, item, c);
     return item;
 }
 
-void NavTree::addVoiceUsers(QTreeWidgetItem *item, const Channel &c)
+void NavTree::addVoiceUsers(const Store *store, QTreeWidgetItem *item, const Channel &c)
 {
     if (!pref(Prefs::ShowVoiceUsers))
         return;
@@ -254,31 +288,41 @@ void NavTree::addVoiceUsers(QTreeWidgetItem *item, const Channel &c)
     }
 }
 
-void NavTree::updateVoice(Snowflake channelId)
+void NavTree::updateVoice(int account, Snowflake channelId)
 {
-    const Channel *c = store->channel(channelId);
+    const Store *store = stores.value(account);
+    const Channel *c = store ? store->channel(channelId) : nullptr;
     if (!c)
         return;
     for (QTreeWidgetItemIterator it(this); *it; ++it) {
         QTreeWidgetItem *item = *it;
-        if (item->data(0, KindRole).toInt() != VoiceChannel || item->data(0, IdRole).toULongLong() != channelId)
+        if (item->data(0, KindRole).toInt() != VoiceChannel || item->data(0, IdRole).toULongLong() != channelId || accountOf(item) != account)
             continue;
         // stays as the user left it, a channel that was empty opens like after a rebuild
         const bool open = item->childCount() ? item->isExpanded() : true;
         qDeleteAll(item->takeChildren());
-        addVoiceUsers(item, *c);
+        addVoiceUsers(store, item, *c);
+        for (int i = 0; i < item->childCount(); ++i)
+            item->child(i)->setData(0, AccountRole, account);
         item->setExpanded(open);
         return;
     }
 }
 
-void NavTree::updatePresence(Snowflake userId)
+void NavTree::updatePresence(int account, Snowflake userId)
 {
-    QTreeWidgetItem *dms = topLevelItem(0);
-    if (!dms || dms->data(0, KindRole).toInt() != Section)
+    const Store *store = stores.value(account);
+    if (!store)
         return;
-    for (int i = 0; i < dms->childCount(); ++i) {
-        QTreeWidgetItem *item = dms->child(i);
+    for (QTreeWidgetItemIterator it(this); *it; ++it) {
+        QTreeWidgetItem *item = *it;
+        if (item->data(0, KindRole).toInt() == Account && accountOf(item) == account) {
+            const User *self = store->user(store->selfId);
+            item->setData(0, PresenceRole, self ? int(self->presence) : -1);
+            continue;
+        }
+        if (item->data(0, KindRole).toInt() != Dm || accountOf(item) != account)
+            continue;
         const Channel *c = store->channel(item->data(0, IdRole).toULongLong());
         if (!c || c->kind != ChannelKind::Dm || c->recipients.isEmpty())
             continue;
@@ -290,7 +334,7 @@ void NavTree::updatePresence(Snowflake userId)
     }
 }
 
-QTreeWidgetItem *NavTree::makeServer(const Guild &g)
+QTreeWidgetItem *NavTree::makeServer(const Store *store, const Guild &g)
 {
     auto *gi = new QTreeWidgetItem;
     gi->setData(0, KindRole, Server);
@@ -324,12 +368,12 @@ QTreeWidgetItem *NavTree::makeServer(const Guild &g)
         if (c->muted && !c->mentions && pref(Prefs::HideMutedChannels))
             continue;
         QTreeWidgetItem *parent = cats.value(c->parentId, gi);
-        QTreeWidgetItem *item = addChannel(parent, *c);
+        QTreeWidgetItem *item = addChannel(store, parent, *c);
         if (!c->muted && c->hasUnread())
             ++unreadChannels;
         mentions += c->mentions;
         for (const Channel *t : threads.value(c->id)) {
-            addChannel(item, *t);
+            addChannel(store, item, *t);
             if (!t->muted && t->hasUnread())
                 ++unreadChannels;
             mentions += t->mentions;
@@ -345,6 +389,14 @@ namespace {
 QString expandKey(const QTreeWidgetItem *item)
 {
     return item->data(0, NavTree::KindRole).toString() + QLatin1Char(':') + item->data(0, NavTree::IdRole).toString();
+}
+
+// every row under item belongs to this account
+void tagAccount(QTreeWidgetItem *item, int account)
+{
+    item->setData(0, NavTree::AccountRole, account);
+    for (int i = 0; i < item->childCount(); ++i)
+        tagAccount(item->child(i), account);
 }
 
 } // namespace
@@ -373,9 +425,55 @@ void NavTree::rebuild()
 
     building = true;
     clear();
+    for (int a = 0; a < stores.size(); ++a) {
+        if (!stores.at(a))
+            continue;
+        if (stores.size() == 1) {
+            buildAccount(a, nullptr);
+            for (int i = 0; i < topLevelItemCount(); ++i)
+                tagAccount(topLevelItem(i), a);
+            continue;
+        }
+        // a row for the account, its name and status, totals of what's under it
+        const Store *store = stores.at(a);
+        auto *head = new QTreeWidgetItem(this);
+        head->setData(0, KindRole, Account);
+        head->setData(0, IdRole, QVariant::fromValue<qulonglong>(store->selfId));
+        const User *self = store->user(store->selfId);
+        head->setText(0, self ? self->shownName() : tr("Not logged in"));
+        head->setData(0, PresenceRole, self && store->selfId ? int(self->presence) : -1);
+        buildAccount(a, head);
+        tagAccount(head, a);
+        int mentions = 0;
+        for (int i = 0; i < head->childCount(); ++i)
+            mentions += head->child(i)->data(0, MentionRole).toInt();
+        head->setData(0, MentionRole, mentions);
+    }
 
+    // as it was, else as the user last left it (also in an earlier run), else open, except
+    // folders, whose point is to tuck servers away
+    for (QTreeWidgetItemIterator it(this); *it; ++it) {
+        if (!(*it)->childCount())
+            continue;
+        const QString key = expandKey(*it);
+        const bool folder = (*it)->data(0, KindRole).toInt() == Folder;
+        (*it)->setExpanded(expanded.value(key, openState.value(key, !folder)));
+    }
+    building = false;
+}
+
+void NavTree::buildAccount(int account, QTreeWidgetItem *under)
+{
+    const Store *store = stores.at(account);
+    const auto add = [this, under](QTreeWidgetItem *item) {
+        if (under)
+            under->addChild(item);
+        else
+            addTopLevelItem(item);
+    };
     // direct messages
-    auto *dms = new QTreeWidgetItem(this);
+    auto *dms = new QTreeWidgetItem;
+    add(dms);
     dms->setData(0, KindRole, Section);
     dms->setText(0, QStringLiteral("Direct Messages"));
     auto *friends = new QTreeWidgetItem(dms);
@@ -406,7 +504,7 @@ void NavTree::rebuild()
             inFolders.insert(id);
     for (Snowflake gid : store->guildOrder)
         if (!inFolders.contains(gid))
-            addTopLevelItem(makeServer(store->guilds.value(gid)));
+            add(makeServer(store, store->guilds.value(gid)));
 
     for (const GuildFolder &f : store->guildFolders) {
         QList<QTreeWidgetItem *> servers;
@@ -415,14 +513,14 @@ void NavTree::rebuild()
             const auto g = store->guilds.constFind(id);
             if (g == store->guilds.constEnd())
                 continue;
-            servers << makeServer(*g);
+            servers << makeServer(store, *g);
             names << g->name;
         }
         if (servers.isEmpty())
             continue;
         // a lone server is only "in a folder" as far as the settings format goes
         if (f.id == 0 && servers.size() == 1) {
-            addTopLevelItem(servers.first());
+            add(servers.first());
             continue;
         }
         auto *fi = new QTreeWidgetItem;
@@ -439,19 +537,8 @@ void NavTree::rebuild()
         fi->setData(0, UnreadRole, unread);
         fi->setData(0, MentionRole, mentions);
         fi->addChildren(servers);
-        addTopLevelItem(fi);
+        add(fi);
     }
-
-    // as it was, else as the user last left it (also in an earlier run), else open, except
-    // folders, whose point is to tuck servers away
-    for (QTreeWidgetItemIterator it(this); *it; ++it) {
-        if (!(*it)->childCount())
-            continue;
-        const QString key = expandKey(*it);
-        const bool folder = (*it)->data(0, KindRole).toInt() == Folder;
-        (*it)->setExpanded(expanded.value(key, openState.value(key, !folder)));
-    }
-    building = false;
 }
 
 void NavTree::updateTotals(QTreeWidgetItem *item)
@@ -481,7 +568,7 @@ void NavTree::updateTotals(QTreeWidgetItem *item)
                 else
                     count(child);
             }
-        } else if (kind == Folder || kind == Section) {
+        } else if (kind == Folder || kind == Section || kind == Account) {
             for (int i = 0; i < item->childCount(); ++i) {
                 if (kind == Folder)
                     unread += item->child(i)->data(0, UnreadRole).toInt();
@@ -495,16 +582,14 @@ void NavTree::updateTotals(QTreeWidgetItem *item)
     }
 }
 
-void NavTree::updateChannel(Snowflake channelId)
+void NavTree::updateChannel(int account, Snowflake channelId)
 {
-    const Channel *c = store->channel(channelId);
+    const Store *store = stores.value(account);
+    const Channel *c = store ? store->channel(channelId) : nullptr;
     if (!c)
         return;
-    for (QTreeWidgetItemIterator it(this); *it; ++it) {
-        QTreeWidgetItem *item = *it;
+    if (QTreeWidgetItem *item = findChannel(account, channelId, true)) {
         const int kind = item->data(0, KindRole).toInt();
-        if ((kind != TextChannel && kind != VoiceChannel && kind != Dm) || item->data(0, IdRole).toULongLong() != channelId)
-            continue;
         item->setData(0, UnreadRole, c->hasUnread() ? 1 : 0);
         item->setData(0, MentionRole, c->mentions);
         item->setData(0, MutedRole, c->muted);
@@ -518,23 +603,16 @@ void NavTree::updateChannel(Snowflake channelId)
                 setCurrentItem(item);
         }
         updateTotals(parent);
-        return;
     }
 }
 
-void NavTree::selectChannel(Snowflake channelId)
+void NavTree::selectChannel(int account, Snowflake channelId)
 {
-    QTreeWidgetItemIterator it(this);
-    while (*it) {
-        const int kind = (*it)->data(0, KindRole).toInt();
-        if ((kind == TextChannel || kind == Dm) && (*it)->data(0, IdRole).toULongLong() == channelId) {
-            setCurrentItem(*it);
-            // before the first show the viewport is tiny and this would scroll everything away
-            if (isVisible())
-                scrollToItem(*it);
-            return;
-        }
-        ++it;
+    if (QTreeWidgetItem *item = findChannel(account, channelId, false)) {
+        setCurrentItem(item);
+        // before the first show the viewport is tiny and this would scroll everything away
+        if (isVisible())
+            scrollToItem(item);
     }
 }
 
@@ -542,9 +620,9 @@ void NavTree::drawRow(QPainter *painter, const QStyleOptionViewItem &option, con
 {
     // section and server rows get a full width bar, branch area included
     const int kind = index.data(KindRole).toInt();
-    if (kind == Section || kind == Server || kind == Folder) {
+    if (kind == Section || kind == Server || kind == Folder || kind == Account) {
         const auto &c = theme::colors();
-        painter->fillRect(option.rect, kind == Section ? c.sectionBg : c.headerBg);
+        painter->fillRect(option.rect, kind == Section ? c.sectionBg : kind == Account ? c.window : c.headerBg);
         painter->setPen(c.border);
         painter->drawLine(option.rect.bottomLeft(), option.rect.bottomRight());
     }
@@ -553,8 +631,8 @@ void NavTree::drawRow(QPainter *painter, const QStyleOptionViewItem &option, con
 
 // ---- delegate ----
 
-NavDelegate::NavDelegate(const Store *store, QObject *parent)
-    : QStyledItemDelegate(parent), store(store)
+NavDelegate::NavDelegate(const QList<const Store *> *stores, QObject *parent)
+    : QStyledItemDelegate(parent), stores(stores)
 {
 }
 
@@ -562,6 +640,8 @@ QSize NavDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &ind
 {
     const int kind = index.data(NavTree::KindRole).toInt();
     const int base = QFontMetrics(theme::uiFont()).height();
+    if (kind == NavTree::Account)
+        return QSize(100, base + 11);
     if (kind == NavTree::Section || kind == NavTree::Server || kind == NavTree::Folder)
         return QSize(100, base + 7);
     if (kind == NavTree::Category)
@@ -580,6 +660,9 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
     const bool muted = index.data(NavTree::MutedRole).toBool();
     const QString text = index.data(Qt::DisplayRole).toString();
     const Snowflake id = index.data(NavTree::IdRole).toULongLong();
+    const Store *store = stores->value(index.data(NavTree::AccountRole).toInt());
+    if (!store)
+        return;
 
     QRect r = option.rect;
     p->save();
@@ -601,6 +684,26 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
     int badgeW = 0;
 
     switch (kind) {
+    case NavTree::Account: {
+        // the account's avatar with its status dot, its name, and its mentions
+        const int s = 18;
+        p->drawPixmap(QRect(x, cy - s / 2, s, s), avatars::user(*store, id, s, p->device()->devicePixelRatio()));
+        const int presence = index.data(NavTree::PresenceRole).toInt();
+        if (presence >= 0) {
+            p->setRenderHint(QPainter::Antialiasing);
+            p->setPen(QPen(c.window, 1.5));
+            p->setBrush(presenceColor(Presence(presence)));
+            p->drawEllipse(QRectF(x + s - 6.5, cy + s / 2 - 6.5, 7, 7));
+            p->setRenderHint(QPainter::Antialiasing, false);
+        }
+        x += s + 6;
+        badgeW = paintBadge(p, r, mentions, true);
+        p->setFont(bold);
+        p->setPen(c.textBright);
+        p->drawText(QRect(x, r.top(), r.right() - x - badgeW, r.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                    QFontMetrics(bold).elidedText(text, Qt::ElideRight, r.right() - x - badgeW));
+        break;
+    }
     case NavTree::Section: {
         p->drawPixmap(x, cy - 7, icons::pixmap(QStringLiteral("chat"), 14, c.text));
         x += 18;
