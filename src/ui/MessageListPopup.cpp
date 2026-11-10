@@ -84,7 +84,7 @@ public:
                     QFontMetrics(bold).elidedText(store->nameIn(guildId, m.authorId), Qt::ElideRight, w - metaW - 8));
 
         // the text, a couple of lines of it
-        QString text = markdown::plainText(m.content, [this, guildId](Snowflake id) { return store->nameIn(guildId, id); });
+        QString text = markdown::plainText(m.content, markdown::names(store, guildId));
         if (text.isEmpty() && !m.stickers.isEmpty())
             text = QStringLiteral("[sticker: %1]").arg(m.stickers.first().name);
         for (const Attachment &a : m.attachments)

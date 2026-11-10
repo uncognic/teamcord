@@ -140,7 +140,7 @@ void Tray::notify(const Message &m)
         title = tr("%1 in %2 (%3)").arg(who, store->channelTitle(c->id), store->guilds.value(c->guildId).name);
     QString body;
     if (pref(Prefs::NotificationText)) {
-        body = markdown::plainText(m.content, [this, c](Snowflake id) { return store->nameIn(c->guildId, id); });
+        body = markdown::plainText(m.content, markdown::names(store, c->guildId));
         if (body.isEmpty() && !m.stickers.isEmpty())
             body = QStringLiteral("[sticker: %1]").arg(m.stickers.first().name);
         if (body.size() > 200)

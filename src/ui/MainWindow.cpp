@@ -297,6 +297,14 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     connect(pane, &ChannelPane::joinThreadRequested, client, [this](Snowflake id) { this->client->setThreadJoined(id, true); });
     connect(nav, &NavTree::leaveThreadRequested, client, [this](Snowflake id) { this->client->setThreadJoined(id, false); });
     connect(pane->messageView(), &MessageView::threadClicked, this, &MainWindow::openThread);
+    connect(pane->messageView(), &MessageView::linkToChannel, this, [this](Snowflake channelId, Snowflake messageId) {
+        if (messageId)
+            openMessage(channelId, messageId);
+        else if (this->store->channel(channelId))
+            openChannel(channelId, false);
+        else
+            openThread(channelId, false); // a thread we haven't seen yet
+    });
     connect(pane->messageView(), &MessageView::imageClicked, this, [this](Snowflake messageId, int index) {
         const Message *m = this->store->message(pane->channelId(), messageId);
         const QList<ViewImage> list = m ? viewImages(*m) : QList<ViewImage>();

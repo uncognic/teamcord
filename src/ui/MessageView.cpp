@@ -418,7 +418,7 @@ QTextDocument *MessageDelegate::bodyDoc(const Message &m, Snowflake guildId, int
 
     const Store *st = model->store();
     const auto &c = theme::colors();
-    QString html = markdown::toHtml(m.content, [st, guildId](Snowflake id) { return st->nameIn(guildId, id); }, revealed.value(m.id));
+    QString html = markdown::toHtml(m.content, markdown::names(st, guildId), revealed.value(m.id));
     if (m.edited)
         html += QStringLiteral(" <span style=\"color:%1;font-size:8pt\">(edited)</span>").arg(c.textMuted.name());
     if (uploading)
@@ -707,7 +707,7 @@ QString MessageDelegate::urlAt(int row, int width, const QPoint &pos) const
         else
             url = anchor(el.desc, el.descPos);
     }
-    return openable(url) ? url : QString();
+    return openable(url) || url.startsWith(QLatin1String("channel:")) ? url : QString();
 }
 
 Snowflake MessageDelegate::authorAt(int row, int width, const QPoint &pos) const
@@ -1827,8 +1827,18 @@ void MessageView::mouseReleaseEvent(QMouseEvent *e)
     };
     if (left && image.second >= 0 && imageNow() == image)
         emit imageClicked(image.first, image.second);
-    else if (left && !url.isEmpty() && urlAt(e->position().toPoint()) == url)
-        QDesktopServices::openUrl(QUrl(url));
+    else if (left && !url.isEmpty() && urlAt(e->position().toPoint()) == url) {
+        // channel mentions and links to discord messages stay in here
+        static const QRegularExpression discordLink(
+            QStringLiteral("^https://(?:(?:ptb|canary)\\.)?discord(?:app)?\\.com/channels/(?:\\d+|@me)/(\\d+)(?:/(\\d+))?/?$"));
+        const auto link = discordLink.match(url);
+        if (url.startsWith(QLatin1String("channel:")))
+            emit linkToChannel(url.mid(8).toULongLong(), 0);
+        else if (link.hasMatch() && model->store()->channel(link.captured(1).toULongLong()))
+            emit linkToChannel(link.captured(1).toULongLong(), link.captured(2).toULongLong());
+        else
+            QDesktopServices::openUrl(QUrl(url));
+    }
     else if (left && reaction.second >= 0 && reactionAt(e->position().toPoint()) == reaction)
         emit reactionClicked(reaction.first, reaction.second);
     else if (const Snowflake thread = std::exchange(pressedThread, 0); thread && threadAt(e->position().toPoint()) == thread)
