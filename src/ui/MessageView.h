@@ -75,6 +75,8 @@ public:
     Snowflake authorAt(int row, int width, const QPoint &pos) const;
     // the message a reply's quote line under pos points at, or 0
     Snowflake replyAt(int row, int width, const QPoint &pos) const;
+    // the name of the sticker under pos, or empty
+    QString stickerAt(int row, int width, const QPoint &pos) const;
     // the hidden spoiler under pos in the message text, or -1
     int spoilerAt(int row, int width, const QPoint &pos) const;
     // show that spoiler from now on
@@ -127,6 +129,7 @@ private:
         QRect bodyRect;
         QTextDocument *body = nullptr;
         QList<QRect> attachments; // an image thumbnail or a file row each
+        QList<QRect> stickers;
         QList<EmbedLayout> embeds;
         QList<QRect> reactions;
         QRect thread; // "thread name, 12 messages" under a message that started one

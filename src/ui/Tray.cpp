@@ -141,6 +141,8 @@ void Tray::notify(const Message &m)
     QString body;
     if (pref(Prefs::NotificationText)) {
         body = markdown::plainText(m.content, [this, c](Snowflake id) { return store->nameIn(c->guildId, id); });
+        if (body.isEmpty() && !m.stickers.isEmpty())
+            body = QStringLiteral("[sticker: %1]").arg(m.stickers.first().name);
         if (body.size() > 200)
             body = body.left(200) + QStringLiteral("...");
     }

@@ -85,6 +85,8 @@ public:
 
         // the text, a couple of lines of it
         QString text = markdown::plainText(m.content, [this, guildId](Snowflake id) { return store->nameIn(guildId, id); });
+        if (text.isEmpty() && !m.stickers.isEmpty())
+            text = QStringLiteral("[sticker: %1]").arg(m.stickers.first().name);
         for (const Attachment &a : m.attachments)
             text += (text.isEmpty() ? QString() : QStringLiteral(" ")) + QStringLiteral("[%1]").arg(a.filename);
         if (text.isEmpty() && !m.embeds.isEmpty())

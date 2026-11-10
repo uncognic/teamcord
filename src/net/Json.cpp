@@ -352,10 +352,17 @@ Message message(const QJsonObject &o, Snowflake selfId)
     for (const QJsonValue &v : o.value(QStringLiteral("reactions")).toArray())
         m.reactions << reaction(v.toObject());
 
-    // stickers render as their name until images are supported
     for (const QJsonValue &v : o.value(QStringLiteral("sticker_items")).toArray()) {
-        const QString name = v.toObject().value(QStringLiteral("name")).toString();
-        m.content += (m.content.isEmpty() ? QString() : QStringLiteral("\n")) + QStringLiteral("*[sticker: %1]*").arg(name);
+        const QJsonObject so = v.toObject();
+        Sticker s;
+        s.id = id(so.value(QStringLiteral("id")));
+        s.name = so.value(QStringLiteral("name")).toString();
+        s.format = so.value(QStringLiteral("format_type")).toInt(1);
+        // lottie ones are vector animations we can't draw, they stay their name
+        if (s.format == 3)
+            m.content += (m.content.isEmpty() ? QString() : QStringLiteral("\n")) + QStringLiteral("*[sticker: %1]*").arg(s.name);
+        else
+            m.stickers << s;
     }
     return m;
 }

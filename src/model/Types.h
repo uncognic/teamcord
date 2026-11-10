@@ -169,6 +169,12 @@ struct OutgoingFile {
     qint64 size = 0;
 };
 
+struct Sticker {
+    Snowflake id = 0;
+    QString name;
+    int format = 1; // 1 png, 2 apng, 3 lottie, 4 gif
+};
+
 struct Message {
     Snowflake id = 0;
     Snowflake channelId = 0;
@@ -188,6 +194,7 @@ struct Message {
     QList<Embed> embeds;
     QList<Attachment> attachments;
     QList<Reaction> reactions;
+    QList<Sticker> stickers; // the ones we can draw, lottie ones are in the text as their name
     // a thread started from this message, or the one a "started a thread" message points at
     Snowflake threadId = 0;
     QString threadName;

@@ -45,6 +45,7 @@ constexpr int EmbedPad = 5;
 constexpr int GroupMinutes = 7; // runs break after this long
 constexpr int LoadMoreSpace = 28; // above the oldest message while there's more history
 constexpr int ReactionEmoji = 16;
+constexpr int StickerSize = 160;
 constexpr int CachedDocs = 150; // a couple of tall screens' worth
 constexpr int ImageMaxW = 400;
 constexpr int ImageMaxH = 300;
@@ -470,6 +471,14 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
         }
     }
 
+    for (int i = 0; i < m.stickers.size(); ++i) {
+        // the picture, or with images off a row with its name
+        y += 3;
+        const int h = pref(Prefs::ShowImages) ? qMin(StickerSize, textW) : fm.height() + 8;
+        L.stickers << QRect(textX, y, pref(Prefs::ShowImages) ? h : qMin(EmbedMax, textW), h);
+        y += h;
+    }
+
     for (int i = 0; i < m.embeds.size() && pref(Prefs::ShowEmbeds); ++i) {
         const Embed &e = m.embeds.at(i);
         const int ew = qMin(EmbedMax, textW);
@@ -693,6 +702,15 @@ QString MessageDelegate::textOf(int row, int width, int from, int to) const
         out.remove(status);
     }
     return out;
+}
+
+QString MessageDelegate::stickerAt(int row, int width, const QPoint &pos) const
+{
+    const Layout L = layoutFor(row, width, false);
+    for (int i = 0; i < L.stickers.size(); ++i)
+        if (L.stickers.at(i).contains(pos))
+            return model->at(row).stickers.value(i).name;
+    return {};
 }
 
 int MessageDelegate::spoilerAt(int row, int width, const QPoint &pos) const
@@ -951,6 +969,36 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
         p->setFont(font);
         p->setPen(c.link);
         p->drawText(inner, Qt::AlignLeft | Qt::AlignVCenter, fm.elidedText(a.filename, Qt::ElideMiddle, nameW));
+    }
+
+    for (int i = 0; i < L.stickers.size(); ++i) {
+        const Sticker &s = m.stickers.at(i);
+        const QRect sr = L.stickers.at(i).translated(o);
+        QPixmap pm;
+        if (pref(Prefs::ShowImages)) {
+            // the cdn makes them 160 or 320, gifs move like animated emoji do
+            const int px = dpr > 1 ? 320 : 160;
+            const bool gif = s.format == 4;
+            const QString url = QStringLiteral("https://media.discordapp.net/stickers/%1.%2?size=%3").arg(s.id).arg(gif ? "gif" : "png").arg(px);
+            if (gif && Animations::enabled())
+                pm = Animations::instance().frame(url, sr.width(), dpr);
+            if (pm.isNull())
+                if (ImageCache *images = avatars::imageCache())
+                    pm = images->get(url, sr.size(), dpr);
+        }
+        if (!pm.isNull()) {
+            // keep its shape inside the square
+            const QSize fit = pm.deviceIndependentSize().toSize().scaled(sr.size(), Qt::KeepAspectRatio);
+            p->drawPixmap(QRect(sr.topLeft() + QPoint((sr.width() - fit.width()) / 2, (sr.height() - fit.height()) / 2), fit), pm);
+            continue;
+        }
+        p->fillRect(sr, c.embedBg);
+        p->setPen(c.border);
+        p->drawRect(sr.adjusted(0, 0, -1, -1));
+        p->setFont(theme::smallFont());
+        p->setPen(c.textDim);
+        p->drawText(sr.adjusted(6, 0, -6, 0), pref(Prefs::ShowImages) ? Qt::AlignCenter | Qt::TextWordWrap : Qt::AlignLeft | Qt::AlignVCenter,
+                    tr("Sticker: %1").arg(s.name));
     }
 
     for (int i = 0; i < L.embeds.size(); ++i) {
@@ -1371,6 +1419,8 @@ void MessageView::mouseMoveEvent(QMouseEvent *e)
         tip = tr("Spoiler, click to show");
     if (const QModelIndex index = indexAt(pos); index.isValid()) {
         const QRect r = visualRect(index);
+        if (const QString sticker = delegate->stickerAt(index.row(), r.width(), pos - r.topLeft()); !sticker.isEmpty())
+            tip = tr("Sticker: %1").arg(sticker);
         if (delegate->blockedAt(index.row(), r.width(), pos - r.topLeft())) {
             tip = tr("From someone you blocked, click to show");
             spoiler = true;
