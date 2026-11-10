@@ -1,20 +1,50 @@
 # Teamcord
 
 A small, native Discord client with a traditional desktop UI: menus, toolbars, tabs, a channel tree,
-dense text-first chat. Qt 6 Widgets and C++20, no web views.
+dense text-first chat. Qt 6 Widgets and C++20, no web views, light on memory.
 
-Status: early. The UI is in place, the Discord connection is not written yet.
+## What it does
 
-## Building (Windows)
+- Servers, folders, channels, threads and forum posts in one tree, DMs and group DMs, a friends list
+- Tabs with back and forward, a quick switcher (Ctrl+K), an unread inbox, keyboard navigation for all of it
+- Chat with replies, edits, reactions, custom and animated emoji, stickers, spoilers, embeds, image and file
+  attachments, uploads, text selection, and blocked people's messages folded away
+- Search, pinned messages, recent mentions, jumping to any message
+- Member lists, user cards, statuses with idle detection
+- Muting, notification levels, invites, leaving servers
+- Tray icon, desktop notifications, taskbar flashing
+- A long Preferences dialog (Tools > Preferences) for how all of it looks and behaves
 
-Needs Visual Studio 2026 (MSVC) and Qt 6.5+ (msvc kit).
+Voice isn't supported.
+
+Teamcord logs in with your own account. Discord doesn't allow third-party clients, so using one is at your
+own risk.
+
+## Building
+
+Needs CMake 3.21+, a C++20 compiler and Qt 6.5+ with the Svg and WebSockets modules. QtKeychain and
+curl-impersonate are fetched by CMake.
+
+Windows (Visual Studio 2026, Qt msvc kit):
 
 ```sh
-cmake -S . -B build -G "Visual Studio 18 2026" -A x64 -DCMAKE_PREFIX_PATH=C:/Qt/6.11.2/msvc2022_64
-cmake --build build --config Debug
+cmake -S . -B build -G "Visual Studio 18 2026" -A x64 -DCMAKE_PREFIX_PATH=C:/Qt/6.12.0/msvc2022_64
+cmake --build build --config Release
 ```
 
-The build runs `windeployqt` afterwards, so `build/Debug/teamcord.exe` runs as is.
+The build runs `windeployqt` afterwards, so `build/Release/teamcord.exe` runs as is.
+
+Linux (x86_64 or arm64), with your distribution's Qt 6 and libsecret development packages:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+## Logging in
+
+Teamcord asks for a token on first start and keeps it in the system's credential store (Credential
+Manager on Windows, the Secret Service on Linux). Setting `TEAMCORD_TOKEN` uses that instead.
 
 ## Dev flags
 
@@ -24,4 +54,5 @@ The build runs `windeployqt` afterwards, so `build/Debug/teamcord.exe` runs as i
 
 ## License
 
-GPL-3.0. See `LICENSE`.
+GPL-3.0, see `LICENSE`. The libraries and data it ships with are listed, with their licenses, under
+Help > Third-Party Licenses and in `resources/licenses`.
