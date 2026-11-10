@@ -55,6 +55,9 @@ QVariant Prefs::defaultValue(Key k)
     case OpenImagesInViewer: return true;
     case AnimateEmoji: return 1;
     case HideBlocked: return true;
+    case KeepDeleted: return true;
+    case KeepEdits: return true;
+    case SaveMessageLog: return true;
     case ChatFontFamily: return QString();
     case ChatFontSize: return 9;
     case UiFontSize: return 9;

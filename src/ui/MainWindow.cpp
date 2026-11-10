@@ -19,6 +19,7 @@
 #include "ui/FriendsDialog.h"
 #include "ui/ImageViewer.h"
 #include "ui/Licenses.h"
+#include "ui/MessageLogDialog.h"
 #include "ui/Tray.h"
 #include "ui/UserCard.h"
 #include "ui/ThreadBrowser.h"
@@ -487,6 +488,19 @@ void MainWindow::showFriends()
     friends->activateWindow();
 }
 
+void MainWindow::showMessageLog()
+{
+    if (!messageLog) {
+        auto *dialog = new MessageLogDialog(store, client, this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        connect(dialog, &MessageLogDialog::messageWanted, this, &MainWindow::openMessage);
+        messageLog = dialog;
+    }
+    messageLog->show();
+    messageLog->raise();
+    messageLog->activateWindow();
+}
+
 void MainWindow::showShortcuts()
 {
     // straight from the menus and the toolbar, so it can't fall out of date
@@ -711,6 +725,7 @@ void MainWindow::setupMenus()
                      &MainWindow::showPreferences);
     tools->addAction(icons::get(QStringLiteral("users")), tr("&Friends..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F), this,
                      &MainWindow::showFriends);
+    tools->addAction(tr("&Message Log..."), this, &MainWindow::showMessageLog);
     tools->addAction(tr("&Voice Settings... (voice isn't supported yet)"))->setEnabled(false);
 
     QMenu *help = mb->addMenu(tr("&Help"));

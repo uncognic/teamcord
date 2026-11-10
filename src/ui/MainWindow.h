@@ -40,6 +40,8 @@ public:
     void showShortcuts();
     // friends, requests and blocks in one window
     void showFriends();
+    // what others deleted and edited, from the file
+    void showMessageLog();
     // the dm with someone, opened (and made if it has to be)
     void messageUser(Snowflake userId);
     // really quit, also when closing only hides to the tray
@@ -107,6 +109,7 @@ private:
     void updateNavigation();
     QPointer<QDialog> preferences;
     QPointer<QDialog> friends;
+    QPointer<QDialog> messageLog;
     QAction *channelListAct = nullptr;
     QAction *memberListAct = nullptr;
     QAction *loginAct = nullptr;

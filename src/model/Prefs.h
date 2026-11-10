@@ -46,6 +46,9 @@ public:
         OpenImagesInViewer, // pictures open in our own window, else the browser
         AnimateEmoji,       // 0 never, 1 while the window is active, 2 always
         HideBlocked,        // blocked people's messages fold into "n blocked messages"
+        KeepDeleted,        // others' deleted messages stay, marked, until teamcord closes
+        KeepEdits,          // and what their edited ones said before
+        SaveMessageLog,     // both also go to the permanent log on disk
         // style
         ChatFontFamily,     // empty for the interface font
         ChatFontSize,       // points, view > zoom moves it

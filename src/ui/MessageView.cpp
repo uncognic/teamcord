@@ -421,15 +421,22 @@ QTextDocument *MessageDelegate::bodyDoc(const Message &m, Snowflake guildId, int
     QString html = markdown::toHtml(m.content, markdown::names(st, guildId), revealed.value(m.id));
     if (m.edited)
         html += QStringLiteral(" <span style=\"color:%1;font-size:8pt\">(edited)</span>").arg(c.textMuted.name());
+    if (m.deleted)
+        html += QStringLiteral(" <span style=\"color:%1;font-size:8pt\">(deleted)</span>").arg(c.dnd.name());
+    // what it said before each edit, oldest first, greyed out above what it says now
+    QString earlier;
+    for (const auto &[when, text] : m.previous)
+        earlier += QStringLiteral("<span style=\"color:%1\">%2</span> <span style=\"color:%1;font-size:7pt\">(before %3)</span><br>")
+                       .arg(c.textMuted.name(), markdown::toHtml(text, markdown::names(st, guildId)), timeText(when));
     if (uploading)
         html += QStringLiteral(" <span style=\"color:%1;font-size:8pt\">(uploading...)</span>").arg(c.textMuted.name());
     if (!m.sendError.isEmpty())
         html += QStringLiteral(" <span style=\"color:%1;font-size:8pt\">(not sent: %2)</span>")
                     .arg(c.dnd.name(), m.sendError.toHtmlEscaped());
 
-    // not confirmed yet: greyed out, refused: red
-    const QColor color = m.pending ? c.textMuted : !m.sendError.isEmpty() ? c.dnd : c.text;
-    QTextDocument *doc = makeDoc(QStringLiteral("<span style=\"color:%1\">%2</span>").arg(color.name(), html),
+    // not confirmed yet: greyed out, refused or deleted: red
+    const QColor color = m.pending ? c.textMuted : !m.sendError.isEmpty() ? c.dnd : m.deleted ? c.dnd.lighter(120) : c.text;
+    QTextDocument *doc = makeDoc(earlier + QStringLiteral("<span style=\"color:%1\">%2</span>").arg(color.name(), html),
                                  theme::chatFont(), width);
     docs.insert(m.id, doc);
     return doc;
@@ -1008,6 +1015,10 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
     if (m.id == highlighted) {
         p->fillRect(msgRect, c.highlight.darker(260));
         p->fillRect(QRect(msgRect.left(), msgRect.top(), 2, msgRect.height()), c.link);
+    } else if (m.deleted) {
+        // a red wash and bar, like a mention's but for what's gone
+        p->fillRect(msgRect, QColor(c.dnd.red(), c.dnd.green(), c.dnd.blue(), 28));
+        p->fillRect(QRect(msgRect.left(), msgRect.top(), 2, msgRect.height()), c.dnd.darker(130));
     } else if (mentionsMe) {
         p->fillRect(msgRect, c.mentionRowBg);
         p->fillRect(QRect(msgRect.left(), msgRect.top(), 2, msgRect.height()), c.mentionBar);

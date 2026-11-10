@@ -641,7 +641,7 @@ void Client::deleteMessage(Snowflake channelId, Snowflake messageId)
 void Client::toggleReaction(Snowflake channelId, Snowflake messageId, int index)
 {
     const Message *m = store->message(channelId, messageId);
-    if (!m || index < 0 || index >= m->reactions.size())
+    if (!m || m->deleted || index < 0 || index >= m->reactions.size())
         return;
     const Reaction r = m->reactions.at(index);
     setReaction(channelId, messageId, r, !r.me);
@@ -950,23 +950,97 @@ void Client::handleMessageUpdate(const QJsonObject &d)
         return;
     storeUser(d.value(str("author")).toObject());
     storeMessageThread(d);
+    if (m->deleted)
+        return; // what it said when it went is what the log keeps
+    const QString before = m->content;
     json::applyMessageUpdate(*m, d, store->selfId);
+    // someone else changed what it says: the log keeps the old text
+    if (m->authorId != store->selfId && m->content != before && !before.isEmpty())
+        logToFile(*m, false, before);
+    if (pref(Prefs::KeepEdits) && m->authorId != store->selfId && m->content != before && !before.isEmpty()) {
+        m->previous << std::pair { QDateTime::currentDateTimeUtc(), before };
+        store->editLog.insert(m->id, m->previous);
+    }
     if (const Channel *ch = store->channel(m->channelId))
         m->mentionsMe = mentionsUs(*m, ch->guildId);
     emit messageChanged(channelId, id);
 }
 
-void Client::handleMessageDelete(Snowflake channelId, Snowflake messageId)
+void Client::handleMessageDelete(Snowflake channelId, Snowflake messageId, bool fromDiscord)
 {
     auto list = store->messages.find(channelId);
     if (list == store->messages.end())
         return;
     for (qsizetype i = 0; i < list->size(); ++i) {
-        if (list->at(i).id == messageId) {
-            list->removeAt(i);
-            emit messageRemoved(channelId, messageId);
+        Message &m = (*list)[i];
+        if (m.id != messageId)
+            continue;
+        if (fromDiscord && m.authorId != store->selfId && !m.pending && !m.deleted)
+            logToFile(m, true, {});
+        // someone else took it back: the log keeps it, marked, for this run
+        if (fromDiscord && pref(Prefs::KeepDeleted) && m.authorId != store->selfId && !m.pending && !m.deleted) {
+            m.deleted = true;
+            store->deletedLog[channelId].insert(messageId, m);
+            emit messageChanged(channelId, messageId);
             return;
         }
+        list->removeAt(i);
+        emit messageRemoved(channelId, messageId);
+        return;
+    }
+}
+
+void Client::logToFile(const Message &m, bool deleted, const QString &before)
+{
+    if (!pref(Prefs::SaveMessageLog))
+        return;
+    const Channel *c = store->channel(m.channelId);
+    messagelog::Entry e;
+    e.when = QDateTime::currentDateTimeUtc();
+    e.deleted = deleted;
+    e.channelId = m.channelId;
+    e.messageId = m.id;
+    e.authorId = m.authorId;
+    e.guildId = c ? c->guildId : 0;
+    e.guild = e.guildId ? store->guilds.value(e.guildId).name : QString();
+    e.channel = store->channelTitle(m.channelId);
+    e.author = store->nameIn(e.guildId, m.authorId);
+    e.content = m.content;
+    e.before = before;
+    for (const Attachment &a : m.attachments)
+        e.attachments << a.url;
+    messagelog::append(store->selfId, e);
+    emit messageLogged(e);
+}
+
+void Client::forgetDeleted(Snowflake channelId, Snowflake messageId)
+{
+    if (auto log = store->deletedLog.find(channelId); log != store->deletedLog.end())
+        log->remove(messageId);
+    handleMessageDelete(channelId, messageId);
+}
+
+void Client::restoreLog(Snowflake channelId)
+{
+    QList<Message> &list = store->messages[channelId];
+    for (Message &m : list)
+        if (const auto it = store->editLog.constFind(m.id); it != store->editLog.constEnd())
+            m.previous = *it;
+    const auto log = store->deletedLog.constFind(channelId);
+    if (log == store->deletedLog.constEnd() || log->isEmpty() || list.isEmpty())
+        return;
+    // the ones that belong in the stretch the list covers, up to the newest if it reaches the present
+    const Snowflake first = list.first().id;
+    const Snowflake last = store->detached.contains(channelId) ? list.last().id : std::numeric_limits<Snowflake>::max();
+    for (auto it = log->constBegin(); it != log->constEnd(); ++it) {
+        if (it.key() < first || it.key() > last)
+            continue;
+        qsizetype at = list.size();
+        while (at > 0 && (list.at(at - 1).pending || list.at(at - 1).id > it.key()))
+            --at;
+        if (at > 0 && list.at(at - 1).id == it.key())
+            continue;
+        list.insert(at, it.value());
     }
 }
 
@@ -1006,6 +1080,7 @@ void Client::fetchHistory(Snowflake channelId)
         list = page;
         store->historyLoaded.insert(channelId);
         store->detached.remove(channelId);
+        restoreLog(channelId);
         emit historyLoaded(channelId);
 
         if (const Channel *c = store->channel(channelId); c && c->guildId)
@@ -1079,6 +1154,7 @@ void Client::loadOlder(Snowflake channelId)
         const Snowflake oldest = list.isEmpty() ? before : qMin(before, list.first().id);
         page.removeIf([oldest](const Message &m) { return m.id >= oldest; });
         list = page + list;
+        restoreLog(channelId);
         emit olderLoaded(channelId);
 
         if (const Channel *c = store->channel(channelId); c && c->guildId)
@@ -1353,6 +1429,7 @@ void Client::jumpTo(Snowflake channelId, Snowflake messageId)
                      store->detached.remove(channelId);
                  else
                      store->detached.insert(channelId);
+                 restoreLog(channelId);
                  emit historyLoaded(channelId);
                  emit jumped(channelId, messageId);
                  if (c && c->guildId)
@@ -1933,11 +2010,11 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
     } else if (type.startsWith(QLatin1String("MESSAGE_REACTION_"))) {
         handleReaction(type, d);
     } else if (type == QLatin1String("MESSAGE_DELETE")) {
-        handleMessageDelete(json::id(d.value(str("channel_id"))), json::id(d.value(str("id"))));
+        handleMessageDelete(json::id(d.value(str("channel_id"))), json::id(d.value(str("id"))), true);
     } else if (type == QLatin1String("MESSAGE_DELETE_BULK")) {
         const Snowflake channelId = json::id(d.value(str("channel_id")));
         for (const QJsonValue &v : d.value(str("ids")).toArray())
-            handleMessageDelete(channelId, json::id(v));
+            handleMessageDelete(channelId, json::id(v), true);
     } else if (type == QLatin1String("TYPING_START")) {
         handleTypingStart(d);
     } else if (type == QLatin1String("MESSAGE_ACK")) {
@@ -2010,6 +2087,11 @@ void Client::handleReady(const QJsonObject &d)
     const QJsonObject self = d.value(str("user")).toObject();
     storeUser(self);
     store->selfId = json::id(self.value(str("id")));
+    if (store->logOwner != store->selfId) {
+        store->deletedLog.clear();
+        store->editLog.clear();
+        store->logOwner = store->selfId;
+    }
     store->selfPremium = self.value(str("premium_type")).toInt() > 0;
     store->users[store->selfId].presence = Presence::Online;
 

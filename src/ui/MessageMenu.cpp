@@ -55,6 +55,14 @@ void show(Client *client, const Store *store, ChannelPane *pane, Snowflake messa
         copySel->setShortcut(QKeySequence::Copy);
         menu.addSeparator();
     }
+    if (m.deleted) {
+        menu.addAction(tr("Copy Text"), [text = m.content] { copy(text); })->setEnabled(!m.content.isEmpty());
+        menu.addAction(tr("Copy Message ID"), [=] { copy(QString::number(messageId)); });
+        menu.addSeparator();
+        menu.addAction(tr("Remove from Log"), [=] { client->forgetDeleted(channelId, messageId); });
+        menu.exec(globalPos);
+        return;
+    }
     if (failed) {
         menu.addAction(tr("Resend"), [=] { client->resendMessage(channelId, messageId); });
         menu.addAction(tr("Remove"), [=] { client->deleteMessage(channelId, messageId); });

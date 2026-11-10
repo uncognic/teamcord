@@ -226,6 +226,9 @@ struct Message {
     QList<Attachment> attachments;
     QList<Reaction> reactions;
     QList<Sticker> stickers; // the ones we can draw, lottie ones are in the text as their name
+    // the message log, this run only: deleted on discord but kept here, and what it said before edits
+    bool deleted = false;
+    QList<std::pair<QDateTime, QString>> previous; // oldest first, with when it was replaced
     // a thread started from this message, or the one a "started a thread" message points at
     Snowflake threadId = 0;
     QString threadName;

@@ -3,6 +3,7 @@
 #include "model/Types.h"
 
 #include <QHash>
+#include <QMap>
 #include <QObject>
 #include <QSet>
 
@@ -48,6 +49,12 @@ public:
     QHash<Snowflake, QList<MemberListRow>> memberLists;  // per guild, the list for the viewed channel
     QHash<Snowflake, QHash<Snowflake, qint64>> typing;   // channel -> user -> expiry (ms since epoch)
     QHash<Snowflake, Relationship> relationships;        // friends, requests and blocks, per user
+
+    // the message log: kept for as long as teamcord runs, never written anywhere, and not cleared by
+    // a reconnect (clear() leaves it), only when another account logs in
+    QHash<Snowflake, QMap<Snowflake, Message>> deletedLog;                // channel -> id -> the message
+    QHash<Snowflake, QList<std::pair<QDateTime, QString>>> editLog;       // message id -> earlier versions
+    Snowflake logOwner = 0;
 
     // friend requests waiting for us to answer
     int incomingRequests() const;

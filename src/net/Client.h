@@ -1,5 +1,6 @@
 #pragma once
 
+#include "model/MessageLog.h"
 #include "model/Store.h"
 #include "net/Gateway.h"
 #include "net/Rest.h"
@@ -119,6 +120,8 @@ public:
     // whether a message in this server mentions us: by name, by a role we have, or @everyone,
     // minus what our settings for the server leave out
     bool mentionsUs(const Message &m, Snowflake guildId) const;
+    // a logged deleted message goes for good
+    void forgetDeleted(Snowflake channelId, Snowflake messageId);
     // moderated forum tags, archiving and locking other people's threads
     bool canManageThreads(Snowflake channelId) const;
     // join or leave a thread: it shows in the tree or stops showing
@@ -153,6 +156,8 @@ signals:
     void presenceChanged(Snowflake userId);
     // store->relationships changed: a friend, request or block came or went
     void relationshipsChanged();
+    // someone else's message was deleted or edited and went into the message log
+    void messageLogged(const tc::messagelog::Entry &entry);
     // who's sitting in this voice channel changed
     void voiceChanged(Snowflake channelId);
     // live changes to a channel's messages, only for channels whose history is loaded
@@ -177,6 +182,10 @@ private:
     void onDispatch(const QString &type, const QJsonObject &d);
     QSet<Snowflake> heldUnread; // marked unread by hand, looking at them doesn't read them
     void storeRelationship(const QJsonObject &r);
+    // the logged deleted messages and edit histories back into a list that was just refilled
+    void restoreLog(Snowflake channelId);
+    // into the file, when the preference says so. before is the text an edit replaced
+    void logToFile(const Message &m, bool deleted, const QString &before);
     void handleReady(const QJsonObject &d);
 
     void storeUser(const QJsonObject &u);
@@ -244,7 +253,8 @@ private:
     void setReaction(Snowflake channelId, Snowflake messageId, const Reaction &emoji, bool add);
     void readGuildEmojis(Guild &guild, const QJsonArray &emojis);
     void handleReaction(const QString &type, const QJsonObject &d);
-    void handleMessageDelete(Snowflake channelId, Snowflake messageId);
+    // fromDiscord: deleted there, so the log may keep it. else it was only ever here (a failed send)
+    void handleMessageDelete(Snowflake channelId, Snowflake messageId, bool fromDiscord = false);
     // whether we keep this channel's messages in memory
     bool tracksMessages(Snowflake channelId) const;
     void sendAck(Snowflake channelId);

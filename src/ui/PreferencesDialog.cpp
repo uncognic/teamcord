@@ -220,6 +220,14 @@ void PreferencesDialog::buildPages()
     check(chat, reading, Prefs::HideBlocked, tr("Fold away messages from people I blocked"),
           tr("They show as a line saying how many, click it to read them"));
 
+    QGroupBox *log = addGroup(chat, 0, tr("Deleted and Edited Messages"));
+    check(chat, log, Prefs::KeepDeleted, tr("Show messages others delete, in red"),
+          tr("They stay where they were, marked deleted, until Teamcord closes"));
+    check(chat, log, Prefs::KeepEdits, tr("Show what edited messages said before"),
+          tr("Earlier versions in grey above the current one, until Teamcord closes"));
+    check(chat, log, Prefs::SaveMessageLog, tr("Also save them to the message log"),
+          tr("A file kept between runs, see Tools > Message Log"));
+
     QGroupBox *away = addGroup(chat, 1, tr("Idle"));
     check(chat, away, Prefs::IdleDetection, tr("Show me as idle when I'm away"),
           tr("Only while your status is Online. Do Not Disturb and Invisible stay as they are"));
