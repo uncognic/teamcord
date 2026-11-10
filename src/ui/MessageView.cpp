@@ -1765,6 +1765,11 @@ void MessageView::keyPressEvent(QKeyEvent *e)
 void MessageView::mousePressEvent(QMouseEvent *e)
 {
     const bool left = e->button() == Qt::LeftButton;
+    if (left && (e->modifiers() & Qt::AltModifier)) {
+        if (const QModelIndex index = indexAt(e->position().toPoint()); index.isValid())
+            emit markUnreadRequested(model->at(index.row()).id);
+        return;
+    }
     if (left) {
         // shift extends what's selected to here
         if ((e->modifiers() & Qt::ShiftModifier) && selAnchor.id) {

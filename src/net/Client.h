@@ -38,7 +38,11 @@ public:
     // the channel on screen. fetches its recent history the first time, marks it read
     void openChannel(Snowflake channelId);
     // read up to the newest message, here and on discord
-    void markRead(Snowflake channelId);
+    void markRead(Snowflake channelId, bool byHand = true);
+    // this message and the ones after it are unread again, here and on discord. while we look at
+    // the channel it stays that way, until we leave it or mark it read by hand. gives the new
+    // last read message, for the "new" line
+    Snowflake markUnread(Snowflake channelId, Snowflake messageId);
     // mute a server (channelId 0), a channel, or a dm (guildId 0). seconds: 0 unmutes, -1 until turned back on
     void setMuted(Snowflake guildId, Snowflake channelId, int seconds);
     // 0 all messages, 1 only mentions, 2 nothing
@@ -171,6 +175,7 @@ signals:
 
 private:
     void onDispatch(const QString &type, const QJsonObject &d);
+    QSet<Snowflake> heldUnread; // marked unread by hand, looking at them doesn't read them
     void storeRelationship(const QJsonObject &r);
     void handleReady(const QJsonObject &d);
 

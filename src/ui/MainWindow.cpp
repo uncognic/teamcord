@@ -297,6 +297,10 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     connect(pane, &ChannelPane::joinThreadRequested, client, [this](Snowflake id) { this->client->setThreadJoined(id, true); });
     connect(nav, &NavTree::leaveThreadRequested, client, [this](Snowflake id) { this->client->setThreadJoined(id, false); });
     connect(pane->messageView(), &MessageView::threadClicked, this, &MainWindow::openThread);
+    connect(pane->messageView(), &MessageView::markUnreadRequested, this, [this](Snowflake messageId) {
+        if (const Snowflake readUpTo = this->client->markUnread(pane->channelId(), messageId))
+            pane->messageView()->setUnreadMarker(readUpTo);
+    });
     connect(pane->messageView(), &MessageView::linkToChannel, this, [this](Snowflake channelId, Snowflake messageId) {
         if (messageId)
             openMessage(channelId, messageId);

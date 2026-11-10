@@ -219,23 +219,29 @@ void Client::logout()
 
 void Client::openChannel(Snowflake channelId)
 {
+    // leaving a channel marked unread ends that, coming back reads it as usual
+    if (active != channelId)
+        heldUnread.remove(active);
     active = channelId;
     if (store->channel(channelId) && !store->historyLoaded.contains(channelId))
         fetchHistory(channelId);
     subscribeMembers(channelId);
     if (windowActive && pref(Prefs::MarkReadOnView))
-        markRead(channelId);
+        markRead(channelId, false);
 }
 
 void Client::setWindowActive(bool a)
 {
     windowActive = a;
     if (a && active && pref(Prefs::MarkReadOnView))
-        markRead(active);
+        markRead(active, false);
 }
 
-void Client::markRead(Snowflake channelId)
+void Client::markRead(Snowflake channelId, bool byHand)
 {
+    if (!byHand && heldUnread.contains(channelId))
+        return;
+    heldUnread.remove(channelId);
     auto c = store->channels.find(channelId);
     if (c == store->channels.end() || (!c->hasUnread() && !c->mentions && !c->unread))
         return;
@@ -307,6 +313,40 @@ void Client::sendBulkAcks()
                           sendBulkAcks();
                   });
               });
+}
+
+Snowflake Client::markUnread(Snowflake channelId, Snowflake messageId)
+{
+    auto c = store->channels.find(channelId);
+    if (c == store->channels.end() || !messageId)
+        return 0;
+    // read up to the one before it. what's after counts again, ours aside
+    Snowflake before = messageId - 1;
+    int unread = 0;
+    int mentions = 0;
+    for (const Message &m : store->messages.value(channelId)) {
+        if (m.id < messageId) {
+            before = m.id;
+            continue;
+        }
+        if (m.pending || m.authorId == store->selfId)
+            continue;
+        ++unread;
+        mentions += m.mentionsMe;
+    }
+    c->lastReadId = before;
+    c->unread = unread;
+    c->mentions = c->muted ? 0 : mentions;
+    heldUnread.insert(channelId);
+    emit channelStateChanged(channelId);
+    lastAck.insert(channelId, QDateTime::currentMSecsSinceEpoch());
+    const quint64 mine = attempt;
+    rest.post(QStringLiteral("/channels/%1/messages/%2/ack").arg(channelId).arg(before),
+              json::object({ { "manual", true }, { "mention_count", mentions } }).text, [this, mine](const RestReply &r) {
+                  if (attempt == mine && !r.ok())
+                      emit requestFailed(tr("Couldn't mark as unread: %1").arg(r.error));
+              });
+    return before;
 }
 
 void Client::sendAck(Snowflake channelId)
@@ -855,7 +895,8 @@ void Client::handleMessageCreate(const QJsonObject &d)
     c->lastMessageId = qMax(c->lastMessageId, m.id);
     // with marking read on view off, what comes in on screen stays unread until esc
     // and looking at an older stretch, new ones aren't on screen either
-    const bool watching = channelId == active && windowActive && pref(Prefs::MarkReadOnView) && !store->detached.contains(channelId);
+    const bool watching = channelId == active && windowActive && pref(Prefs::MarkReadOnView) && !store->detached.contains(channelId)
+                          && !heldUnread.contains(channelId);
     if (m.authorId == store->selfId) {
         // discord counts our own messages as read
         c->lastReadId = c->lastMessageId;
@@ -870,7 +911,7 @@ void Client::handleMessageCreate(const QJsonObject &d)
     }
     emit channelStateChanged(channelId);
     if (watching && m.authorId != store->selfId)
-        markRead(channelId);
+        markRead(channelId, false);
     if (m.authorId != store->selfId && !c->muted && store->relationships.value(m.authorId) != Relationship::Blocked) {
         bool notable = c->isDm();
         if (!notable) {

@@ -208,6 +208,8 @@ signals:
     void textTyped(const QString &text);
     // a channel mention or a link to a discord message we can show here. messageId 0 for the channel
     void linkToChannel(Snowflake channelId, Snowflake messageId);
+    // alt+click on a message: unread from there on
+    void markUnreadRequested(Snowflake messageId);
     // a picture, for the viewer: the message and which of its pictures
     void imageClicked(Snowflake messageId, int index);
     // load more was clicked

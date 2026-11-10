@@ -111,6 +111,11 @@ void show(Client *client, const Store *store, ChannelPane *pane, Snowflake messa
         });
         menu.addSeparator();
     }
+    if (!m.pending && !failed)
+        menu.addAction(tr("Mark &Unread\tAlt+Click"), [=] {
+            if (const Snowflake readUpTo = client->markUnread(channelId, messageId))
+                pane->messageView()->setUnreadMarker(readUpTo);
+        });
     menu.addAction(tr("Copy Text"), [text = m.content] { copy(text); })->setEnabled(!m.content.isEmpty());
     if (!m.pending && !failed) {
         menu.addAction(tr("Copy Message Link"), [=] {
