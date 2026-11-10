@@ -119,6 +119,8 @@ signals:
     // the search box: look for this in the channel's server (or the dm), the popup goes at pos
     void searchWanted(Snowflake channelId, const QString &query, const QPoint &globalPos);
     // the pins button: this channel's pinned messages, the popup goes at pos
+    // the call button in a dm
+    void callWanted(Snowflake channelId);
     void pinsWanted(Snowflake channelId, const QPoint &globalPos);
     // the threads button: browse this channel's threads, the popup goes at pos
     void threadsWanted(Snowflake channelId, const QPoint &globalPos);
@@ -141,6 +143,7 @@ private:
     QToolButton *threadsBtn;
     QToolButton *joinBtn; // on threads we're not in
     QToolButton *pinsBtn;
+    QToolButton *callBtn;
     QToolButton *membersBtn;
     QLineEdit *search;
     QSplitter *split;

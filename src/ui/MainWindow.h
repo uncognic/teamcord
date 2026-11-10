@@ -107,6 +107,9 @@ private:
     // the call's line in the status bar and the buttons that go with it
     void updateVoiceStatus();
     Account *inCall() const;
+    // someone's calling: a small window with join and decline, gone when it stops ringing
+    void showIncomingCall(Account *a, Snowflake channelId, bool ringing);
+    QHash<std::pair<Account *, Snowflake>, QPointer<QDialog>> incomingCalls;
 
     void openChannel(Account *a, Snowflake channelId, bool newTab);
     void openMessage(Account *a, Snowflake channelId, Snowflake messageId);

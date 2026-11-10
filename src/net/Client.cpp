@@ -801,6 +801,64 @@ void Client::pruneTyping()
         emit typingChanged(id);
 }
 
+void Client::startCall(Snowflake channelId)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || !c->isDm())
+        return;
+    const bool going = store->calls.contains(channelId) || !store->callMembers.value(channelId).isEmpty();
+    joinVoice(channelId);
+    // nobody in it yet: ring them
+    if (!going) {
+        const quint64 mine = attempt;
+        rest.post(QStringLiteral("/channels/%1/call/ring").arg(channelId), QByteArrayLiteral("{\"recipients\":null}"),
+                  [this, mine](const RestReply &r) {
+                      if (attempt == mine && !r.ok())
+                          emit requestFailed(tr("Couldn't ring them: %1").arg(r.error));
+                  });
+    }
+}
+
+void Client::declineCall(Snowflake channelId)
+{
+    rest.post(QStringLiteral("/channels/%1/call/stop-ringing").arg(channelId),
+              json::object({ { "recipients", json::array({ json::idString(store->selfId) }) } }).text);
+    // for us it's over, the call goes on without us
+    if (auto it = store->calls.find(channelId); it != store->calls.end()) {
+        it->removeAll(store->selfId);
+        emit callChanged(channelId, false);
+    }
+}
+
+void Client::handleCall(const QString &type, const QJsonObject &d)
+{
+    const Snowflake channelId = json::id(d.value(str("channel_id")));
+    if (!channelId)
+        return;
+    if (type == QLatin1String("CALL_DELETE")) {
+        store->calls.remove(channelId);
+        store->callMembers.remove(channelId);
+        emit callChanged(channelId, false);
+        return;
+    }
+    QList<Snowflake> ringing;
+    for (const QJsonValue &v : d.value(str("ringing")).toArray())
+        ringing << json::id(v);
+    store->calls.insert(channelId, ringing);
+    QList<Snowflake> members;
+    for (const QJsonValue &v : d.value(str("voice_states")).toArray())
+        members << json::id(v.toObject().value(str("user_id")));
+    if (d.contains(str("voice_states")))
+        store->callMembers.insert(channelId, members);
+    // a call from someone we blocked rings for nobody
+    const Channel *c = store->channel(channelId);
+    bool blocked = false;
+    if (c)
+        for (Snowflake r : c->recipients)
+            blocked = blocked || store->relationships.value(r) == Relationship::Blocked;
+    emit callChanged(channelId, ringing.contains(store->selfId) && voiceChannelId != channelId && !blocked);
+}
+
 void Client::joinVoice(Snowflake channelId)
 {
     const Channel *c = store->channel(channelId);
@@ -2087,9 +2145,22 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
     } else if (type == QLatin1String("VOICE_STATE_UPDATE")) {
         if (json::id(d.value(str("user_id"))) == store->selfId)
             handleOwnVoiceState(d);
+        // a dm call's people come with no server
+        if (!d.contains(str("guild_id")) || d.value(str("guild_id")).isNull()) {
+            const Snowflake user = json::id(d.value(str("user_id")));
+            const Snowflake channel = json::id(d.value(str("channel_id")));
+            for (auto it = store->callMembers.begin(); it != store->callMembers.end(); ++it)
+                if (it.key() != channel)
+                    it->removeAll(user);
+            if (channel && !store->callMembers[channel].contains(user))
+                store->callMembers[channel] << user;
+            emit callChanged(channel ? channel : voiceChannelId, false);
+        }
         handleVoiceState(json::id(d.value(str("guild_id"))), d, true);
     } else if (type == QLatin1String("VOICE_SERVER_UPDATE")) {
         handleVoiceServer(d);
+    } else if (type == QLatin1String("CALL_CREATE") || type == QLatin1String("CALL_UPDATE") || type == QLatin1String("CALL_DELETE")) {
+        handleCall(type, d);
     } else if (type == QLatin1String("MESSAGE_CREATE")) {
         handleMessageCreate(d);
     } else if (type == QLatin1String("MESSAGE_UPDATE")) {

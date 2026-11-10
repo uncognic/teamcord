@@ -123,6 +123,10 @@ public:
     // a logged deleted message goes for good
     void forgetDeleted(Snowflake channelId, Snowflake messageId);
     // calls: into a voice channel or a dm's call, out again, and our mute and deafen there
+    // a dm: start its call (it rings the others) or join the one going on
+    void startCall(Snowflake channelId);
+    // an incoming call we don't want: it stops ringing for us
+    void declineCall(Snowflake channelId);
     void joinVoice(Snowflake channelId);
     void leaveVoice();
     void setVoiceMuted(bool mute, bool deaf);
@@ -167,6 +171,8 @@ signals:
     void voiceServerReady(const tc::VoiceServer &server);
     // we're out of the call: we left, were disconnected, or the channel went
     void voiceEnded();
+    // a dm's call started, changed who it rings, or ended. ringingUs when it's calling us
+    void callChanged(Snowflake channelId, bool ringingUs);
     // someone else's message was deleted or edited and went into the message log
     void messageLogged(const tc::messagelog::Entry &entry);
     // who's sitting in this voice channel changed
@@ -201,6 +207,7 @@ private:
     VoiceServer voiceServer; // what VOICE_SERVER_UPDATE said, until our session id is known too
     void handleOwnVoiceState(const QJsonObject &d);
     void voiceMaybeReady();
+    void handleCall(const QString &type, const QJsonObject &d);
     void handleVoiceServer(const QJsonObject &d);
     void storeRelationship(const QJsonObject &r);
     // the logged deleted messages and edit histories back into a list that was just refilled

@@ -236,10 +236,12 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     connect(joinBtn, &QToolButton::clicked, this, [this] { emit joinThreadRequested(current); });
     threadsBtn = toolButton(QStringLiteral("thread"), tr("Threads"), header);
     pinsBtn = toolButton(QStringLiteral("pin"), tr("Pinned messages"), header);
+    callBtn = toolButton(QStringLiteral("phone"), tr("Start a call"), header);
     membersBtn = toolButton(QStringLiteral("users"), tr("Member list"), header);
     membersBtn->setCheckable(true);
     membersBtn->setChecked(true);
     membersBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    hl->addWidget(callBtn);
     hl->addWidget(threadsBtn);
     hl->addWidget(pinsBtn);
     hl->addWidget(membersBtn);
@@ -398,6 +400,7 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     setAcceptDrops(true);
     connect(threadsBtn, &QToolButton::clicked, this, &ChannelPane::browseThreads);
     connect(pinsBtn, &QToolButton::clicked, this, &ChannelPane::showPins);
+    connect(callBtn, &QToolButton::clicked, this, [this] { emit callWanted(current); });
     connect(compose, &ComposeEdit::cancelled, this, &ChannelPane::cancelCompose);
     connect(compose, &ComposeEdit::typed, this, [this] {
         if (current && !editing)
@@ -616,6 +619,9 @@ void ChannelPane::refreshHeader()
 
     slowmodeLabel->setText(ch->slowmode ? tr("Slowmode: %1s").arg(ch->slowmode) : QString());
     threadsBtn->setEnabled(!dm);
+    callBtn->setVisible(dm);
+    // a call going on here: joining it, not starting one
+    callBtn->setToolTip(store->callMembers.value(ch->id).isEmpty() ? tr("Start a call") : tr("Join the call"));
     joinBtn->setVisible(ch->kind == ChannelKind::Thread && !ch->joined && !ch->archived);
     compose->setPlaceholderText(dm || parent ? tr("Message %1").arg(store->channelTitle(channelId))
                                              : tr("Message #%1").arg(ch->name));

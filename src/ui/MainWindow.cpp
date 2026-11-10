@@ -561,6 +561,26 @@ void MainWindow::wireAccount(Account *a)
         Q_UNUSED(a);
 #endif
     });
+    connect(pn, &ChannelPane::callWanted, this, [this, a](Snowflake channelId) {
+#ifdef TEAMCORD_VOICE
+        for (const auto &other : accounts)
+            if (other.get() != a && other->client->voiceChannel())
+                other->client->leaveVoice();
+        a->client->setVoiceMuted(muteAct->isChecked(), deafenAct->isChecked());
+        a->client->startCall(channelId);
+        nav->setInVoice(indexOf(a), channelId);
+        updateVoiceStatus();
+#else
+        Q_UNUSED(channelId);
+        Q_UNUSED(a);
+        statusBar()->showMessage(tr("This build of Teamcord has no voice support (TEAMCORD_VOICE is off)."), 8000);
+#endif
+    });
+    connect(cl, &Client::callChanged, this, [this, a](Snowflake channelId, bool ringingUs) {
+        showIncomingCall(a, channelId, ringingUs);
+        if (a->pane->channelId() == channelId)
+            a->pane->refreshHeader();
+    });
     connect(cl, &Client::voiceEnded, this, [this, a] {
 #ifdef TEAMCORD_VOICE
         delete a->voice;
@@ -572,6 +592,58 @@ void MainWindow::wireAccount(Account *a)
     tray->addAccount(st, cl);
     // idle goes for every account, it's the same person away from the keyboard
     new IdleWatcher(cl, cl);
+}
+
+void MainWindow::showIncomingCall(Account *a, Snowflake channelId, bool ringing)
+{
+    const auto key = std::pair { a, channelId };
+    QPointer<QDialog> &box = incomingCalls[key];
+    if (!ringing) {
+        if (box)
+            box->close();
+        incomingCalls.remove(key);
+        return;
+    }
+    if (box)
+        return;
+    const Channel *c = a->store->channel(channelId);
+    if (!c)
+        return;
+    auto *dialog = new QDialog(this, Qt::Dialog | Qt::WindowStaysOnTopHint);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Incoming Call"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *row = new QHBoxLayout;
+    auto *pic = new QLabel(dialog);
+    const Snowflake caller = c->kind == ChannelKind::Dm && !c->recipients.isEmpty() ? c->recipients.first() : 0;
+    pic->setPixmap(caller ? avatars::user(*a->store, caller, 48, devicePixelRatioF()) : avatars::dm(*a->store, channelId, 48, devicePixelRatioF()));
+    row->addWidget(pic);
+    auto *text = new QLabel(c->kind == ChannelKind::Dm ? tr("<b>%1</b> is calling you").arg(a->store->channelTitle(channelId).toHtmlEscaped())
+                                                       : tr("A call in <b>%1</b>").arg(a->store->channelTitle(channelId).toHtmlEscaped()),
+                            dialog);
+    row->addWidget(text, 1);
+    layout->addLayout(row);
+    auto *buttons = new QDialogButtonBox(dialog);
+    QPushButton *join = buttons->addButton(tr("Join"), QDialogButtonBox::AcceptRole);
+    join->setIcon(icons::get(QStringLiteral("phone"), theme::colors().online));
+    QPushButton *decline = buttons->addButton(tr("Decline"), QDialogButtonBox::RejectRole);
+    decline->setIcon(icons::get(QStringLiteral("hangup"), theme::colors().dnd));
+    layout->addWidget(buttons);
+    connect(join, &QPushButton::clicked, dialog, [this, a, channelId, dialog] {
+        dialog->close();
+        openChannel(a, channelId, false);
+        emit a->pane->callWanted(channelId);
+    });
+    connect(decline, &QPushButton::clicked, dialog, [a, channelId, dialog] {
+        dialog->close();
+        a->client->declineCall(channelId);
+    });
+    box = dialog;
+    dialog->adjustSize();
+    dialog->show();
+    dialog->raise();
+    QApplication::alert(this);
+    QApplication::beep();
 }
 
 MainWindow::Account *MainWindow::inCall() const

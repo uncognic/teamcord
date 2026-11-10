@@ -49,6 +49,8 @@ public:
     QHash<Snowflake, QList<MemberListRow>> memberLists;  // per guild, the list for the viewed channel
     QHash<Snowflake, QHash<Snowflake, qint64>> typing;   // channel -> user -> expiry (ms since epoch)
     QHash<Snowflake, Relationship> relationships;        // friends, requests and blocks, per user
+    QHash<Snowflake, QList<Snowflake>> calls;            // a dm's call going on: who it's ringing
+    QHash<Snowflake, QList<Snowflake>> callMembers;      // and who's in it
 
     // the message log: kept for as long as teamcord runs, never written anywhere, and not cleared by
     // a reconnect (clear() leaves it), only when another account logs in

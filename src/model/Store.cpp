@@ -23,6 +23,8 @@ void Store::clear()
     typing.clear();
     voiceStates.clear();
     relationships.clear();
+    calls.clear();
+    callMembers.clear();
 }
 
 int Store::incomingRequests() const
