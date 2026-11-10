@@ -84,6 +84,11 @@ QVariant Prefs::defaultValue(Key k)
     case HistoryPageSize: return 50;
     case IdleDetection: return true;
     case IdleMinutes: return 10;
+    case VoiceInputDevice: return QString();
+    case VoiceOutputDevice: return QString();
+    case VoiceThreshold: return -50;
+    case VoiceMuted: return false;
+    case VoiceDeafened: return false;
     case KeyCount: break;
     }
     return {};

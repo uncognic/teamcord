@@ -7,7 +7,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Svg Network WebSockets)
 qt_standard_project_setup()
 
+# calls: voice channels and dm calls. needs opus and libdave, downloaded and built once on the
+# first configure with this on (see cmake/Voice.cmake), so it starts off
+option(TEAMCORD_VOICE "Voice calls (downloads and builds opus and libdave once)" OFF)
+
 file(GLOB_RECURSE TEAMCORD_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
+if(NOT TEAMCORD_VOICE)
+    list(FILTER TEAMCORD_SOURCES EXCLUDE REGEX "/src/voice/")
+endif()
 
 qt_add_executable(teamcord WIN32 ${TEAMCORD_SOURCES})
 target_include_directories(teamcord PRIVATE src)
@@ -17,7 +24,8 @@ qt_add_resources(teamcord "ui"
     BASE resources
     FILES resources/arrow-down.svg resources/arrow-up.svg resources/check.svg resources/radio.svg
           resources/emoji.txt
-          resources/licenses/boringssl.txt resources/licenses/brotli.txt resources/licenses/cares.txt resources/licenses/curl-impersonate.txt resources/licenses/curl.txt resources/licenses/lgpl-3.0.txt resources/licenses/nghttp2.txt resources/licenses/nghttp3.txt resources/licenses/ngtcp2.txt resources/licenses/qtkeychain.txt resources/licenses/unicode.txt resources/licenses/zlib.txt resources/licenses/zstd.txt)
+          resources/licenses/boringssl.txt resources/licenses/brotli.txt resources/licenses/cares.txt resources/licenses/curl-impersonate.txt resources/licenses/curl.txt resources/licenses/lgpl-3.0.txt resources/licenses/nghttp2.txt resources/licenses/nghttp3.txt resources/licenses/ngtcp2.txt resources/licenses/qtkeychain.txt resources/licenses/unicode.txt resources/licenses/zlib.txt resources/licenses/zstd.txt
+          resources/licenses/opus.txt resources/licenses/libdave.txt resources/licenses/mlspp.txt resources/licenses/nlohmann-json.txt)
 # our own licence, for help > third-party licenses
 qt_add_resources(teamcord "license"
     PREFIX "/license"
@@ -34,6 +42,35 @@ endif()
 
 if(MSVC)
     target_compile_options(teamcord PRIVATE /utf-8 /W3 /permissive-)
+endif()
+
+if(TEAMCORD_VOICE)
+    include(cmake/Voice.cmake)
+    find_package(Qt6 REQUIRED COMPONENTS Multimedia)
+    target_link_libraries(teamcord PRIVATE Qt6::Multimedia dave::dave opus::opus)
+    target_compile_definitions(teamcord PRIVATE TEAMCORD_VOICE=1)
+    # dave.h would mark its functions as exported, they're imported from the dll here
+    if(WIN32)
+        target_compile_definitions(teamcord PRIVATE "DAVE_EXPORT=__declspec(dllimport)")
+    endif()
+    if(NOT WIN32)
+        find_package(OpenSSL 3 REQUIRED)
+        target_link_libraries(teamcord PRIVATE OpenSSL::Crypto)
+    else()
+        target_link_libraries(teamcord PRIVATE bcrypt)
+    endif()
+    # next to the exe, like the curl dll
+    foreach(_lib IN LISTS VOICE_RUNTIME)
+        add_custom_command(TARGET teamcord POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_lib}" "$<TARGET_FILE_DIR:teamcord>"
+            VERBATIM)
+    endforeach()
+    # the codec and the encryption load when a call starts, not with the window (qt's own
+    # libraries can't be delay loaded, they export data)
+    if(MSVC)
+        target_link_options(teamcord PRIVATE "/DELAYLOAD:libdave.dll" "/DELAYLOAD:opus.dll")
+        target_link_libraries(teamcord PRIVATE delayimp)
+    endif()
 endif()
 
 # qtkeychain: the saved token goes in the os credential store (credential manager on

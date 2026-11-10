@@ -29,6 +29,7 @@ public:
         PresenceRole,
         ColorRole, // folders
         AccountRole, // which account, an index into the stores
+        SpeakingRole, // voice users talking right now
     };
 
     explicit NavTree(const Store *store, QWidget *parent = nullptr);
@@ -46,6 +47,10 @@ public:
     void updatePresence(int account, Snowflake userId);
     // the count of friend requests on the friends row
     void updateFriends(int account);
+    // someone in a call we're in started or stopped talking
+    void setSpeaking(int account, Snowflake userId, bool speaking);
+    // the voice channel we're in, marked in the tree. 0 for none
+    void setInVoice(int account, Snowflake channelId);
     // lets the window add its own items to the right click menu: (menu, account, kind, id)
     std::function<void(QMenu *, int, int, Snowflake)> extendMenu;
     // the text channel or dm step places from this one in tree order, wrapping around and across
@@ -61,6 +66,8 @@ signals:
     // a forum has posts, not messages: browse them, beside this rect of the tree
     void forumActivated(int account, Snowflake forumId, const QRect &globalItemRect);
     void friendsActivated(int account);
+    // join this voice channel, or leave (channel 0)
+    void voiceRequested(int account, Snowflake channelId);
 
 protected:
     void drawRow(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
@@ -87,6 +94,8 @@ private:
     void remember(QTreeWidgetItem *item, bool open);
 
     QList<const Store *> stores;
+    QHash<int, QSet<Snowflake>> speaking;
+    std::pair<int, Snowflake> inVoice { -1, 0 };
     QHash<QString, bool> openState; // "kind:id" -> open, what the user last chose, from the settings
     bool building = false;
 };

@@ -102,6 +102,11 @@ NavTree::NavTree(const Store *store, QWidget *parent)
         else if (kind == Server || kind == Folder || kind == Category || kind == Section || kind == Account)
             item->setExpanded(!item->isExpanded());
     });
+    // a voice channel: double click goes in, like ripcord and teamspeak
+    connect(this, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item) {
+        if (item->data(0, KindRole).toInt() == VoiceChannel)
+            emit voiceRequested(accountOf(item), item->data(0, IdRole).toULongLong());
+    });
 }
 
 void NavTree::setStores(const QList<const Store *> &list)
@@ -194,6 +199,30 @@ std::pair<int, Snowflake> NavTree::neighbour(int account, Snowflake from, int st
     return { -1, 0 };
 }
 
+void NavTree::setSpeaking(int account, Snowflake userId, bool on)
+{
+    if (on)
+        speaking[account].insert(userId);
+    else
+        speaking[account].remove(userId);
+    for (QTreeWidgetItemIterator it(this); *it; ++it)
+        if ((*it)->data(0, KindRole).toInt() == VoiceUser && accountOf(*it) == account && (*it)->data(0, IdRole).toULongLong() == userId)
+            (*it)->setData(0, SpeakingRole, on);
+}
+
+void NavTree::setInVoice(int account, Snowflake channelId)
+{
+    inVoice = { account, channelId };
+    if (!channelId)
+        speaking.clear();
+    for (QTreeWidgetItemIterator it(this); *it; ++it) {
+        if ((*it)->data(0, KindRole).toInt() == VoiceChannel)
+            (*it)->setData(0, SpeakingRole, accountOf(*it) == account && (*it)->data(0, IdRole).toULongLong() == channelId);
+        else if ((*it)->data(0, KindRole).toInt() == VoiceUser && !channelId)
+            (*it)->setData(0, SpeakingRole, false);
+    }
+}
+
 void NavTree::updateFriends(int account)
 {
     const Store *store = stores.value(account);
@@ -220,11 +249,24 @@ void NavTree::contextMenuEvent(QContextMenuEvent *e)
     if (!item)
         return;
     const int kind = item->data(0, KindRole).toInt();
-    if (kind == VoiceChannel || kind == VoiceUser)
+    if (kind == VoiceUser)
         return;
     const Snowflake id = item->data(0, IdRole).toULongLong();
     const QList<Snowflake> ids = channelsUnder(item);
     const int account = accountOf(item);
+    if (kind == VoiceChannel) {
+        QMenu menu(this);
+        if (inVoice == std::pair { account, id })
+            menu.addAction(tr("&Leave Voice"), this, [this, account] { emit voiceRequested(account, 0); });
+        else
+            menu.addAction(tr("&Join Voice"), this, [this, account, id] { emit voiceRequested(account, id); });
+        if (extendMenu) {
+            menu.addSeparator();
+            extendMenu(&menu, account, kind, id);
+        }
+        menu.exec(e->globalPos());
+        return;
+    }
     const Store *store = storeOf(item);
     if (!store)
         return;
@@ -271,6 +313,9 @@ QTreeWidgetItem *NavTree::addChannel(const Store *store, QTreeWidgetItem *parent
     item->setData(0, MentionRole, c.mentions);
     item->setData(0, MutedRole, c.muted);
     item->setText(0, c.name);
+    // the voice channel we're in
+    if (voice && inVoice.second == c.id && stores.value(inVoice.first) == store)
+        item->setData(0, SpeakingRole, true);
     addVoiceUsers(store, item, c);
     return item;
 }
@@ -285,6 +330,9 @@ void NavTree::addVoiceUsers(const Store *store, QTreeWidgetItem *item, const Cha
         u->setData(0, IdRole, QVariant::fromValue<qulonglong>(uid));
         u->setText(0, store->nameIn(c.guildId, uid));
         u->setFlags(Qt::ItemIsEnabled);
+        for (auto it = speaking.cbegin(); it != speaking.cend(); ++it)
+            if (stores.value(it.key()) == store && it.value().contains(uid))
+                u->setData(0, SpeakingRole, true);
     }
 }
 
@@ -747,11 +795,12 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
     case NavTree::VoiceChannel: {
         const auto sub = ChannelKind(index.data(NavTree::SubKindRole).toInt());
         const bool isUnread = unread > 0 && !muted;
-        const QColor col = muted ? c.textMuted : isUnread ? c.textBright : QColor(0xb4, 0xb4, 0xb4);
+        const bool joined = kind == NavTree::VoiceChannel && index.data(NavTree::SpeakingRole).toBool();
+        const QColor col = joined ? c.online : muted ? c.textMuted : isUnread ? c.textBright : QColor(0xb4, 0xb4, 0xb4);
         p->drawPixmap(x, cy - 6, icons::pixmap(channelIcon(sub), 12, selected ? c.highlightText : muted ? c.textMuted : c.textDim));
         x += 16;
         badgeW = paintBadge(p, r, mentions, true);
-        p->setFont(isUnread ? bold : font);
+        p->setFont(isUnread || joined ? bold : font);
         p->setPen(textColor(col));
         p->drawText(QRect(x, r.top(), r.right() - x - badgeW, r.height()), Qt::AlignLeft | Qt::AlignVCenter,
                     fm.elidedText(text, Qt::ElideRight, r.right() - x - badgeW));
@@ -759,6 +808,14 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
     }
     case NavTree::VoiceUser: {
         p->drawPixmap(QRect(x, cy - 7, 14, 14), avatars::user(*store, id, 14, p->device()->devicePixelRatio()));
+        // talking: a green ring, as everywhere else
+        if (index.data(NavTree::SpeakingRole).toBool()) {
+            p->setRenderHint(QPainter::Antialiasing);
+            p->setPen(QPen(c.online, 2));
+            p->setBrush(Qt::NoBrush);
+            p->drawRect(QRectF(x - 1, cy - 8, 16, 16));
+            p->setRenderHint(QPainter::Antialiasing, false);
+        }
         x += 18;
         // from the right: deafened or muted (red when a moderator did it), then live
         int right = r.right() - 3;

@@ -26,6 +26,10 @@
 #include "ui/ThreadBrowser.h"
 #include "ui/Theme.h"
 
+#ifdef TEAMCORD_VOICE
+#include "voice/VoiceConnection.h"
+#endif
+
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
@@ -174,6 +178,10 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
             showFriends();
         }
     });
+    connect(nav, &NavTree::voiceRequested, this, [this](int account, Snowflake channelId) {
+        if (Account *a = accountAt(account))
+            joinVoice(a, channelId);
+    });
     connect(nav, &NavTree::leaveThreadRequested, this, [this](int account, Snowflake id) {
         if (Account *a = accountAt(account))
             a->client->setThreadJoined(id, false);
@@ -221,6 +229,13 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     restoreLayout();
     applyWindowPrefs();
     connect(&Prefs::instance(), &Prefs::changed, this, &MainWindow::applyWindowPrefs);
+    // the call's ping moves, the status line follows
+    auto *voiceTick = new QTimer(this);
+    connect(voiceTick, &QTimer::timeout, this, [this] {
+        if (inCall())
+            updateVoiceStatus();
+    });
+    voiceTick->start(2000);
 }
 
 MainWindow::~MainWindow()
@@ -529,9 +544,93 @@ void MainWindow::wireAccount(Account *a)
         if (pref(Prefs::FlashTaskbar) && !isActiveWindow())
             QApplication::alert(this);
     });
+    connect(cl, &Client::voiceServerReady, this, [this, a](const VoiceServer &server) {
+#ifdef TEAMCORD_VOICE
+        // a new server (also when moved): a fresh connection
+        delete a->voice;
+        a->voice = new VoiceConnection(server, this);
+        a->voice->setMuted(muteAct->isChecked());
+        a->voice->setDeafened(deafenAct->isChecked());
+        connect(a->voice, &VoiceConnection::stateChanged, this, &MainWindow::updateVoiceStatus);
+        connect(a->voice, &VoiceConnection::speakingChanged, this,
+                [this, a](Snowflake user, bool on) { nav->setSpeaking(indexOf(a), user, on); });
+        nav->setInVoice(indexOf(a), server.channelId);
+        updateVoiceStatus();
+#else
+        Q_UNUSED(server);
+        Q_UNUSED(a);
+#endif
+    });
+    connect(cl, &Client::voiceEnded, this, [this, a] {
+#ifdef TEAMCORD_VOICE
+        delete a->voice;
+        a->voice = nullptr;
+#endif
+        nav->setInVoice(indexOf(a), 0);
+        updateVoiceStatus();
+    });
     tray->addAccount(st, cl);
     // idle goes for every account, it's the same person away from the keyboard
     new IdleWatcher(cl, cl);
+}
+
+MainWindow::Account *MainWindow::inCall() const
+{
+    for (const auto &a : accounts)
+        if (a->client->voiceChannel())
+            return a.get();
+    return nullptr;
+}
+
+void MainWindow::joinVoice(Account *a, Snowflake channelId)
+{
+#ifdef TEAMCORD_VOICE
+    // one call at a time, whichever account it's on
+    for (const auto &other : accounts)
+        if (other.get() != a && other->client->voiceChannel())
+            other->client->leaveVoice();
+    if (!channelId) {
+        a->client->leaveVoice();
+        return;
+    }
+    if (a->client->voiceChannel() == channelId)
+        return;
+    a->client->setVoiceMuted(muteAct->isChecked(), deafenAct->isChecked());
+    a->client->joinVoice(channelId);
+    nav->setInVoice(indexOf(a), channelId);
+    updateVoiceStatus();
+#else
+    Q_UNUSED(a);
+    if (channelId)
+        statusBar()->showMessage(tr("This build of Teamcord has no voice support (TEAMCORD_VOICE is off)."), 8000);
+#endif
+}
+
+void MainWindow::updateVoiceStatus()
+{
+    if (!hangupAct || !voiceLabel)
+        return;
+    Account *a = inCall();
+    hangupAct->setVisible(a != nullptr);
+    if (!a) {
+        voiceLabel->hide();
+        return;
+    }
+    const Channel *c = a->store->channel(a->client->voiceChannel());
+    const QString where = c ? (c->isDm() ? a->store->channelTitle(c->id) : c->name) : QString();
+    QString text = tr("Joining %1...").arg(where);
+#ifdef TEAMCORD_VOICE
+    if (a->voice) {
+        text = a->voice->statusText();
+        if (a->voice->state() == VoiceConnection::State::Connected) {
+            text = (a->voice->encrypted() ? tr("Voice: %1, encrypted") : tr("Voice: %1")).arg(where);
+            if (a->voice->ping() >= 0)
+                text += tr(", %1 ms").arg(a->voice->ping());
+        }
+    }
+#endif
+    voiceLabel->setText(text);
+    voiceLabel->show();
 }
 
 void MainWindow::removeAccount(Account *a)
@@ -539,6 +638,13 @@ void MainWindow::removeAccount(Account *a)
     const int at = indexOf(a);
     if (at < 0)
         return;
+    // its call ends with it
+    if (a->client->voiceChannel())
+        a->client->leaveVoice();
+#ifdef TEAMCORD_VOICE
+    delete a->voice;
+    a->voice = nullptr;
+#endif
     // windows that belong to it go with it
     for (QDialog *d : { friends.data(), messageLog.data() })
         if (d && d->property("account").value<quintptr>() == quintptr(a))
@@ -1001,7 +1107,7 @@ void MainWindow::setupMenus()
     tools->addAction(icons::get(QStringLiteral("users")), tr("&Friends..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F), this,
                      &MainWindow::showFriends);
     tools->addAction(tr("&Message Log..."), this, &MainWindow::showMessageLog);
-    tools->addAction(tr("&Voice Settings... (voice isn't supported yet)"))->setEnabled(false);
+    tools->addAction(icons::get(QStringLiteral("headphones")), tr("&Voice Settings..."), this, &MainWindow::showPreferences);
 
     QMenu *help = mb->addMenu(tr("&Help"));
     help->addAction(tr("&About Teamcord"), this, [this] {
@@ -1060,19 +1166,50 @@ void MainWindow::setupToolBar()
     tb->addAction(icons::get(QStringLiteral("gear")), tr("Preferences"), this, &MainWindow::showPreferences);
     tb->addSeparator();
 
-    // voice isn't in yet, the buttons say so instead of doing nothing
-    QAction *mute = tb->addAction(icons::get(QStringLiteral("mic")), tr("Mute microphone (voice isn't supported yet)"));
-    mute->setEnabled(false);
+    // mute and deafen hold between calls, like discord. a build without voice says so
+    QAction *mute = muteAct = tb->addAction(icons::get(QStringLiteral("mic")), tr("Mute microphone"));
     mute->setCheckable(true);
-    connect(mute, &QAction::toggled, this, [mute](bool on) {
-        mute->setIcon(on ? icons::get(QStringLiteral("mic-off"), theme::colors().dnd) : icons::get(QStringLiteral("mic")));
-    });
-    QAction *deafen = tb->addAction(icons::get(QStringLiteral("headphones")), tr("Deafen (voice isn't supported yet)"));
-    deafen->setEnabled(false);
+    QAction *deafen = deafenAct = tb->addAction(icons::get(QStringLiteral("headphones")), tr("Deafen"));
     deafen->setCheckable(true);
-    connect(deafen, &QAction::toggled, this, [deafen](bool on) {
-        deafen->setIcon(on ? icons::get(QStringLiteral("headphones-off"), theme::colors().dnd)
-                           : icons::get(QStringLiteral("headphones")));
+    const auto paintButtons = [mute, deafen] {
+        mute->setIcon(mute->isChecked() ? icons::get(QStringLiteral("mic-off"), theme::colors().dnd) : icons::get(QStringLiteral("mic")));
+        deafen->setIcon(deafen->isChecked() ? icons::get(QStringLiteral("headphones-off"), theme::colors().dnd)
+                                            : icons::get(QStringLiteral("headphones")));
+    };
+#ifdef TEAMCORD_VOICE
+    mute->setChecked(pref(Prefs::VoiceMuted));
+    deafen->setChecked(pref(Prefs::VoiceDeafened));
+    const auto apply = [this, mute, deafen, paintButtons] {
+        Prefs::instance().set(Prefs::VoiceMuted, mute->isChecked());
+        Prefs::instance().set(Prefs::VoiceDeafened, deafen->isChecked());
+        paintButtons();
+        if (Account *a = inCall()) {
+            a->client->setVoiceMuted(mute->isChecked(), deafen->isChecked());
+            if (a->voice) {
+                a->voice->setMuted(mute->isChecked());
+                a->voice->setDeafened(deafen->isChecked());
+            }
+        }
+    };
+    connect(mute, &QAction::triggered, this, [apply, mute, deafen] {
+        // unmuting while deafened undeafens too, as in discord
+        if (!mute->isChecked() && deafen->isChecked())
+            deafen->setChecked(false);
+        apply();
+    });
+    connect(deafen, &QAction::triggered, this, apply);
+#else
+    for (QAction *a : { mute, deafen }) {
+        a->setEnabled(false);
+        a->setToolTip(a->text() + tr(" (this build has no voice support)"));
+    }
+#endif
+    paintButtons();
+    hangupAct = tb->addAction(icons::get(QStringLiteral("hangup"), theme::colors().dnd), tr("Disconnect from voice"));
+    hangupAct->setVisible(false);
+    connect(hangupAct, &QAction::triggered, this, [this] {
+        if (Account *a = inCall())
+            joinVoice(a, 0);
     });
     tb->addSeparator();
     QAction *mentions = tb->addAction(icons::get(QStringLiteral("at")), tr("Recent mentions"));
@@ -1124,6 +1261,9 @@ void MainWindow::setupStatusBar()
     statusRight = new QLabel(this);
     statusLeft->setText(tr("Not connected"));
     statusBar()->addWidget(statusLeft, 1);
+    voiceLabel = new QLabel(this);
+    voiceLabel->hide();
+    statusBar()->addPermanentWidget(voiceLabel);
     statusBar()->addPermanentWidget(statusRight);
     statusBar()->setSizeGripEnabled(false);
 }

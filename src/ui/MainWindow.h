@@ -88,6 +88,7 @@ private:
         bool tokenSaved = false; // so a rejected saved token gets forgotten
         bool listed = false;     // in the saved list of accounts
         bool tabsRestored = false;
+        class VoiceConnection *voice = nullptr; // the call this account is in
     };
 
     Account *makeAccount(const QString &key);
@@ -101,6 +102,11 @@ private:
     // logged out and forgotten, its tabs closed
     void removeAccount(Account *a);
     void refreshTree();
+    // into a voice channel (out of any other call first), or out with channel 0
+    void joinVoice(Account *a, Snowflake channelId);
+    // the call's line in the status bar and the buttons that go with it
+    void updateVoiceStatus();
+    Account *inCall() const;
 
     void openChannel(Account *a, Snowflake channelId, bool newTab);
     void openMessage(Account *a, Snowflake channelId, Snowflake messageId);
@@ -166,6 +172,10 @@ private:
     QAction *logoutAct = nullptr;
     QLabel *statusLeft = nullptr;
     QLabel *statusRight = nullptr;
+    QLabel *voiceLabel = nullptr;
+    QAction *muteAct = nullptr;
+    QAction *deafenAct = nullptr;
+    QAction *hangupAct = nullptr;
     QByteArray paneSplit; // the chat and member list widths, the same for every account's pane
 };
 

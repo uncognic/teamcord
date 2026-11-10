@@ -32,6 +32,9 @@ public:
     void updatePresence(const QString &status, bool afk = false, qint64 since = 0);
     // answers come back as GUILD_MEMBERS_CHUNK dispatches
     void requestMembers(Snowflake guildId, const QList<Snowflake> &userIds);
+    // join a voice channel (or a dm call, guild 0), change mute and deafen, or leave with channel 0.
+    // discord answers with VOICE_STATE_UPDATE and VOICE_SERVER_UPDATE
+    void updateVoiceState(Snowflake guildId, Snowflake channelId, bool mute, bool deaf);
     // follow a channel's member sidebar (first 100 rows), typing and activities in its guild.
     // replaces what we followed in that guild before. answers come as GUILD_MEMBER_LIST_UPDATE
     // used from the next connection on

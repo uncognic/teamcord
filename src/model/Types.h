@@ -177,6 +177,16 @@ struct Attachment {
     int height = 0;
 };
 
+// where to connect for the call we're joining, from VOICE_SERVER_UPDATE and our VOICE_STATE_UPDATE
+struct VoiceServer {
+    Snowflake guildId = 0;   // 0 for a dm call
+    Snowflake channelId = 0;
+    Snowflake userId = 0;    // us
+    QString endpoint;        // host:port, no scheme
+    QString token;
+    QString sessionId;
+};
+
 // how someone sits in a voice channel
 struct VoiceState {
     bool selfMute = false;

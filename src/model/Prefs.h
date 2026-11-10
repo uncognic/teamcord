@@ -79,6 +79,12 @@ public:
         // presence
         IdleDetection,      // idle after a while without input
         IdleMinutes,
+        // voice
+        VoiceInputDevice,   // device ids, empty for the system's default
+        VoiceOutputDevice,
+        VoiceThreshold,     // dB: louder than this counts as talking
+        VoiceMuted,         // kept between calls, like discord
+        VoiceDeafened,
 
         KeyCount
     };

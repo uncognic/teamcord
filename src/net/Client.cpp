@@ -801,6 +801,89 @@ void Client::pruneTyping()
         emit typingChanged(id);
 }
 
+void Client::joinVoice(Snowflake channelId)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c)
+        return;
+    // the server we're in a call on changes: leave the old one first, discord moves us anyway
+    voiceChannelId = channelId;
+    voiceGuildId = c->guildId;
+    voiceSessionId.clear();
+    voiceServer = {};
+    gateway.updateVoiceState(voiceGuildId, channelId, voiceMute, voiceDeaf);
+}
+
+void Client::leaveVoice()
+{
+    if (!voiceChannelId)
+        return;
+    gateway.updateVoiceState(voiceGuildId, 0, voiceMute, voiceDeaf);
+    voiceChannelId = 0;
+    voiceGuildId = 0;
+    voiceSessionId.clear();
+    voiceServer = {};
+    emit voiceEnded();
+}
+
+void Client::setVoiceMuted(bool mute, bool deaf)
+{
+    // deafened means muted too, as in discord
+    voiceMute = mute || deaf;
+    voiceDeaf = deaf;
+    if (voiceChannelId)
+        gateway.updateVoiceState(voiceGuildId, voiceChannelId, voiceMute, voiceDeaf);
+}
+
+void Client::handleOwnVoiceState(const QJsonObject &d)
+{
+    const Snowflake channelId = json::id(d.value(str("channel_id")));
+    if (!channelId) {
+        // disconnected by a moderator, the channel deleted, or our own leave coming back
+        if (voiceChannelId) {
+            voiceChannelId = 0;
+            voiceGuildId = 0;
+            voiceSessionId.clear();
+            voiceServer = {};
+            emit voiceEnded();
+        }
+        return;
+    }
+    if (!voiceChannelId)
+        return; // another device of ours is in a call, not this one
+    // moved to another channel by a moderator
+    voiceChannelId = channelId;
+    voiceSessionId = d.value(str("session_id")).toString();
+    voiceMute = d.value(str("self_mute")).toBool();
+    voiceDeaf = d.value(str("self_deaf")).toBool();
+    voiceMaybeReady();
+}
+
+void Client::voiceMaybeReady()
+{
+    // both halves: where to connect, and the session that's allowed to
+    if (!voiceChannelId || voiceSessionId.isEmpty() || voiceServer.endpoint.isEmpty() || voiceServer.token.isEmpty())
+        return;
+    VoiceServer s = voiceServer;
+    s.channelId = voiceChannelId;
+    s.userId = store->selfId;
+    s.sessionId = voiceSessionId;
+    // each update is a new connection, don't make it twice for the same one
+    voiceServer.token.clear();
+    emit voiceServerReady(s);
+}
+
+void Client::handleVoiceServer(const QJsonObject &d)
+{
+    if (!voiceChannelId)
+        return;
+    // a null endpoint means the voice server went away, another update follows when there's a new one
+    voiceServer.guildId = json::id(d.value(str("guild_id")));
+    voiceServer.endpoint = d.value(str("endpoint")).toString();
+    voiceServer.token = d.value(str("token")).toString();
+    voiceMaybeReady();
+}
+
 bool Client::mentionsUs(const Message &m, Snowflake guildId) const
 {
     if (m.mentionsDirect)
@@ -2002,7 +2085,11 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         applyGuildSettings(d);
         emit structureChanged();
     } else if (type == QLatin1String("VOICE_STATE_UPDATE")) {
+        if (json::id(d.value(str("user_id"))) == store->selfId)
+            handleOwnVoiceState(d);
         handleVoiceState(json::id(d.value(str("guild_id"))), d, true);
+    } else if (type == QLatin1String("VOICE_SERVER_UPDATE")) {
+        handleVoiceServer(d);
     } else if (type == QLatin1String("MESSAGE_CREATE")) {
         handleMessageCreate(d);
     } else if (type == QLatin1String("MESSAGE_UPDATE")) {

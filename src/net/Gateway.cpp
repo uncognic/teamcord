@@ -31,6 +31,7 @@ enum Op {
     Heartbeat = 1,
     Identify = 2,
     PresenceUpdate = 3,
+    VoiceStateUpdate = 4,
     RequestGuildMembers = 8,
     Resume = 6,
     Reconnect = 7,
@@ -350,6 +351,17 @@ void Gateway::subscribeChannel(Snowflake guildId, Snowflake channelId, const QLi
     const QByteArray gid = json::idString(guildId).toUtf8();
     sendOp(GuildSubscriptionsBulk,
            json::object({ { "subscriptions", json::object({ { gid.constData(), guild } }) } }).text);
+}
+
+void Gateway::updateVoiceState(Snowflake guildId, Snowflake channelId, bool mute, bool deaf)
+{
+    const auto idOrNull = [](Snowflake id) { return id ? json::Raw(json::idString(id)) : json::Raw(QJsonValue(QJsonValue::Null)); };
+    sendOp(VoiceStateUpdate, json::object({ { "guild_id", idOrNull(guildId) },
+                                            { "channel_id", idOrNull(channelId) },
+                                            { "self_mute", mute },
+                                            { "self_deaf", deaf },
+                                            { "self_video", false } })
+                                 .text);
 }
 
 void Gateway::requestMembers(Snowflake guildId, const QList<Snowflake> &userIds)

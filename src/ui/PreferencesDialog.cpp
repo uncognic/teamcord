@@ -21,6 +21,11 @@
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
+#ifdef TEAMCORD_VOICE
+#include <QAudioDevice>
+#include <QMediaDevices>
+#endif
+
 namespace tc {
 
 PreferencesDialog::PreferencesDialog(QWidget *parent)
@@ -285,6 +290,26 @@ void PreferencesDialog::buildPages()
     check(notes, trayGroup, Prefs::MinimizeToTray, tr("Minimize to the tray"));
     check(notes, trayGroup, Prefs::CloseToTray, tr("Keep running in the tray when closed"),
           tr("File > Quit still quits"));
+
+    Page &voice = addPage(tr("Voice"), QStringLiteral("headphones"));
+#ifdef TEAMCORD_VOICE
+    QGroupBox *devices = addGroup(voice, 0, tr("Devices"));
+    QList<std::pair<QString, QVariant>> inputs { { tr("System default"), QString() }, { tr("None (listen only)"), QStringLiteral("off") } };
+    for (const QAudioDevice &d : QMediaDevices::audioInputs())
+        inputs.append({ d.description(), QString::fromUtf8(d.id()) });
+    QList<std::pair<QString, QVariant>> outputs { { tr("System default"), QString() } };
+    for (const QAudioDevice &d : QMediaDevices::audioOutputs())
+        outputs.append({ d.description(), QString::fromUtf8(d.id()) });
+    combo(voice, devices, Prefs::VoiceInputDevice, tr("Microphone"), inputs);
+    combo(voice, devices, Prefs::VoiceOutputDevice, tr("Speakers"), outputs);
+    QGroupBox *activity = addGroup(voice, 0, tr("Voice Activity"));
+    spin(voice, activity, Prefs::VoiceThreshold, tr("Talking when louder than"), -90, 0, tr(" dB"));
+    note(activity, tr("Lower picks up quieter speech, and more background noise. -50 suits most microphones. "
+                             "Changes apply from the next call."));
+#else
+    QGroupBox *none = addGroup(voice, 0, tr("Voice"));
+    note(none, tr("This build of Teamcord has no voice support. Build it with TEAMCORD_VOICE on to join calls."));
+#endif
 
     Page &net = addPage(tr("Network"), QStringLiteral("inbox"));
     QGroupBox *proxy = addGroup(net, 0, tr("Proxy"));

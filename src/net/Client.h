@@ -122,6 +122,13 @@ public:
     bool mentionsUs(const Message &m, Snowflake guildId) const;
     // a logged deleted message goes for good
     void forgetDeleted(Snowflake channelId, Snowflake messageId);
+    // calls: into a voice channel or a dm's call, out again, and our mute and deafen there
+    void joinVoice(Snowflake channelId);
+    void leaveVoice();
+    void setVoiceMuted(bool mute, bool deaf);
+    Snowflake voiceChannel() const { return voiceChannelId; }
+    bool voiceMuted() const { return voiceMute; }
+    bool voiceDeafened() const { return voiceDeaf; }
     // moderated forum tags, archiving and locking other people's threads
     bool canManageThreads(Snowflake channelId) const;
     // join or leave a thread: it shows in the tree or stops showing
@@ -156,6 +163,10 @@ signals:
     void presenceChanged(Snowflake userId);
     // store->relationships changed: a friend, request or block came or went
     void relationshipsChanged();
+    // discord said where to connect for the call we asked to join (again when it moves us)
+    void voiceServerReady(const tc::VoiceServer &server);
+    // we're out of the call: we left, were disconnected, or the channel went
+    void voiceEnded();
     // someone else's message was deleted or edited and went into the message log
     void messageLogged(const tc::messagelog::Entry &entry);
     // who's sitting in this voice channel changed
@@ -181,6 +192,16 @@ signals:
 private:
     void onDispatch(const QString &type, const QJsonObject &d);
     QSet<Snowflake> heldUnread; // marked unread by hand, looking at them doesn't read them
+    // the call we're in or joining
+    Snowflake voiceChannelId = 0;
+    Snowflake voiceGuildId = 0;
+    QString voiceSessionId;
+    bool voiceMute = false;
+    bool voiceDeaf = false;
+    VoiceServer voiceServer; // what VOICE_SERVER_UPDATE said, until our session id is known too
+    void handleOwnVoiceState(const QJsonObject &d);
+    void voiceMaybeReady();
+    void handleVoiceServer(const QJsonObject &d);
     void storeRelationship(const QJsonObject &r);
     // the logged deleted messages and edit histories back into a list that was just refilled
     void restoreLog(Snowflake channelId);
