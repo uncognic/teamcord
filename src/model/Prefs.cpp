@@ -79,7 +79,7 @@ QVariant Prefs::defaultValue(Key k)
     case ProxyHost: return QString();
     case ProxyPort: return 1080;
     case LoadAvatars: return true;
-    case ImageMemoryMB: return 44;
+    case ImageMemoryMB: return 24;
     case ImageDiskMB: return 200;
     case HistoryPageSize: return 50;
     case IdleDetection: return true;

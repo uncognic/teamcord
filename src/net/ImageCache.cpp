@@ -69,9 +69,14 @@ QPixmap ImageCache::get(const QString &url, QSize size, qreal dpr)
         return {};
     }
 
-    QPixmap pm = QPixmap::fromImage(img.scaled(px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    const bool sameSize = img.size() == px;
+    QPixmap pm = QPixmap::fromImage(sameSize ? img : img.scaled(px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
     pm.setDevicePixelRatio(dpr);
     scaled.insert(key, new QPixmap(pm), qMax(1, px.width() * px.height() * 4 / 1024));
+    // already the size it's shown at (discord's proxy sizes thumbnails for us): the shown copy is
+    // all there is to keep, the same pixels twice would only cost memory
+    if (sameSize)
+        originals.remove(url);
     return pm;
 }
 
