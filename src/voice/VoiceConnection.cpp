@@ -292,6 +292,8 @@ void VoiceConnection::onText(const QString &text)
         break;
     case Ready: {
         ssrc = quint32(d.value(QStringLiteral("ssrc")).toDouble());
+        qInfo("voice: ready, ssrc %u, udp %s:%d", ssrc, qPrintable(d.value(QStringLiteral("ip")).toString()),
+              d.value(QStringLiteral("port")).toInt());
         udpHost = d.value(QStringLiteral("ip")).toString();
         udpPort = quint16(d.value(QStringLiteral("port")).toInt());
         bool modeOk = false;
@@ -322,6 +324,7 @@ void VoiceConnection::onText(const QString &text)
             return;
         }
         const int version = d.value(QStringLiteral("dave_protocol_version")).toInt();
+        qInfo("voice: session described, mode %s, dave version %d", qPrintable(d.value(QStringLiteral("mode")).toString()), version);
         if (version > 0) {
             const QByteArray kp = dave->start(version);
             if (!kp.isEmpty())
@@ -368,9 +371,12 @@ void VoiceConnection::onText(const QString &text)
             send(DaveTransitionReady, QJsonObject { { QStringLiteral("transition_id"), id } });
         break;
     }
-    case DaveExecuteTransition:
-        dave->executeTransition(d.value(QStringLiteral("transition_id")).toInt());
+    case DaveExecuteTransition: {
+        const int id = d.value(QStringLiteral("transition_id")).toInt();
+        const bool done = dave->executeTransition(id);
+        qInfo("voice: dave transition %d executed%s, version %d", id, done ? "" : " (not the one we had ready)", dave->version());
         break;
+    }
     case DavePrepareEpoch:
         // a new group: everyone sends a key package again
         if (d.value(QStringLiteral("epoch")).toInt() == 1) {
@@ -409,6 +415,7 @@ void VoiceConnection::onBinary(const QByteArray &data)
         const int id = qFromBigEndian<quint16>(payload.constData());
         const QByteArray rest = payload.mid(2);
         const bool ok = op == DaveAnnounceCommit ? dave->processCommit(rest) : dave->processWelcome(rest);
+        qInfo("voice: dave %s for transition %d %s", op == DaveAnnounceCommit ? "commit" : "welcome", id, ok ? "applied" : "failed");
         if (!ok) {
             // the group's broken for us: say so and come back in with a fresh key package
             send(DaveInvalidCommitWelcome, QJsonObject { { QStringLiteral("transition_id"), id } });
@@ -434,6 +441,7 @@ void VoiceConnection::onClosed()
     if (st == State::Failed)
         return;
     const int code = ws.closeCode();
+    qInfo("voice: socket closed, code %d, \"%s\"", code, qPrintable(ws.closeReason()));
     // 4014: disconnected on purpose (kicked, moved, channel gone), 4004/4006: the session is no good,
     // 4017: discord wants end to end encryption we couldn't do. the rest is worth another try
     if (code == 4014 || code == 4004 || code == 4006 || code == 4011 || code == 4016 || code == 4017 || reconnects >= 5) {
@@ -476,6 +484,7 @@ void VoiceConnection::onUdp()
                 continue;
             discovered = true;
             discoveryTimer.stop();
+            qInfo("voice: ip discovery answered");
             const QString address = QString::fromLatin1(packet.constData() + 8);
             const quint16 port = qFromBigEndian<quint16>(packet.constData() + 72);
             send(SelectProtocol, QJsonObject {

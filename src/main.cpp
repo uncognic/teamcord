@@ -9,7 +9,46 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QStandardPaths>
 #include <QTimer>
+
+namespace {
+
+// warnings and what calls are doing, in teamcord.log next to the settings. a fresh one each start,
+// so it stays small and only says what this run did
+QFile *logFile = nullptr;
+QtMessageHandler previousHandler = nullptr;
+
+void logToFile(QtMsgType type, const QMessageLogContext &context, const QString &message)
+{
+    if (logFile && type != QtDebugMsg) {
+        static const char *names[] = { "debug", "warning", "critical", "fatal", "info" };
+        const QByteArray line = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz ")).toUtf8() + names[type] + ": "
+                                + message.toUtf8() + '\n';
+        logFile->write(line);
+        logFile->flush();
+    }
+    if (previousHandler)
+        previousHandler(type, context, message);
+}
+
+void openLog()
+{
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    QDir().mkpath(dir);
+    logFile = new QFile(dir + QStringLiteral("/teamcord.log"));
+    if (!logFile->open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        delete logFile;
+        logFile = nullptr;
+        return;
+    }
+    previousHandler = qInstallMessageHandler(logToFile);
+}
+
+} // namespace
 
 int main(int argc, char **argv)
 {
@@ -17,6 +56,7 @@ int main(int argc, char **argv)
     QApplication::setApplicationName(QStringLiteral("Teamcord"));
     QApplication::setOrganizationName(QStringLiteral("teamcord"));
     QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    openLog();
 
     QCommandLineParser args;
     args.addHelpOption();
