@@ -230,6 +230,20 @@ Channel channel(const QJsonObject &o, Snowflake guildId)
     c.locked = meta.value(QStringLiteral("locked")).toBool();
     // a thread object carries our thread member when we're in it
     c.joined = o.contains(QStringLiteral("member"));
+    for (const QJsonValue &v : o.value(QStringLiteral("applied_tags")).toArray())
+        c.appliedTags << id(v);
+    for (const QJsonValue &v : o.value(QStringLiteral("available_tags")).toArray()) {
+        const QJsonObject t = v.toObject();
+        ForumTag tag;
+        tag.id = id(t.value(QStringLiteral("id")));
+        tag.name = t.value(QStringLiteral("name")).toString();
+        tag.emoji = t.value(QStringLiteral("emoji_name")).toString();
+        tag.emojiId = id(t.value(QStringLiteral("emoji_id")));
+        tag.moderated = t.value(QStringLiteral("moderated")).toBool();
+        c.tags << tag;
+    }
+    constexpr int RequireTag = 1 << 4;
+    c.tagRequired = o.value(QStringLiteral("flags")).toInt() & RequireTag;
 
     // with DEDUPE_USER_OBJECTS dms carry recipient_ids, older payloads carry full users
     for (const QJsonValue &v : o.value(QStringLiteral("recipient_ids")).toArray())

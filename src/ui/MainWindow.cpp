@@ -27,6 +27,7 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QListWidget>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -355,29 +356,65 @@ void MainWindow::newThread(Snowflake channelId)
     name->setMinimumWidth(320);
     form->addRow(forum ? tr("Title") : tr("Name"), name);
     QPlainTextEdit *first = nullptr;
+    QListWidget *tagList = nullptr;
     if (forum) {
         first = new QPlainTextEdit(&dialog);
         first->setFixedHeight(QFontMetrics(theme::chatFont()).lineSpacing() * 6 + 8);
         form->addRow(tr("Message"), first);
     }
+    if (forum && !c->tags.isEmpty()) {
+        // tags side by side, wrapping. moderated ones only for those allowed to use them
+        tagList = new QListWidget(&dialog);
+        tagList->setFlow(QListView::LeftToRight);
+        tagList->setWrapping(true);
+        tagList->setResizeMode(QListView::Adjust);
+        tagList->setSpacing(2);
+        tagList->setSelectionMode(QAbstractItemView::NoSelection);
+        tagList->setFixedHeight(QFontMetrics(theme::uiFont()).height() * 3 + 20);
+        const bool mod = client->canManageThreads(channelId);
+        for (const ForumTag &t : c->tags) {
+            auto *item = new QListWidgetItem(t.emoji.isEmpty() ? t.name : t.emoji + QLatin1Char(' ') + t.name, tagList);
+            item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(t.id));
+            item->setCheckState(Qt::Unchecked);
+            Qt::ItemFlags flags = Qt::ItemIsUserCheckable;
+            if (!t.moderated || mod)
+                flags |= Qt::ItemIsEnabled;
+            else
+                item->setToolTip(tr("Only moderators can use this tag"));
+            item->setFlags(flags);
+        }
+        form->addRow(c->tagRequired ? tr("Tags (at least one)") : tr("Tags"), tagList);
+    }
+    const auto pickedTags = [tagList] {
+        QList<Snowflake> out;
+        for (int i = 0; tagList && i < tagList->count(); ++i)
+            if (tagList->item(i)->checkState() == Qt::Checked)
+                out << tagList->item(i)->data(Qt::UserRole).toULongLong();
+        return out;
+    };
+    const bool needTag = forum && c->tagRequired && tagList;
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Ok)->setText(forum ? tr("Post") : tr("Create"));
     buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
-    // a name, and for a post something to say
+    // a name, for a post something to say, and the tags the forum wants (five at most, discord's limit)
     const auto check = [=] {
+        const qsizetype tags = pickedTags().size();
         buttons->button(QDialogButtonBox::Ok)->setEnabled(!name->text().trimmed().isEmpty()
-                                                          && (!first || !first->toPlainText().trimmed().isEmpty()));
+                                                          && (!first || !first->toPlainText().trimmed().isEmpty())
+                                                          && (!needTag || tags > 0) && tags <= 5);
     };
     connect(name, &QLineEdit::textChanged, &dialog, check);
     if (first)
         connect(first, &QPlainTextEdit::textChanged, &dialog, check);
+    if (tagList)
+        connect(tagList, &QListWidget::itemChanged, &dialog, check);
     form->addRow(buttons);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (dialog.exec() != QDialog::Accepted)
         return;
     QPointer<MainWindow> self(this);
-    client->createThread(channelId, 0, name->text(), first ? first->toPlainText().trimmed() : QString(), [self](Snowflake id) {
+    client->createThread(channelId, 0, name->text(), first ? first->toPlainText().trimmed() : QString(), pickedTags(), [self](Snowflake id) {
         if (self && id)
             self->openThread(id, false);
     });

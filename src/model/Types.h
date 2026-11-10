@@ -36,6 +36,15 @@ struct Overwrite {
 
 enum class ChannelKind { Text, Voice, Category, Announcement, Forum, Dm, GroupDm, Stage, Thread, Other };
 
+// a label a forum's posts can carry
+struct ForumTag {
+    Snowflake id = 0;
+    QString name;
+    QString emoji;          // a unicode one, or empty
+    Snowflake emojiId = 0;  // a custom one
+    bool moderated = false; // only those who can manage threads may put it on
+};
+
 struct Channel {
     Snowflake id = 0;
     Snowflake guildId = 0;  // 0 for dms
@@ -60,6 +69,10 @@ struct Channel {
     bool joined = false;   // we're a member, so it shows in the tree
     bool archived = false;
     bool locked = false;
+    QList<Snowflake> appliedTags; // a forum post's tags
+    // forums
+    QList<ForumTag> tags;
+    bool tagRequired = false; // a new post needs at least one
 
     bool isDm() const { return kind == ChannelKind::Dm || kind == ChannelKind::GroupDm; }
     bool isText() const

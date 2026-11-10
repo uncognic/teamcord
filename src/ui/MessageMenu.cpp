@@ -104,7 +104,7 @@ void show(Client *client, const Store *store, ChannelPane *pane, Snowflake messa
             if (!ok || name.trimmed().isEmpty())
                 return;
             QPointer<ChannelPane> where(pane);
-            client->createThread(channelId, messageId, name, {}, [where](Snowflake id) {
+            client->createThread(channelId, messageId, name, {}, {}, [where](Snowflake id) {
                 if (where && id)
                     emit where->threadOpenRequested(id, false);
             });

@@ -104,12 +104,14 @@ public:
     void deleteMessage(Snowflake channelId, Snowflake messageId);
     // adds ours to the message's reaction at index, or takes it back if it's there
     void toggleReaction(Snowflake channelId, Snowflake messageId, int index);
-    // a channel's active or archived threads, 25 a page
-    void searchThreads(Snowflake channelId, bool archived, int offset, std::function<void(const ThreadPage &)> done);
+    // a channel's active or archived threads, 25 a page. a forum's can be only those with a tag
+    void searchThreads(Snowflake channelId, bool archived, int offset, Snowflake tagId, std::function<void(const ThreadPage &)> done);
     // a new thread: from a message (fromMessage), an empty one in a text channel, or a forum post
     // (content is its first message, forums need one). done gets the thread's id, 0 if it failed
     void createThread(Snowflake channelId, Snowflake fromMessage, const QString &name, const QString &content,
-                      std::function<void(Snowflake)> done);
+                      const QList<Snowflake> &tags, std::function<void(Snowflake)> done);
+    // moderated forum tags, archiving and locking other people's threads
+    bool canManageThreads(Snowflake channelId) const;
     // join or leave a thread: it shows in the tree or stops showing
     void setThreadJoined(Snowflake threadId, bool join);
     // a thread we only know the id of, put in the store so it can be opened
@@ -184,7 +186,8 @@ private:
     // the thread object a message carries, if it started one
     void storeMessageThread(const QJsonObject &message);
     void runSearch(const QString &path, std::function<void(const SearchResult &)> done, int tries);
-    void runThreadSearch(Snowflake channelId, bool archived, int offset, std::function<void(const ThreadPage &)> done, int tries);
+    void runThreadSearch(Snowflake channelId, bool archived, int offset, Snowflake tagId, std::function<void(const ThreadPage &)> done,
+                         int tries);
     void handleRole(const QJsonObject &d, bool removed);
     void handleMemberUpdate(const QJsonObject &d);
     // read state, mute and voice users aren't in channel objects, carry them over

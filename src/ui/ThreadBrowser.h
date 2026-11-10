@@ -46,6 +46,7 @@ private:
     QListWidget *list;
     QLabel *status;
     bool archived = false;
+    Snowflake tagFilter = 0; // a forum's posts with this tag only
     int offset = 0;
     quint64 generation = 0; // a reply for an earlier tab or page is ignored
     bool chosen = false;    // a click can come as both clicked and activated

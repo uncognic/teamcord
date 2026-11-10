@@ -17,6 +17,7 @@
 #include <QScreen>
 #include <QStyledItemDelegate>
 #include <QToolButton>
+#include <QComboBox>
 #include <QVBoxLayout>
 
 namespace tc {
@@ -89,7 +90,33 @@ public:
         QString name = t->name;
         if (t->locked)
             name += QStringLiteral(" (locked)");
-        p->drawText(QRect(x, r.top(), w, r.height()), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(f).elidedText(name, Qt::ElideRight, w));
+        // a post's tags as small boxes after its name, the name gives way first
+        QStringList tagNames;
+        if (const Channel *forum = store->channel(t->parentId))
+            for (Snowflake id : t->appliedTags)
+                for (const ForumTag &tag : forum->tags)
+                    if (tag.id == id)
+                        tagNames << (tag.emoji.isEmpty() ? tag.name : tag.emoji + QLatin1Char(' ') + tag.name);
+        int tagsW = 0;
+        for (const QString &tn : std::as_const(tagNames))
+            tagsW += sfm.horizontalAdvance(tn) + 10;
+        tagsW = qMin(tagsW, w / 2);
+        const QString shown = QFontMetrics(f).elidedText(name, Qt::ElideRight, w - tagsW);
+        p->drawText(QRect(x, r.top(), w - tagsW, r.height()), Qt::AlignLeft | Qt::AlignVCenter, shown);
+        int tx = x + QFontMetrics(f).horizontalAdvance(shown) + 6;
+        p->setFont(theme::smallFont());
+        for (const QString &tn : std::as_const(tagNames)) {
+            const int tw = sfm.horizontalAdvance(tn) + 8;
+            if (tx + tw > x + w)
+                break;
+            const QRect box(tx, cy - sfm.height() / 2 - 1, tw, sfm.height() + 2);
+            p->setPen(Qt::NoPen);
+            p->setBrush(selected ? c.highlight.darker(130) : c.embedBg);
+            p->drawRoundedRect(box, 3, 3);
+            p->setPen(selected ? c.highlightText : c.textDim);
+            p->drawText(box, Qt::AlignCenter, tn);
+            tx += tw + 2;
+        }
     }
 
 private:
@@ -135,6 +162,19 @@ ThreadBrowser::ThreadBrowser(const Store *store, Client *client, Snowflake chann
         top->addWidget(b);
     }
     activeBtn->setChecked(true);
+    if (forum && !ch->tags.isEmpty()) {
+        // only the posts with one tag
+        auto *tagBox = new QComboBox(this);
+        tagBox->addItem(tr("All tags"), 0);
+        for (const ForumTag &t : ch->tags)
+            tagBox->addItem(t.emoji.isEmpty() ? t.name : t.emoji + QLatin1Char(' ') + t.name, QVariant::fromValue<qulonglong>(t.id));
+        tagBox->setFont(theme::smallFont());
+        top->insertWidget(1, tagBox);
+        connect(tagBox, &QComboBox::currentIndexChanged, this, [this, tagBox] {
+            tagFilter = tagBox->currentData().toULongLong();
+            load(false);
+        });
+    }
     auto *create = new QToolButton(this);
     create->setText(forum ? tr("New Post...") : tr("New Thread..."));
     create->setIcon(icons::get(QStringLiteral("plus")));
@@ -156,7 +196,8 @@ ThreadBrowser::ThreadBrowser(const Store *store, Client *client, Snowflake chann
     list->setFrameShape(QFrame::NoFrame);
     list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list->setStyleSheet(QStringLiteral("QListWidget { background: %1; }").arg(c.chatBg.name()));
-    list->setFixedSize(320, 280);
+    list->setMinimumWidth(320);
+    list->setFixedHeight(280);
     root->addWidget(list);
 
     status = new QLabel(this);
@@ -217,7 +258,7 @@ void ThreadBrowser::load(bool more)
     }
     status->setText(tr("Loading..."));
     QPointer<ThreadBrowser> self(this);
-    client->searchThreads(channelId, archived, offset, [self, mine](const ThreadPage &page) {
+    client->searchThreads(channelId, archived, offset, tagFilter, [self, mine](const ThreadPage &page) {
         if (!self || self->generation != mine)
             return;
         if (!page.error.isEmpty()) {

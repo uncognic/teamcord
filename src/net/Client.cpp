@@ -25,6 +25,7 @@ namespace {
 constexpr quint64 PermAdministrator = 1ull << 3;
 constexpr quint64 PermViewChannel = 1ull << 10;
 constexpr quint64 PermManageMessages = 1ull << 13;
+constexpr quint64 PermManageThreads = 1ull << 34;
 constexpr quint64 AllPermissions = ~0ull;
 
 // messages per history request, the most the api gives
@@ -758,6 +759,17 @@ void Client::pruneTyping()
         typingTimer.stop();
     for (Snowflake id : std::as_const(changed))
         emit typingChanged(id);
+}
+
+bool Client::canManageThreads(Snowflake channelId) const
+{
+    const Channel *c = store->channel(channelId);
+    if (c && c->kind == ChannelKind::Thread)
+        c = store->channel(c->parentId);
+    if (!c || !c->guildId)
+        return false;
+    const auto g = store->guilds.constFind(c->guildId);
+    return g != store->guilds.constEnd() && (permissions(*g, *c) & PermManageThreads);
 }
 
 bool Client::canManageMessages(Snowflake channelId) const
@@ -2114,12 +2126,12 @@ void Client::storeMessageThread(const QJsonObject &message)
         storeThread(guildId, t);
 }
 
-void Client::searchThreads(Snowflake channelId, bool archived, int offset, std::function<void(const ThreadPage &)> done)
+void Client::searchThreads(Snowflake channelId, bool archived, int offset, Snowflake tagId, std::function<void(const ThreadPage &)> done)
 {
-    runThreadSearch(channelId, archived, offset, std::move(done), 0);
+    runThreadSearch(channelId, archived, offset, tagId, std::move(done), 0);
 }
 
-void Client::runThreadSearch(Snowflake channelId, bool archived, int offset, std::function<void(const ThreadPage &)> done,
+void Client::runThreadSearch(Snowflake channelId, bool archived, int offset, Snowflake tagId, std::function<void(const ThreadPage &)> done,
                              int tries)
 {
     const Channel *c = store->channel(channelId);
@@ -2133,6 +2145,8 @@ void Client::runThreadSearch(Snowflake channelId, bool archived, int offset, std
                        .arg(archived ? QStringLiteral("true") : QStringLiteral("false"));
     if (offset > 0)
         path += QStringLiteral("&offset=%1").arg(offset);
+    if (tagId)
+        path += QStringLiteral("&tag=%1&tag_setting=match_some").arg(tagId);
     const quint64 mine = attempt;
     rest.get(path, [=, this](const RestReply &r) {
         if (attempt != mine)
@@ -2143,7 +2157,7 @@ void Client::runThreadSearch(Snowflake channelId, bool archived, int offset, std
             if (tries < 3) {
                 const double wait = qBound(1.0, r.json.object().value(str("retry_after")).toDouble(1.0), 10.0);
                 QTimer::singleShot(int(wait * 1000), this,
-                                   [=, this] { runThreadSearch(channelId, archived, offset, done, tries + 1); });
+                                   [=, this] { runThreadSearch(channelId, archived, offset, tagId, done, tries + 1); });
                 return;
             }
             page.error = tr("Discord is still indexing this channel's threads, try again in a bit.");
@@ -2172,7 +2186,7 @@ void Client::runThreadSearch(Snowflake channelId, bool archived, int offset, std
 }
 
 void Client::createThread(Snowflake channelId, Snowflake fromMessage, const QString &name, const QString &content,
-                          std::function<void(Snowflake)> done)
+                          const QList<Snowflake> &tags, std::function<void(Snowflake)> done)
 {
     const Channel *c = store->channel(channelId);
     if (!c || !c->guildId || name.trimmed().isEmpty()) {
@@ -2188,9 +2202,12 @@ void Client::createThread(Snowflake channelId, Snowflake fromMessage, const QStr
         body = json::object({ { "name", name.trimmed() }, { "auto_archive_duration", ThreeDays } }).text;
     } else if (c->kind == ChannelKind::Forum) {
         path = QStringLiteral("/channels/%1/threads").arg(channelId);
+        QList<json::Raw> applied;
+        for (Snowflake t : tags)
+            applied << json::Raw(json::idString(t));
         body = json::object({ { "name", name.trimmed() },
                               { "auto_archive_duration", ThreeDays },
-                              { "applied_tags", json::array({}) },
+                              { "applied_tags", json::array(applied) },
                               { "message", json::object({ { "content", content } }) } })
                    .text;
     } else {
