@@ -43,6 +43,7 @@ public:
         ComposeMaxLines,
         ScrollLines,        // per wheel step in chat
         InvertScroll,
+        HideBlocked,        // blocked people's messages fold into "n blocked messages"
         // style
         ChatFontFamily,     // empty for the interface font
         ChatFontSize,       // points, view > zoom moves it

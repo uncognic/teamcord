@@ -224,6 +224,7 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     connect(nav, &NavTree::markReadRequested, client, &Client::markAllRead);
     connect(nav, &NavTree::friendsActivated, this, &MainWindow::showFriends);
     connect(client, &Client::relationshipsChanged, nav, &NavTree::updateFriends);
+    connect(client, &Client::relationshipsChanged, this, [this] { pane->refreshMessages(); });
     connect(pane, &ChannelPane::memberRowsWanted, client, &Client::requestMemberRows);
     connect(pane, &ChannelPane::threadOpenRequested, this, &MainWindow::openThread);
     connect(pane, &ChannelPane::backRequested, this, &MainWindow::goBack);

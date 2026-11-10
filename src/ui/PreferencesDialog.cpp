@@ -213,6 +213,8 @@ void PreferencesDialog::buildPages()
     QGroupBox *reading = addGroup(chat, 0, tr("Reading"));
     check(chat, reading, Prefs::MarkReadOnView, tr("Mark channels read while viewing them"),
           tr("Off, a channel stays unread until you press Esc or use Mark as Read"));
+    check(chat, reading, Prefs::HideBlocked, tr("Fold away messages from people I blocked"),
+          tr("They show as a line saying how many, click it to read them"));
 
     QGroupBox *away = addGroup(chat, 1, tr("Idle"));
     check(chat, away, Prefs::IdleDetection, tr("Show me as idle when I'm away"),

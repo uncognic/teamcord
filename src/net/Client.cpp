@@ -835,7 +835,7 @@ void Client::handleMessageCreate(const QJsonObject &d)
     emit channelStateChanged(channelId);
     if (watching && m.authorId != store->selfId)
         markRead(channelId);
-    if (m.authorId != store->selfId && !c->muted) {
+    if (m.authorId != store->selfId && !c->muted && store->relationships.value(m.authorId) != Relationship::Blocked) {
         bool notable = c->isDm();
         if (!notable) {
             const Guild &g = store->guilds.value(c->guildId);

@@ -79,6 +79,14 @@ public:
     int spoilerAt(int row, int width, const QPoint &pos) const;
     // show that spoiler from now on
     void reveal(Snowflake messageId, int spoiler);
+    // from someone we blocked and folded away
+    bool blockedHidden(int row) const;
+    // the "n blocked messages" line under pos
+    bool blockedAt(int row, int width, const QPoint &pos) const;
+    // unfold the run of blocked messages starting at row
+    void showBlocked(int row);
+    // ones clicked open
+    QSet<Snowflake> shownBlocked;
 
     // selected text, from one place in a message's text to another, rows in order. none while fromRow < 0
     struct Selection {
@@ -122,7 +130,14 @@ private:
         QList<EmbedLayout> embeds;
         QList<QRect> reactions;
         QRect thread; // "thread name, 12 messages" under a message that started one
+        // folded blocked messages: the first of a run says how many (and is clickable), the
+        // rest of it is -1 and takes no room
+        int blocked = 0;
+        QRect blockedRect;
     };
+    // this row belongs to the folded run above it, it doesn't start one
+    bool continuesBlocked(int row) const;
+    bool unreadLineAt(int row) const;
 
     // withDocs false is enough for the height: known heights are reused without building text
     Layout layoutFor(int row, int width, bool withDocs = true) const;
@@ -232,6 +247,7 @@ private:
     Snowflake pressedAuthor = 0;
     Snowflake pressedReply = 0;
     std::pair<Snowflake, int> pressedSpoiler { 0, -1 };
+    Snowflake pressedBlocked = 0;
     SelEnd selAnchor;
     SelEnd selHead;
     SelEnd pressedAt; // where a drag would start

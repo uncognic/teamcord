@@ -406,8 +406,12 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
         L.dayRect = QRect(0, y, width, sfm.height());
         y += sfm.height() + 2;
     }
+    if (continuesBlocked(row)) {
+        L.blocked = -1;
+        return L;
+    }
     // the first one we hadn't read gets a line above it
-    if (unreadAfter && m.id > unreadAfter && (row == 0 || model->at(row - 1).id <= unreadAfter) && pref(Prefs::UnreadDivider)) {
+    if (unreadLineAt(row)) {
         y += 3;
         L.unreadRect = QRect(0, y, width, sfm.height());
         y += sfm.height() + 1;
@@ -415,6 +419,19 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
     L.top = !L.unreadRect.isNull() ? L.unreadRect.bottom() + 2 : L.day ? L.dayRect.bottom() + 3 : y;
 
     const int extra = prefInt(Prefs::ExtraSpacing);
+    if (blockedHidden(row)) {
+        // one line for the whole run
+        int n = 1;
+        while (row + n < model->rowCount() && continuesBlocked(row + n))
+            ++n;
+        L.group = false;
+        L.blocked = n;
+        y += GroupTop + extra;
+        L.blockedRect = QRect(textX, y, textW, fm.height());
+        y += fm.height() + GroupTop;
+        L.height = y;
+        return L;
+    }
     if (L.group) {
         y += GroupTop + extra;
         if (m.replyTo) {
@@ -550,6 +567,44 @@ Snowflake MessageDelegate::authorAt(int row, int width, const QPoint &pos) const
     const int nameW = QFontMetrics(bold).horizontalAdvance(model->store()->nameIn(ch ? ch->guildId : 0, m.authorId));
     const QRect name(L.headerRect.left(), L.headerRect.top(), nameW, L.headerRect.height());
     return name.contains(pos) ? m.authorId : 0;
+}
+
+bool MessageDelegate::blockedHidden(int row) const
+{
+    const Message &m = model->at(row);
+    return pref(Prefs::HideBlocked) && model->store()->relationships.value(m.authorId) == Relationship::Blocked
+           && !shownBlocked.contains(m.id);
+}
+
+bool MessageDelegate::unreadLineAt(int row) const
+{
+    const Message &m = model->at(row);
+    return unreadAfter && m.id > unreadAfter && (row == 0 || model->at(row - 1).id <= unreadAfter) && pref(Prefs::UnreadDivider);
+}
+
+bool MessageDelegate::continuesBlocked(int row) const
+{
+    // a day or the new line breaks the run, the next part gets its own line
+    return row > 0 && blockedHidden(row) && blockedHidden(row - 1) && !(model->startsDay(row) && pref(Prefs::DayDividers))
+           && !unreadLineAt(row);
+}
+
+bool MessageDelegate::blockedAt(int row, int width, const QPoint &pos) const
+{
+    const Layout L = layoutFor(row, width, false);
+    return L.blocked > 0 && L.blockedRect.contains(pos);
+}
+
+void MessageDelegate::showBlocked(int row)
+{
+    if (!blockedHidden(row))
+        return;
+    // the whole run first: once its first is shown the rest wouldn't count as continuing it
+    int end = row + 1;
+    while (end < model->rowCount() && continuesBlocked(end))
+        ++end;
+    for (int r = row; r < end; ++r)
+        shownBlocked.insert(model->at(r).id);
 }
 
 int MessageDelegate::textPosAt(int row, int width, const QPoint &pos) const
@@ -742,6 +797,21 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
         p->setFont(tag);
         p->setPen(Qt::white);
         p->drawText(box, Qt::AlignCenter, label);
+    }
+
+    if (L.blocked) {
+        if (L.blocked > 0) {
+            const QRect br = L.blockedRect.translated(o);
+            const QString what = L.blocked == 1 ? tr("1 blocked message") : tr("%1 blocked messages").arg(L.blocked);
+            p->setFont(theme::chatFont());
+            p->setPen(c.textMuted);
+            p->drawText(br, Qt::AlignLeft | Qt::AlignVCenter, what);
+            const int x = br.left() + QFontMetrics(theme::chatFont()).horizontalAdvance(what + QLatin1String("  "));
+            p->setPen(hover ? c.textBright : c.link);
+            p->drawText(QRect(x, br.top(), br.right() - x, br.height()), Qt::AlignLeft | Qt::AlignVCenter, tr("Show"));
+        }
+        p->restore();
+        return;
     }
 
     // highlight only the message itself, not the day divider above it
@@ -1123,6 +1193,7 @@ void MessageView::setChannel(Snowflake channelId)
     delegate->highlighted = 0;
     delegate->unreadAfter = 0;
     delegate->revealed.clear();
+    delegate->shownBlocked.clear();
     clearSelection();
     placePresent();
 }
@@ -1289,9 +1360,16 @@ void MessageView::mouseMoveEvent(QMouseEvent *e)
     const Snowflake reply = replyAt(pos);
     if (reply)
         tip = tr("Go to the message this answers");
-    const bool spoiler = spoilerAt(pos).second >= 0;
+    bool spoiler = spoilerAt(pos).second >= 0;
     if (spoiler)
         tip = tr("Spoiler, click to show");
+    if (const QModelIndex index = indexAt(pos); index.isValid()) {
+        const QRect r = visualRect(index);
+        if (delegate->blockedAt(index.row(), r.width(), pos - r.topLeft())) {
+            tip = tr("From someone you blocked, click to show");
+            spoiler = true;
+        }
+    }
     viewport()->setCursor(url.isEmpty() && reaction < 0 && !thread && !author && !reply && !spoiler ? Qt::ArrowCursor
                                                                                                       : Qt::PointingHandCursor);
     viewport()->setToolTip(tip);
@@ -1362,6 +1440,8 @@ QString MessageView::selectedText() const
     const Channel *ch = st->channel(model->channelId());
     QStringList lines;
     for (int row = s.fromRow; row <= s.toRow; ++row) {
+        if (delegate->blockedHidden(row))
+            continue;
         const Message &m = model->at(row);
         const int to = row == s.toRow ? s.toPos : INT_MAX;
         QString text = delegate->textOf(row, w, row == s.fromRow ? s.fromPos : 0, to);
@@ -1445,6 +1525,12 @@ void MessageView::mousePressEvent(QMouseEvent *e)
     pressedAuthor = left ? authorAt(e->position().toPoint()) : 0;
     pressedReply = left ? replyAt(e->position().toPoint()) : 0;
     pressedSpoiler = left ? spoilerAt(e->position().toPoint()) : std::pair<Snowflake, int> { 0, -1 };
+    pressedBlocked = 0;
+    if (const QModelIndex index = indexAt(e->position().toPoint()); left && index.isValid()) {
+        const QRect r = visualRect(index);
+        if (delegate->blockedAt(index.row(), r.width(), e->position().toPoint() - r.topLeft()))
+            pressedBlocked = model->at(index.row()).id;
+    }
     QListView::mousePressEvent(e);
 }
 
@@ -1483,6 +1569,14 @@ void MessageView::mouseReleaseEvent(QMouseEvent *e)
         if (m)
             model->updateMessage(*m);
         settle(atBottom());
+    } else if (const Snowflake blocked = std::exchange(pressedBlocked, 0); blocked) {
+        const int row = model->rowOf(blocked);
+        const QModelIndex index = model->index(row);
+        const QRect r = visualRect(index);
+        if (row >= 0 && delegate->blockedAt(row, r.width(), e->position().toPoint() - r.topLeft())) {
+            delegate->showBlocked(row);
+            settle(false);
+        }
     }
     QListView::mouseReleaseEvent(e);
 }
