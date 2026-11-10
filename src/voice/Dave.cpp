@@ -25,11 +25,25 @@ QByteArray idText(Snowflake id)
     return QByteArray::number(id);
 }
 
+// libdave says everything it does on stderr unless told otherwise: only what went wrong, through qt
+void logSink(DAVELoggingSeverity severity, const char *file, int line, const char *message)
+{
+    if (severity == DAVE_LOGGING_SEVERITY_ERROR)
+        qWarning("dave error (%s:%d): %s", file, line, message);
+    else if (severity == DAVE_LOGGING_SEVERITY_WARNING)
+        qWarning("dave: %s", message);
+}
+
 } // namespace
 
 Dave::Dave(Snowflake selfId, Snowflake channelId)
     : self(selfId), channel(channelId)
 {
+    static const bool quiet = [] {
+        daveSetLogSinkCallback(logSink);
+        return true;
+    }();
+    Q_UNUSED(quiet);
     session = daveSessionCreate(nullptr, nullptr, mlsFailure, nullptr);
     encryptor = daveEncryptorCreate();
     // nothing to encrypt with until the group has keys: frames go out as they are meanwhile

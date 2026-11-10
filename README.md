@@ -15,15 +15,17 @@ dense text-first chat. Qt 6 Widgets and C++20, no web views, light on memory.
 - Tray icon, desktop notifications, taskbar flashing
 - A long Preferences dialog (Tools > Preferences) for how all of it looks and behaves
 
-Voice isn't supported.
+Voice channels and DM calls, end to end encrypted like Discord's own. No video or screen sharing yet.
 
 Teamcord logs in with your own account. Discord doesn't allow third-party clients, so using one is at your
 own risk.
 
 ## Building
 
-Needs CMake 3.21+, a C++20 compiler and Qt 6.5+ with the Svg and WebSockets modules. QtKeychain and
-curl-impersonate are fetched by CMake.
+Needs CMake 3.21+, a C++20 compiler and Qt 6.5+ with the Svg, WebSockets and Multimedia modules. QtKeychain and
+curl-impersonate are fetched by CMake. For calls, the first configure also downloads and builds opus and
+libdave (Discord's call encryption, with mlspp, and BoringSSL on Windows or the system's OpenSSL 3 on
+Linux), which takes a while once. `-DTEAMCORD_VOICE=OFF` builds without calls and skips that.
 
 Windows (Visual Studio 2026, Qt msvc kit):
 

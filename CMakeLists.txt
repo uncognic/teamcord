@@ -8,8 +8,9 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Svg Network WebSockets)
 qt_standard_project_setup()
 
 # calls: voice channels and dm calls. needs opus and libdave, downloaded and built once on the
-# first configure with this on (see cmake/Voice.cmake), so it starts off
-option(TEAMCORD_VOICE "Voice calls (downloads and builds opus and libdave once)" OFF)
+# first configure (see cmake/Voice.cmake). -DTEAMCORD_VOICE=OFF builds without calls and without
+# downloading them
+option(TEAMCORD_VOICE "Voice calls (downloads and builds opus and libdave once)" ON)
 
 file(GLOB_RECURSE TEAMCORD_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
 if(NOT TEAMCORD_VOICE)

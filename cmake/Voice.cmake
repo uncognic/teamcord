@@ -62,11 +62,19 @@ function(_dave_build name src)
     if(NOT r EQUAL 0)
         message(FATAL_ERROR "libdave: configuring ${name} failed:\n${out}")
     endif()
+    # built, then installed on its own: with visual studio an install target built in parallel can
+    # go looking for the dll before the link that makes it has finished
     execute_process(
-        COMMAND "${CMAKE_COMMAND}" --build "${bin}" --config Release --target install --parallel
+        COMMAND "${CMAKE_COMMAND}" --build "${bin}" --config Release --parallel
         RESULT_VARIABLE r OUTPUT_VARIABLE out ERROR_VARIABLE out)
     if(NOT r EQUAL 0)
         message(FATAL_ERROR "libdave: building ${name} failed:\n${out}")
+    endif()
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" --install "${bin}" --config Release
+        RESULT_VARIABLE r OUTPUT_VARIABLE out ERROR_VARIABLE out)
+    if(NOT r EQUAL 0)
+        message(FATAL_ERROR "libdave: installing ${name} failed:\n${out}")
     endif()
 endfunction()
 
