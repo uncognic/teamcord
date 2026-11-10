@@ -191,6 +191,8 @@ void PreferencesDialog::buildPages()
     check(general, display, Prefs::CustomEmojiImages, tr("Show custom emoji as images"),
           tr("Off, they're written as :name:"));
     check(general, display, Prefs::JumboEmoji, tr("Large emoji in emoji-only messages"));
+    combo(general, display, Prefs::AnimateEmoji, tr("Animated emoji"),
+          { { tr("Don't animate"), 0 }, { tr("Animate while Teamcord is active"), 1 }, { tr("Always animate"), 2 } });
     check(general, display, Prefs::DayDividers, tr("Show day dividers"));
     check(general, display, Prefs::UnreadDivider, tr("Mark where new messages start"),
           tr("A red line above the first message you hadn't read when you opened the channel"));

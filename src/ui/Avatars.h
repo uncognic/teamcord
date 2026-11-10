@@ -25,7 +25,7 @@ QPixmap guild(const Store &store, Snowflake guildId, int size, qreal dpr);
 QPixmap dm(const Store &store, Snowflake channelId, int size, qreal dpr);
 
 // a custom emoji, null while it downloads
-QPixmap emoji(Snowflake emojiId, int size, qreal dpr);
+QPixmap emoji(Snowflake emojiId, int size, qreal dpr, bool animated = false);
 
 // colored square with an initial, shown while nothing better is available
 QPixmap letter(Snowflake id, const QString &name, int size, qreal dpr);

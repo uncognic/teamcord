@@ -24,6 +24,9 @@ public:
     QPixmap get(const QString &url, int size, qreal dpr);
     // same, stretched to this size, so pass one with the image's aspect ratio
     QPixmap get(const QString &url, QSize size, qreal dpr);
+    // the file as downloaded, for what needs more than the first frame. empty while it
+    // downloads (loaded() fires) or if it couldn't be fetched
+    QByteArray data(const QString &url);
     // everything decoded and on disk goes, it's fetched again as needed
     void clear();
     // what's on disk now, in bytes

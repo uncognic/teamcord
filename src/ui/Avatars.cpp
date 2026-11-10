@@ -2,6 +2,7 @@
 
 #include "model/Prefs.h"
 #include "net/ImageCache.h"
+#include "ui/Animations.h"
 
 #include <QHash>
 #include <QPainter>
@@ -106,9 +107,15 @@ QPixmap guild(const Store &store, Snowflake guildId, int size, qreal dpr)
     return letter(guildId, it->name, size, dpr);
 }
 
-QPixmap emoji(Snowflake emojiId, int size, qreal dpr)
+QPixmap emoji(Snowflake emojiId, int size, qreal dpr, bool animated)
 {
-    // animated ones come as their first frame in png
+    // animated ones move when they may, else (and while the gif comes) the png is their first frame
+    if (animated && images && Animations::enabled()) {
+        const QString url = QLatin1String(Cdn) + QStringLiteral("/emojis/%1.gif?size=%2").arg(emojiId).arg(cdnSize(size, dpr));
+        const QPixmap pm = Animations::instance().frame(url, size, dpr);
+        if (!pm.isNull())
+            return pm;
+    }
     return fromCdn(QStringLiteral("/emojis/%1.png").arg(emojiId), size, dpr);
 }
 

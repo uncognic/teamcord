@@ -293,6 +293,7 @@ Reaction reactionEmoji(const QJsonObject &e)
 {
     Reaction r;
     r.emojiId = id(e.value(QStringLiteral("id")));
+    r.animated = e.value(QStringLiteral("animated")).toBool();
     r.name = e.value(QStringLiteral("name")).toString();
     r.emoji = r.emojiId ? QLatin1Char(':') + r.name + QLatin1Char(':') : r.name;
     return r;

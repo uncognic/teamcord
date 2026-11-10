@@ -43,6 +43,7 @@ public:
         ComposeMaxLines,
         ScrollLines,        // per wheel step in chat
         InvertScroll,
+        AnimateEmoji,       // 0 never, 1 while the window is active, 2 always
         HideBlocked,        // blocked people's messages fold into "n blocked messages"
         // style
         ChatFontFamily,     // empty for the interface font

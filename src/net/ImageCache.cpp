@@ -100,6 +100,15 @@ QImage ImageCache::original(const QString &url)
     return img;
 }
 
+QByteArray ImageCache::data(const QString &url)
+{
+    QFile f(diskPath(url));
+    if (f.open(QIODevice::ReadOnly))
+        return f.readAll();
+    fetch(url);
+    return {};
+}
+
 void ImageCache::fetch(const QString &url)
 {
     if (pending.contains(url))

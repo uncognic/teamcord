@@ -2,6 +2,7 @@
 
 #include "model/Prefs.h"
 #include "net/ImageCache.h"
+#include "ui/Animations.h"
 #include "ui/Avatars.h"
 #include "ui/Icons.h"
 #include "ui/Markdown.h"
@@ -77,8 +78,11 @@ protected:
         if (type != QTextDocument::ImageResource || name.scheme() != QLatin1String("emoji"))
             return QTextDocument::loadResource(type, name);
         const int size = qBound(1, QUrlQuery(name).queryItemValue(QStringLiteral("size")).toInt(), 128);
+
         const qreal dpr = qApp->devicePixelRatio();
-        QPixmap pm = avatars::emoji(name.path().toULongLong(), size, dpr);
+        // not cached by the document, so an animated one gets its current frame each paint
+        const QUrlQuery query(name);
+        QPixmap pm = avatars::emoji(name.path().toULongLong(), size, dpr, query.hasQueryItem(QStringLiteral("animated")));
         if (pm.isNull()) {
             pm = QPixmap(qRound(size * dpr), qRound(size * dpr));
             pm.setDevicePixelRatio(dpr);
@@ -997,7 +1001,7 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
             continue;
         }
         const QRect img(rr.left() + 5, rr.top() + (rr.height() - ReactionEmoji) / 2, ReactionEmoji, ReactionEmoji);
-        const QPixmap pm = avatars::emoji(rc.emojiId, ReactionEmoji, dpr);
+        const QPixmap pm = avatars::emoji(rc.emojiId, ReactionEmoji, dpr, rc.animated);
         if (!pm.isNull())
             p->drawPixmap(img, pm);
         p->drawText(QRect(img.right() + 1, rr.top(), rr.right() - img.right(), rr.height()), Qt::AlignLeft | Qt::AlignVCenter, count);
@@ -1076,6 +1080,8 @@ MessageView::MessageView(const Store *store, QWidget *parent)
     if (ImageCache *images = avatars::imageCache())
         connect(images, &ImageCache::loaded, viewport(), qOverload<>(&QWidget::update));
 
+    // animated emoji in the text and reactions
+    connect(&Animations::instance(), &Animations::tick, viewport(), qOverload<>(&QWidget::update));
     loadMoreBtn = new QToolButton(viewport());
     loadMoreBtn->setFont(theme::smallFont());
     loadMoreBtn->setCursor(Qt::PointingHandCursor);
