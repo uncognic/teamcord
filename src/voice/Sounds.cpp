@@ -76,6 +76,9 @@ QByteArray render(const QList<Note> &notes)
     return wav + pcm;
 }
 
+constexpr int Ring = 100;
+constexpr int Message = 101;
+
 QList<Note> notesFor(int which)
 {
     switch (which) {
@@ -87,12 +90,12 @@ QList<Note> notesFor(int which)
     case int(Cue::Unmuted): return { { 392.0, 45, 0.7 }, { 523.25, 70, 0.7 } };
     case int(Cue::Deafened): return { { 440.0, 60, 0.7 }, { 329.63, 60, 0.7 }, { 261.63, 90, 0.7 } };
     case int(Cue::Undeafened): return { { 261.63, 60, 0.7 }, { 329.63, 60, 0.7 }, { 440.0, 90, 0.7 } };
+    case Message: return { { 1046.5, 60, 0.6 }, { 1318.5, 110, 0.6 } };
     default: // ringing: two short rings, then a pause, looped
         return { { 784.0, 180 }, { 987.77, 180 }, { 0, 120 }, { 784.0, 180 }, { 987.77, 180 }, { 0, 1400 } };
     }
 }
 
-constexpr int Ring = 100;
 
 QSoundEffect *effect(int which)
 {
@@ -134,6 +137,22 @@ void play(Cue cue)
     if (!Prefs::instance().flag(Prefs::CallSounds))
         return;
     start(effect(int(cue)), 1);
+}
+
+void notification(const QString &file)
+{
+    if (file.isEmpty() || file == QLatin1String("tone")) {
+        start(effect(Message), 1);
+        return;
+    }
+    // a file of theirs, kept loaded once played
+    static QHash<QString, QSoundEffect *> files;
+    QSoundEffect *&e = files[file];
+    if (!e) {
+        e = new QSoundEffect(qApp);
+        e->setSource(QUrl::fromLocalFile(file));
+    }
+    start(e, 1);
 }
 
 void startRinging()

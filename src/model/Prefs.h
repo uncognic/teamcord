@@ -67,6 +67,8 @@ public:
         DesktopNotifications, // 0 never, 1 while the window is in the background, 2 always
         NotificationText,   // the message in the popup, else only who and where
         BeepOnNotify,
+        NotifySound,        // empty or "tone" for the built-in one, "none", or a wav file
+        HighlightWords,     // comma separated: messages with any of them count as mentioning us
         // network and storage
         GatewayCompression, // zlib-stream, from the next connection
         ProxyMode,          // 0 none, 1 the system's, 2 http, 3 socks5

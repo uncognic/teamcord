@@ -1097,6 +1097,22 @@ bool Client::mentionsUs(const Message &m, Snowflake guildId) const
 {
     if (m.mentionsDirect)
         return true;
+    // our own highlight words, as whole words
+    static QString words;
+    static QRegularExpression pattern;
+    const QString now = Prefs::instance().value(Prefs::HighlightWords).toString();
+    if (now != words) {
+        words = now;
+        QStringList parts;
+        for (const QString &w : now.split(QLatin1Char(','), Qt::SkipEmptyParts))
+            if (!w.trimmed().isEmpty())
+                parts << QRegularExpression::escape(w.trimmed());
+        pattern = parts.isEmpty() ? QRegularExpression()
+                                  : QRegularExpression(QStringLiteral("(?<![\\w])(?:%1)(?![\\w])").arg(parts.join(QLatin1Char('|'))),
+                                                       QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+    }
+    if (m.authorId != store->selfId && !pattern.pattern().isEmpty() && pattern.match(m.content).hasMatch())
+        return true;
     if (!guildId)
         return m.mentionsEveryone;
     const Guild g = store->guilds.value(guildId);

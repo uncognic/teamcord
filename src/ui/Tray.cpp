@@ -1,5 +1,7 @@
 #include "ui/Tray.h"
 
+#include "ui/NotifySound.h"
+
 #include "model/Prefs.h"
 #include "net/Client.h"
 #include "ui/Icons.h"
@@ -137,8 +139,9 @@ void Tray::notify(Store *store, Client *client, const Message &m)
 {
     const bool background = !window->isActiveWindow() || !window->isVisible() || window->isMinimized();
     const int when = prefInt(Prefs::DesktopNotifications);
-    if (pref(Prefs::BeepOnNotify) && background)
-        QApplication::beep();
+    const Channel *where = store->channel(m.channelId);
+    if (pref(Prefs::BeepOnNotify) && background && where)
+        notifysound::play(where->guildId, where->id);
     // 0 never, 1 only while the window is in the background, 2 always
     if (when == 0 || (when == 1 && !background) || !icon->isVisible() || !QSystemTrayIcon::supportsMessages())
         return;

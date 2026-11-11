@@ -1,6 +1,7 @@
 #include "ui/GuildActions.h"
 
 #include "ui/EventsDialog.h"
+#include "ui/NotifySound.h"
 #include "ui/ServerInfo.h"
 
 #include "model/Store.h"
@@ -163,6 +164,7 @@ void addServerItems(QMenu *menu, const Store *store, Client *client, QWidget *pa
         if (owner)
             eventsdialog::show(store, client, guildId, owner);
     });
+    notifysound::addMenu(menu, guildId, parent);
     menu->addAction(tr("Server &Info..."), menu, [store, guildId, owner = QPointer<QWidget>(parent)] {
         if (owner)
             serverinfo::show(store, guildId, owner);
@@ -183,6 +185,7 @@ void addChannelItems(QMenu *menu, const Store *store, Client *client, Snowflake 
     const Channel *c = store->channel(channelId);
     if (!c || c->kind == ChannelKind::Thread || c->kind == ChannelKind::Category)
         return;
+    notifysound::addMenu(menu, channelId, parent);
     if (c->isDm()) {
         addMute(menu, client, tr("Un&mute Conversation"), tr("&Mute Conversation"), c->muted, 0, channelId);
         menu->addSeparator();

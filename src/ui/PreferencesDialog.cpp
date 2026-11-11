@@ -306,7 +306,11 @@ void PreferencesDialog::buildPages()
     check(notes, alerts, Prefs::NotificationText, tr("Show the message in the popup"),
           tr("Off, a popup only says who and where"));
     check(notes, alerts, Prefs::FlashTaskbar, tr("Flash the taskbar"), tr("Only while the window is in the background"));
-    check(notes, alerts, Prefs::BeepOnNotify, tr("Play the system sound"), tr("Only while the window is in the background"));
+    check(notes, alerts, Prefs::BeepOnNotify, tr("Play a sound"), tr("Only while the window is in the background"));
+    line(notes, alerts, Prefs::NotifySound, tr("Sound"), tr("built-in tone, none, or a .wav file's path"),
+         tr("Channels and servers can have their own, from their right-click menu"));
+    line(notes, alerts, Prefs::HighlightWords, tr("Highlight words"), tr("comma separated"),
+         tr("Messages with any of these words (whole words, any case) count as mentioning you"));
     note(alerts, tr("Popups need the tray icon. Muted channels never notify, muted servers only for mentions."));
     QGroupBox *trayGroup = addGroup(notes, 1, tr("System Tray"));
     check(notes, trayGroup, Prefs::ShowTrayIcon, tr("Show an icon in the system tray"),

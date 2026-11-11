@@ -5,10 +5,12 @@
 #include "ui/Avatars.h"
 #include "ui/Gallery.h"
 #include "ui/MainWindow.h"
+#include "ui/NotifySound.h"
 #include "ui/Theme.h"
 #ifdef TEAMCORD_VOICE
 #include "voice/MediaClipPlayer.h"
 #include "voice/OpusRecorder.h"
+#include "voice/Sounds.h"
 #endif
 
 #include <QApplication>
@@ -79,6 +81,7 @@ int main(int argc, char **argv)
     tc::ClipPlayer::setInstance(&clips);
     tc::OpusRecorder recorder;
     tc::ClipRecorder::setInstance(&recorder);
+    tc::notifysound::setPlayer([](const QString &file) { tc::sounds::notification(file); });
 #endif
 
     tc::Store store;
