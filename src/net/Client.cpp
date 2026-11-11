@@ -1215,6 +1215,7 @@ void Client::handleMessageCreate(const QJsonObject &d)
     storeMessageThread(d);
     Message m = json::message(d, store->selfId);
     m.mentionsMe = mentionsUs(m, c->guildId);
+    emit messageCreated(m);
     // their message is what they were typing
     stopTyping(channelId, m.authorId);
     c->lastMessageId = qMax(c->lastMessageId, m.id);

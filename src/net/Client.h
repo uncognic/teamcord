@@ -237,6 +237,8 @@ signals:
     void voiceChanged(Snowflake channelId);
     // live changes to a channel's messages, only for channels whose history is loaded
     void messageAdded(Snowflake channelId, Snowflake messageId);
+    // every message that arrives, in any channel (for the chat logs)
+    void messageCreated(const tc::Message &m);
     void messageChanged(Snowflake channelId, Snowflake messageId);
     void messageRemoved(Snowflake channelId, Snowflake messageId);
     // unread, mentions or (for dms) position changed

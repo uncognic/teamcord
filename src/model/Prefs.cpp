@@ -55,6 +55,8 @@ QVariant Prefs::defaultValue(Key k)
     case OpenImagesInViewer: return true;
     case AnimateEmoji: return 1;
     case HideBlocked: return true;
+    case ChatLogging: return false;
+    case ChatLogFolder: return QString();
     case KeepDeleted: return true;
     case KeepEdits: return true;
     case SaveMessageLog: return true;

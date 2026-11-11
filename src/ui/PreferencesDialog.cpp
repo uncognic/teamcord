@@ -257,6 +257,11 @@ void PreferencesDialog::buildPages()
     check(chat, log, Prefs::SaveMessageLog, tr("Also save them to the message log"),
           tr("A file kept between runs, see Tools > Message Log"));
 
+    QGroupBox *logs = addGroup(chat, 1, tr("Chat Logs"));
+    check(chat, logs, Prefs::ChatLogging, tr("Write every message to text files"),
+          tr("A file per channel, a line per message, like an IRC client's logs"));
+    line(chat, logs, Prefs::ChatLogFolder, tr("Folder"), tr("Documents/Teamcord Logs"));
+
     QGroupBox *away = addGroup(chat, 1, tr("Idle"));
     check(chat, away, Prefs::IdleDetection, tr("Show me as idle when I'm away"),
           tr("Only while your status is Online. Do Not Disturb and Invisible stay as they are"));

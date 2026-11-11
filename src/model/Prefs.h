@@ -49,6 +49,8 @@ public:
         KeepDeleted,        // others' deleted messages stay, marked, until teamcord closes
         KeepEdits,          // and what their edited ones said before
         SaveMessageLog,     // both also go to the permanent log on disk
+        ChatLogging,        // every message, as plain text files per channel
+        ChatLogFolder,      // where, empty for Documents/Teamcord Logs
         // style
         ChatFontFamily,     // empty for the interface font
         ChatFontSize,       // points, view > zoom moves it

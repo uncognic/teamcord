@@ -7,6 +7,7 @@
 #include "ui/Avatars.h"
 #include "ui/CallBar.h"
 #include "ui/ChannelPane.h"
+#include "ui/ChatLog.h"
 #include "ui/GlobalHotkeys.h"
 #include "ui/ProfileDialogs.h"
 #include "ui/Icons.h"
@@ -797,6 +798,7 @@ void MainWindow::wireAccount(Account *a)
             w->setStatus(paused ? tr("Paused") : QString());
     });
 #endif
+    connect(cl, &Client::messageCreated, this, [st](const Message &m) { chatlog::append(st, m); });
     connect(cl, &Client::voiceTakenOver, this,
             [this] { statusBar()->showMessage(tr("The call moved to your other device."), 15000); });
     connect(cl, &Client::voiceEnded, this, [this, a] {
