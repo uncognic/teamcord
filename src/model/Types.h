@@ -176,6 +176,8 @@ struct Attachment {
     qint64 size = 0;
     int width = 0;
     int height = 0;
+    double durationSecs = 0; // sound: how long
+    QByteArray waveform;     // a voice message's loudness, a byte per step
 };
 
 // where to connect for the call we're joining, from VOICE_SERVER_UPDATE and our VOICE_STATE_UPDATE

@@ -1,5 +1,7 @@
 #include "ui/MessageView.h"
 
+#include "ui/ClipPlayer.h"
+
 #include "model/Prefs.h"
 #include "net/ImageCache.h"
 #include "ui/Animations.h"
@@ -112,6 +114,20 @@ bool emojiImage(const Reaction &r)
 {
     return r.emojiId && pref(Prefs::CustomEmojiImages);
 }
+
+// sound that plays in the chat (when this build can play it): a player row, not a file row
+bool isAudio(const Attachment &a)
+{
+    return ClipPlayer::instance() && (a.durationSecs > 0 || a.contentType.startsWith(QLatin1String("audio/")));
+}
+
+QString clock(qint64 ms)
+{
+    const qint64 s = ms / 1000;
+    return QStringLiteral("%1:%2").arg(s / 60).arg(s % 60, 2, 10, QLatin1Char('0'));
+}
+
+constexpr int AudioHeight = 34;
 
 bool isSpoiler(const Attachment &a)
 {
@@ -587,6 +603,9 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
             const QSize s = thumbSize(a, textW);
             L.attachments << QRect(QPoint(textX, y), s);
             y += s.height();
+        } else if (isAudio(a)) {
+            L.attachments << QRect(textX, y, qMin(EmbedMax, textW), AudioHeight);
+            y += AudioHeight;
         } else {
             const int h = fm.height() + 8;
             L.attachments << QRect(textX, y, qMin(EmbedMax, textW), h);
@@ -699,7 +718,7 @@ QString MessageDelegate::urlAt(int row, int width, const QPoint &pos) const
     if (L.body && L.bodyRect.contains(pos))
         url = anchor(L.body, L.bodyRect.topLeft());
     for (int i = 0; url.isEmpty() && i < L.attachments.size(); ++i)
-        if (L.attachments.at(i).contains(pos))
+        if (L.attachments.at(i).contains(pos) && !isAudio(m.attachments.at(i)))
             url = m.attachments.at(i).url;
     for (int i = 0; url.isEmpty() && i < L.embeds.size(); ++i) {
         const EmbedLayout &el = L.embeds.at(i);
@@ -854,6 +873,23 @@ QString MessageDelegate::textOf(int row, int width, int from, int to) const
         out.remove(status);
     }
     return out;
+}
+
+std::pair<int, double> MessageDelegate::audioAt(int row, int width, const QPoint &pos) const
+{
+    const Message &m = model->at(row);
+    const Layout L = layoutFor(row, width, false);
+    for (int i = 0; i < m.attachments.size() && i < L.attachments.size(); ++i) {
+        const QRect r = L.attachments.at(i);
+        if (!isAudio(m.attachments.at(i)) || !r.contains(pos))
+            continue;
+        // the button plays and pauses, the waveform goes to that point
+        const QRect wave = r.adjusted(AudioHeight, 0, -60, 0);
+        if (pos.x() < wave.left())
+            return { i, -1 };
+        return { i, std::clamp(double(pos.x() - wave.left()) / qMax(1, wave.width()), 0.0, 1.0) };
+    }
+    return { -1, -1 };
 }
 
 int MessageDelegate::imageAt(int row, int width, const QPoint &pos) const
@@ -1137,6 +1173,52 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
             }
             continue;
         }
+        if (isAudio(a)) {
+            p->fillRect(ar, c.embedBg);
+            p->setPen(c.border);
+            p->drawRect(ar.adjusted(0, 0, -1, -1));
+            ClipPlayer *player = ClipPlayer::instance();
+            const bool playing = player->isPlaying(a.url);
+            const qint64 at = player->position(a.url);
+            const qint64 length = qint64(a.durationSecs * 1000);
+            // the button: a triangle, or two bars while it plays
+            const QRect button(ar.left() + 6, ar.center().y() - 10, 20, 20);
+            p->save();
+            p->setRenderHint(QPainter::Antialiasing);
+            p->setPen(Qt::NoPen);
+            p->setBrush(c.link);
+            p->drawEllipse(button);
+            p->setBrush(c.chatBg);
+            if (playing) {
+                p->drawRect(QRectF(button.center().x() - 4.5, button.top() + 6, 3, 8));
+                p->drawRect(QRectF(button.center().x() + 1.5, button.top() + 6, 3, 8));
+            } else {
+                const QPointF tri[3] = { QPointF(button.left() + 8, button.top() + 5), QPointF(button.left() + 8, button.bottom() - 4),
+                                         QPointF(button.right() - 4, button.center().y() + 0.5) };
+                p->drawPolygon(tri, 3);
+            }
+            p->restore();
+            // the waveform (a voice message's), or a plain bar for any other sound
+            const QRect wave = ar.adjusted(AudioHeight, 8, -60, -8);
+            const double done = length > 0 ? std::clamp(double(at) / double(length), 0.0, 1.0) : 0.0;
+            if (!a.waveform.isEmpty()) {
+                const int bars = qMax(1, wave.width() / 3);
+                for (int b = 0; b < bars; ++b) {
+                    const int sample = quint8(a.waveform.at(qMin<qsizetype>(a.waveform.size() - 1, qsizetype(b) * a.waveform.size() / bars)));
+                    const int h = qMax(2, sample * wave.height() / 255);
+                    const QColor col = double(b) / bars < done ? c.link : c.textMuted;
+                    p->fillRect(QRect(wave.left() + b * 3, wave.center().y() - h / 2, 2, h), col);
+                }
+            } else {
+                p->fillRect(QRect(wave.left(), wave.center().y() - 1, wave.width(), 3), c.textMuted);
+                p->fillRect(QRect(wave.left(), wave.center().y() - 1, int(wave.width() * done), 3), c.link);
+            }
+            p->setFont(theme::smallFont());
+            p->setPen(c.textDim);
+            p->drawText(ar.adjusted(0, 0, -6, 0), Qt::AlignRight | Qt::AlignVCenter,
+                        length > 0 ? (at > 0 ? clock(at) + QStringLiteral(" / ") + clock(length) : clock(length)) : a.filename);
+            continue;
+        }
         p->fillRect(ar, c.embedBg);
         p->setPen(c.border);
         p->drawRect(ar.adjusted(0, 0, -1, -1));
@@ -1303,6 +1385,8 @@ MessageView::MessageView(const Store *store, QWidget *parent)
     // any display preference changes how every message looks
     connect(&Prefs::instance(), &Prefs::changed, this, [this] { refresh(); });
     model = new MessageModel(store, this);
+    if (ClipPlayer *player = ClipPlayer::instance())
+        connect(player, &ClipPlayer::changed, viewport(), qOverload<>(&QWidget::update));
     delegate = new MessageDelegate(model, this);
     setModel(model);
     setItemDelegate(delegate);
@@ -1802,8 +1886,20 @@ void MessageView::mousePressEvent(QMouseEvent *e)
     pressedSpoiler = left ? spoilerAt(e->position().toPoint()) : std::pair<Snowflake, int> { 0, -1 };
     pressedBlocked = 0;
     pressedImage = { 0, -1 };
+    pressedAudio = { 0, -1 };
     if (const QModelIndex index = indexAt(e->position().toPoint()); left && index.isValid()) {
         const QRect r = visualRect(index);
+        if (const auto [clip, where] = delegate->audioAt(index.row(), r.width(), e->position().toPoint() - r.topLeft()); clip >= 0) {
+            // sound plays on the press, like a button
+            const Message &m = model->at(index.row());
+            const QString url = m.attachments.at(clip).url;
+            if (where < 0)
+                ClipPlayer::instance()->toggle(url);
+            else
+                ClipPlayer::instance()->seek(url, where);
+            pressedAudio = { m.id, clip };
+            return;
+        }
         if (pref(Prefs::OpenImagesInViewer))
             if (const int img = delegate->imageAt(index.row(), r.width(), e->position().toPoint() - r.topLeft()); img >= 0)
                 pressedImage = { model->at(index.row()).id, img };

@@ -77,6 +77,8 @@ public:
     Snowflake replyAt(int row, int width, const QPoint &pos) const;
     // which of the message's pictures (in viewImages order) is under pos, or -1
     int imageAt(int row, int width, const QPoint &pos) const;
+    // a sound attachment under pos: its index, and how far along the waveform (-1 on the button)
+    std::pair<int, double> audioAt(int row, int width, const QPoint &pos) const;
     // the name of the sticker under pos, or empty
     QString stickerAt(int row, int width, const QPoint &pos) const;
     // the hidden spoiler under pos in the message text, or -1
@@ -264,6 +266,7 @@ private:
     std::pair<Snowflake, int> pressedSpoiler { 0, -1 };
     Snowflake pressedBlocked = 0;
     std::pair<Snowflake, int> pressedImage { 0, -1 };
+    std::pair<Snowflake, int> pressedAudio { 0, -1 };
     SelEnd selAnchor;
     SelEnd selHead;
     SelEnd pressedAt; // where a drag would start

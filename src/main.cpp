@@ -6,6 +6,9 @@
 #include "ui/Gallery.h"
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
+#ifdef TEAMCORD_VOICE
+#include "voice/MediaClipPlayer.h"
+#endif
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -69,6 +72,11 @@ int main(int argc, char **argv)
     args.process(app);
 
     tc::theme::apply(app);
+#ifdef TEAMCORD_VOICE
+    // voice messages and audio files play in the chat
+    tc::MediaClipPlayer clips;
+    tc::ClipPlayer::setInstance(&clips);
+#endif
 
     tc::Store store;
     tc::Http http;

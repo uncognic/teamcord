@@ -79,6 +79,8 @@ Attachment attachment(const QJsonObject &o)
     a.size = o.value(QStringLiteral("size")).toInteger();
     a.width = o.value(QStringLiteral("width")).toInt();
     a.height = o.value(QStringLiteral("height")).toInt();
+    a.durationSecs = o.value(QStringLiteral("duration_secs")).toDouble();
+    a.waveform = QByteArray::fromBase64(o.value(QStringLiteral("waveform")).toString().toLatin1());
     return a;
 }
 
