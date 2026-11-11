@@ -27,6 +27,8 @@ public:
 
     static int maxVersion();
     int version() const { return protocolVersion; }
+    // our frames go out encrypted (we have our key), not passed through as they are
+    bool encrypting() const { return sealing; }
 
     // a new group at this version (version 0 turns encryption off). gives our key package, to send
     QByteArray start(int version);
@@ -64,6 +66,7 @@ private:
     Snowflake self;
     Snowflake channel;
     int protocolVersion = 0;
+    bool sealing = false;
     int pending = -1;
     int pendingVersion = 0;
     DAVESessionHandle_s *session = nullptr;

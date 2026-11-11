@@ -309,7 +309,7 @@ VideoDecodeThread::VideoDecodeThread(QObject *parent)
       thread(new QThread),
       worker(new DecodeWorker),
       waiting(std::make_shared<std::atomic<int>>(0)),
-      skipping(std::make_shared<std::atomic<bool>>(false))
+      generation(std::make_shared<std::atomic<int>>(0))
 {
     thread->setObjectName(QStringLiteral("video decoder"));
     worker->moveToThread(thread);
@@ -328,23 +328,27 @@ VideoDecodeThread::~VideoDecodeThread()
 void VideoDecodeThread::submit(const QByteArray &annexB, qint64 timestampUs, bool keyframe)
 {
     // more than half a second waiting: drop it all, start again from a keyframe
-    if (waiting->load() > 15 && !skipping->exchange(true))
+    if (waiting->load() > 15 && !skipping) {
+        skipping = true;
+        ++*generation;
         emit fellBehind();
-    if (skipping->load()) {
+    }
+    if (skipping) {
         if (!keyframe)
             return;
-        skipping->store(false);
+        skipping = false;
     }
     ++*waiting;
     auto counter = waiting;
-    auto skip = skipping;
+    auto current = generation;
+    const int mine = generation->load();
     QPointer<VideoDecodeThread> self(this);
-    QMetaObject::invokeMethod(worker, [w = static_cast<DecodeWorker *>(worker), annexB, timestampUs, counter, skip, self] {
+    QMetaObject::invokeMethod(worker, [w = static_cast<DecodeWorker *>(worker), annexB, timestampUs, counter, current, mine, self] {
         --*counter;
         if (!w->decoder)
             w->decoder = std::make_unique<VideoDecoder>();
-        if (skip->load())
-            return; // dropped while it waited
+        if (current->load() != mine)
+            return; // dropped while it waited: the keyframe after it starts things again
         const QVideoFrame pic = w->decoder->decode(annexB, timestampUs);
         if (pic.isValid() && self)
             QMetaObject::invokeMethod(self, [self, pic] {

@@ -2,9 +2,11 @@
 
 namespace tc {
 
-QList<QByteArray> packetizeH264(const QByteArray &annexB, int maxPayload)
+namespace {
+
+// the nal units: between start codes (three or four bytes)
+QList<QByteArray> nalUnits(const QByteArray &annexB)
 {
-    // the nal units: between start codes (three or four bytes)
     QList<QByteArray> units;
     const QByteArray code("\x00\x00\x01", 3);
     qsizetype at = annexB.indexOf(code);
@@ -15,13 +17,21 @@ QList<QByteArray> packetizeH264(const QByteArray &annexB, int maxPayload)
         // a four byte code's leading zero belongs to it, not to the unit before
         if (next >= 0 && end > start && annexB.at(end - 1) == 0)
             --end;
-        if (end > start && (annexB.at(start) & 0x1f) != 9)
+        if (end > start)
             units << annexB.mid(start, end - start);
         at = next;
     }
+    return units;
+}
 
+} // namespace
+
+QList<QByteArray> packetizeH264(const QByteArray &annexB, int maxPayload)
+{
     QList<QByteArray> out;
-    for (const QByteArray &unit : std::as_const(units)) {
+    for (const QByteArray &unit : nalUnits(annexB)) {
+        if ((unit.at(0) & 0x1f) == 9)
+            continue; // access unit delimiter
         if (unit.size() <= maxPayload) {
             out << unit;
             continue;
@@ -37,6 +47,14 @@ QList<QByteArray> packetizeH264(const QByteArray &annexB, int maxPayload)
         }
     }
     return out;
+}
+
+bool h264IsKeyframe(const QByteArray &annexB)
+{
+    for (const QByteArray &unit : nalUnits(annexB))
+        if ((unit.at(0) & 0x1f) == 5)
+            return true;
+    return false;
 }
 
 } // namespace tc

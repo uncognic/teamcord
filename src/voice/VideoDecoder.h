@@ -55,7 +55,9 @@ private:
     QThread *thread;
     QObject *worker;
     std::shared_ptr<std::atomic<int>> waiting;
-    std::shared_ptr<std::atomic<bool>> skipping;
+    // bumped when what's waiting is dropped: anything queued before then is skipped
+    std::shared_ptr<std::atomic<int>> generation;
+    bool skipping = false; // until a keyframe
 };
 
 } // namespace tc

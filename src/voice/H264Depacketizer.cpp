@@ -26,17 +26,26 @@ void H264Depacketizer::startFrame(quint32 timestamp)
     inFragment = false;
 }
 
-QList<H264Depacketizer::Frame> H264Depacketizer::push(quint16 seq, quint32 timestamp, bool marker, const QByteArray &payload)
+QList<H264Depacketizer::Frame> H264Depacketizer::push(quint16 seq, quint32 timestamp, bool marker, const QByteArray &payload,
+                                                      qint64 nowMs)
 {
     QList<Frame> out;
     if (!haveExpected) {
         haveExpected = true;
         expected = seq;
+        highestSeen = quint16(seq - 1);
     }
     const qint16 ahead = qint16(quint16(seq - expected));
     if (ahead < 0)
         return out; // already went past it
-    held.insert(seq, Held { timestamp, marker, payload });
+    // further on than anything yet: what's between went missing (or is still on its way)
+    const qint16 beyond = qint16(quint16(seq - highestSeen));
+    if (beyond > 0) {
+        for (quint16 s = quint16(highestSeen + 1); s != seq && missing.size() < 200; ++s)
+            missing << s;
+        highestSeen = seq;
+    }
+    held.insert(seq, Held { timestamp, marker, payload, nowMs });
     const auto drainFrom = [&] {
         // everything from expected on that's here, in order
         for (auto it = held.find(expected); it != held.end(); it = held.find(expected)) {
@@ -48,8 +57,19 @@ QList<H264Depacketizer::Frame> H264Depacketizer::push(quint16 seq, quint32 times
         }
     };
     drainFrom();
-    // too much waiting on one: it's lost, carry on from the oldest that's here
-    while (held.size() > 12) {
+    // waited long enough on one (or far too much piled up behind it): it's lost, carry on from
+    // the oldest that's here
+    const auto waitedTooLong = [&] {
+        if (held.isEmpty())
+            return false;
+        if (held.size() > 1000)
+            return true;
+        qint64 first = nowMs;
+        for (const Held &h : std::as_const(held))
+            first = qMin(first, h.arrived);
+        return nowMs - first > WaitMs;
+    };
+    while (waitedTooLong()) {
         quint16 oldest = held.firstKey();
         for (auto it = held.cbegin(); it != held.cend(); ++it)
             if (qint16(quint16(it.key() - expected)) < qint16(quint16(oldest - expected)))
@@ -72,14 +92,18 @@ std::optional<H264Depacketizer::Frame> H264Depacketizer::process(quint16 seq, qu
         broken = true;
         waitingForKeyframe = true;
     }
+    // padding only (bandwidth probing): no part of any frame
+    if (payload.isEmpty())
+        return std::nullopt;
     // a new timestamp is a new frame, even if the last one never saw its marker
     if (!inFrame || timestamp != frameTimestamp) {
+        // one left unfinished: everything after it would be built on a hole
+        if (inFrame)
+            waitingForKeyframe = true;
         startFrame(timestamp);
         // the packets lost could have been this frame's first
         broken = lost;
     }
-    if (payload.isEmpty())
-        return std::nullopt;
 
     const auto *p = reinterpret_cast<const quint8 *>(payload.constData());
     const int type = p[0] & 0x1f;
@@ -126,8 +150,10 @@ std::optional<H264Depacketizer::Frame> H264Depacketizer::process(quint16 seq, qu
     if (!marker)
         return std::nullopt;
     inFrame = false;
-    if (broken || inFragment)
+    if (broken || inFragment) {
+        waitingForKeyframe = true;
         return std::nullopt;
+    }
     if (waitingForKeyframe && !keyframe)
         return std::nullopt;
     waitingForKeyframe = false;

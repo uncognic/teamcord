@@ -5,6 +5,7 @@
 #include <QMap>
 
 #include <optional>
+#include <utility>
 
 namespace tc {
 
@@ -20,17 +21,25 @@ public:
         bool keyframe = false;
     };
 
-    // packets as they arrive, in any order: the frames that completes, usually none or one. a few
-    // packets are held back to put the order right before a gap counts as a loss
-    QList<Frame> push(quint16 seq, quint32 timestamp, bool marker, const QByteArray &payload);
+    // packets as they arrive, in any order (resent ones too): the frames that completes, usually
+    // none or one. packets after a gap are held a while (WaitMs) for the missing one to be resent
+    QList<Frame> push(quint16 seq, quint32 timestamp, bool marker, const QByteArray &payload, qint64 nowMs);
+    // sequence numbers that went missing since last asked, each once: to ask the sender for again
+    QList<quint16> takeMissing() { return std::exchange(missing, {}); }
     // something was lost and no keyframe has come since: time to ask for one
     bool wantsKeyframe() const { return waitingForKeyframe; }
+    // a frame that came out was no use after all (it didn't decrypt): nothing until a keyframe
+    void dropUntilKeyframe() { waitingForKeyframe = true; }
+
+    // how long a gap is waited on before what it belonged to counts as lost
+    static constexpr qint64 WaitMs = 200;
 
 private:
     struct Held {
         quint32 timestamp;
         bool marker;
         QByteArray payload;
+        qint64 arrived;
     };
     std::optional<Frame> process(quint16 seq, quint32 timestamp, bool marker, const QByteArray &payload);
     void startFrame(quint32 timestamp);
@@ -38,6 +47,8 @@ private:
     QMap<quint16, Held> held; // by sequence number, waiting for the ones before them
     bool haveExpected = false;
     quint16 expected = 0;
+    quint16 highestSeen = 0;
+    QList<quint16> missing;
 
     QByteArray frame;
     quint32 frameTimestamp = 0;

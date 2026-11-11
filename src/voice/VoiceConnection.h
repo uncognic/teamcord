@@ -11,6 +11,8 @@
 #include <QMap>
 #include <QObject>
 #include <QTimer>
+
+#include <deque>
 #include <QWebSocket>
 
 #include <QVideoFrame>
@@ -109,8 +111,12 @@ private:
     void sendAudioPacket(const QByteArray &opus);
     void setSpeaking(bool on);
     void receivePacket(const QByteArray &packet);
-    void receiveVideo(const QByteArray &packet, const QByteArray &payload);
+    void receiveVideo(quint32 mediaSsrc, quint16 seq, quint32 ts, bool marker, const QByteArray &payload);
     void askForKeyframe(quint32 mediaSsrc);
+    // a nack (rfc 4585): these packets of theirs again, please
+    void askForPackets(quint32 mediaSsrc, const QList<quint16> &seqs);
+    // rtcp feedback: our ssrc in the clear, the media ssrc and the rest encrypted
+    void sendFeedback(int fmt, int type, quint32 mediaSsrc, const QByteArray &fci);
     void announceVideo();
     void forgetVideo(Snowflake user);
     void sendSealed(const QByteArray &header, const QByteArray &payload);
@@ -185,6 +191,7 @@ private:
     };
     std::map<quint32, VideoIn> video;
     QHash<quint32, Snowflake> videoUsers;
+    QHash<quint32, quint32> rtxMedia; // their retransmission ssrcs, to the video ssrc each is for
     QString videoCodec;
     // our stream going out
     quint32 videoSsrc = 0;
@@ -202,9 +209,33 @@ private:
         QByteArray header;
         QByteArray payload;
     };
-    static constexpr int SentKept = 512;
+    static constexpr int SentKept = 1024;
     std::array<SentPacket, SentKept> sentVideo;
+    // a frame didn't go out (or nothing has yet): what follows waits for a keyframe, since
+    // viewers can't make anything of pictures built on one they never got
+    bool needKeyframe = true;
+    // video packets go out spread over time, not all of a big frame at once: a burst gets
+    // dropped along the way, and then a viewer waits on a keyframe that never arrives whole
+    std::deque<QByteArray> paced;
+    qsizetype pacedBytes = 0;
+    double paceBudget = 0;
+    qint64 lastPaced = 0;
+    QTimer paceTimer;
+    void sendPaced();
     QTimer senderReportTimer;
+    qint64 lastVideoMs = 0; // when lastVideoTimestamp went out
+    // what happened to video, logged every few seconds while anything does
+    struct VideoStats {
+        int framesSent = 0, keyframesSent = 0, heldForKeyframe = 0, unencryptable = 0, keyframeAsks = 0, resent = 0, backlogDrops = 0;
+        int framesIn = 0, keyframesIn = 0, undecryptable = 0, nacked = 0, rtxIn = 0, keyframesAsked = 0;
+        bool any() const
+        {
+            return framesSent || heldForKeyframe || unencryptable || keyframeAsks || resent || framesIn || undecryptable || nacked || rtxIn
+                || keyframesAsked;
+        }
+    } stats;
+    QTimer statsTimer;
+    void logStats();
     bool cameraOn = false;
     QByteArray soundBuffer;
     DenoiseState *denoiser = nullptr;

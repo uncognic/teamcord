@@ -70,6 +70,7 @@ QByteArray Dave::start(int version)
         daveSessionReset(session);
         pending = -1;
         daveEncryptorSetPassthroughMode(encryptor, true);
+        sealing = false;
         for (DAVEDecryptorHandle d : std::as_const(decryptors))
             daveDecryptorTransitionToPassthroughMode(d, true);
         return {};
@@ -149,6 +150,7 @@ bool Dave::executeTransition(int transitionId)
     protocolVersion = pendingVersion;
     if (protocolVersion == 0) {
         daveEncryptorSetPassthroughMode(encryptor, true);
+        sealing = false;
         for (DAVEDecryptorHandle d : std::as_const(decryptors))
             daveDecryptorTransitionToPassthroughMode(d, true);
         return true;
@@ -163,6 +165,7 @@ void Dave::applyKeys()
     if (DAVEKeyRatchetHandle mine = daveSessionGetKeyRatchet(session, idText(self).constData())) {
         daveEncryptorSetKeyRatchet(encryptor, mine);
         daveEncryptorSetPassthroughMode(encryptor, false);
+        sealing = true;
         daveKeyRatchetDestroy(mine);
     }
     for (Snowflake u : std::as_const(users)) {

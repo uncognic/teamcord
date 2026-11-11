@@ -161,7 +161,14 @@ VoiceConnection::VoiceConnection(const VoiceServer &s, QObject *parent)
     discoveryTimer.setInterval(1000);
     // a few bytes every 5 s, as discord's own clients do: home routers forget a udp mapping that
     // only ever sees traffic coming in, and then nothing arrives (listening with the microphone off)
-    senderReportTimer.setInterval(5000);
+    paceTimer.setTimerType(Qt::PreciseTimer);
+    paceTimer.setInterval(2);
+    connect(&paceTimer, &QTimer::timeout, this, &VoiceConnection::sendPaced);
+    // once a second, as webrtc does: viewers line the picture up with the sound by it
+    senderReportTimer.setInterval(1000);
+    statsTimer.setInterval(5000);
+    connect(&statsTimer, &QTimer::timeout, this, &VoiceConnection::logStats);
+    statsTimer.start();
     connect(&senderReportTimer, &QTimer::timeout, this, &VoiceConnection::sendSenderReport);
     keepAliveTimer.setInterval(5000);
     connect(&keepAliveTimer, &QTimer::timeout, this, [this] {
@@ -329,10 +336,18 @@ void VoiceConnection::onText(const QString &text)
             ws.close();
             return;
         }
+        // a new socket and new keys: nothing sealed for the old ones goes out, and video starts over
+        paced.clear();
+        pacedBytes = 0;
+        needKeyframe = true;
         delete udp;
         udp = new QUdpSocket(this);
         connect(udp, &QUdpSocket::readyRead, this, &VoiceConnection::onUdp);
         udp->bind();
+        // a keyframe of a stream arrives as a hundred or more packets at once: room for them while
+        // the ui thread is busy, and for ours going out
+        udp->setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption, 4 << 20);
+        udp->setSocketOption(QAbstractSocket::SendBufferSizeSocketOption, 1 << 20);
         discovered = false;
         discoveryTries = 0;
         discoverIp();
@@ -388,9 +403,16 @@ void VoiceConnection::onText(const QString &text)
         const quint32 audio = quint32(d.value(QStringLiteral("audio_ssrc")).toDouble());
         if (audio)
             ssrcUsers.insert(audio, user);
-        QList<quint32> mine { quint32(d.value(QStringLiteral("video_ssrc")).toDouble()) };
-        for (const QJsonValue &v : d.value(QStringLiteral("streams")).toArray())
-            mine << quint32(v.toObject().value(QStringLiteral("ssrc")).toDouble());
+        const quint32 mainVideo = quint32(d.value(QStringLiteral("video_ssrc")).toDouble());
+        QList<quint32> mine { mainVideo };
+        if (const quint32 rtx = quint32(d.value(QStringLiteral("rtx_ssrc")).toDouble()); rtx && mainVideo)
+            rtxMedia.insert(rtx, mainVideo);
+        for (const QJsonValue &v : d.value(QStringLiteral("streams")).toArray()) {
+            const quint32 media = quint32(v.toObject().value(QStringLiteral("ssrc")).toDouble());
+            mine << media;
+            if (const quint32 rtx = quint32(v.toObject().value(QStringLiteral("rtx_ssrc")).toDouble()); rtx && media)
+                rtxMedia.insert(rtx, media);
+        }
         QJsonObject wants { { QStringLiteral("any"), 100 } };
         for (quint32 v : std::as_const(mine))
             if (v) {
@@ -599,9 +621,10 @@ void VoiceConnection::receivePacket(const QByteArray &p)
             receiveRtcp(p);
         return;
     }
-    // rtp: payload type 120 is opus, 101 h264 on a stream. rtcp, retransmissions and the rest aren't for us
+    // rtp: payload type 120 is opus, 101 h264 on a stream, 102 a resent piece of one
     const int payloadType = quint8(p.at(1)) & 0x7f;
-    if (p.size() < 12 + TransportCipher::TagSize + 4 || (payloadType != OpusType && payloadType != H264Type) || !cipher->ready())
+    if (p.size() < 12 + TransportCipher::TagSize + 4 || (payloadType != OpusType && payloadType != H264Type && payloadType != H264RtxType)
+        || !cipher->ready())
         return;
     const int csrcs = quint8(p.at(0)) & 0x0f;
     const bool extension = quint8(p.at(0)) & 0x10;
@@ -620,8 +643,22 @@ void VoiceConnection::receivePacket(const QByteArray &p)
     if (!cipher->decrypt(nonce, p.left(header), p.constData() + header, p.size() - header - 4, plain))
         return;
     plain.remove(0, qMin<qsizetype>(plain.size(), qsizetype(extensionWords) * 4));
-    if (payloadType == H264Type) {
-        receiveVideo(p, plain);
+    // padding (bandwidth probes, mostly): its last byte says how much
+    if ((quint8(p.at(0)) & 0x20) && !plain.isEmpty())
+        plain.chop(qMin<qsizetype>(plain.size(), quint8(plain.back())));
+    if (payloadType == H264Type || payloadType == H264RtxType) {
+        quint32 media = qFromBigEndian<quint32>(p.constData() + 8);
+        quint16 seq = qFromBigEndian<quint16>(p.constData() + 2);
+        if (payloadType == H264RtxType) {
+            // rfc 4588: the original sequence number, then the original payload
+            media = rtxMedia.value(media);
+            if (!media || plain.size() < 2)
+                return;
+            seq = qFromBigEndian<quint16>(plain.constData());
+            plain.remove(0, 2);
+            ++stats.rtxIn;
+        }
+        receiveVideo(media, seq, qFromBigEndian<quint32>(p.constData() + 4), quint8(p.at(1)) & 0x80, plain);
         return;
     }
     if (deafened)
@@ -788,9 +825,8 @@ void VoiceConnection::playout()
     }
 }
 
-void VoiceConnection::receiveVideo(const QByteArray &packet, const QByteArray &payload)
+void VoiceConnection::receiveVideo(quint32 theirs, quint16 seq, quint32 ts, bool marker, const QByteArray &payload)
 {
-    const quint32 theirs = qFromBigEndian<quint32>(packet.constData() + 8);
     const Snowflake user = videoUsers.value(theirs);
     if (!user)
         return; // op 12 says whose it is, it comes first
@@ -800,14 +836,22 @@ void VoiceConnection::receiveVideo(const QByteArray &packet, const QByteArray &p
         connect(in.decoder, &VideoDecodeThread::picture, this, [this, user](const QVideoFrame &f) { emit videoFrame(user, f); });
         connect(in.decoder, &VideoDecodeThread::fellBehind, this, [this, theirs] { askForKeyframe(theirs); });
     }
-    const bool marker = quint8(packet.at(1)) & 0x80;
-    const quint16 seq = qFromBigEndian<quint16>(packet.constData() + 2);
-    const quint32 ts = qFromBigEndian<quint32>(packet.constData() + 4);
-    for (const H264Depacketizer::Frame &f : in.depacketizer.push(seq, ts, marker, payload)) {
+    for (const H264Depacketizer::Frame &f : in.depacketizer.push(seq, ts, marker, payload, clock.elapsed())) {
         const QByteArray clear = dave->decrypt(user, f.data, true);
-        if (clear.isEmpty())
+        if (clear.isEmpty()) {
+            // what comes after it was made from it: no use until the next keyframe
+            ++stats.undecryptable;
+            in.depacketizer.dropUntilKeyframe();
             continue;
+        }
+        ++stats.framesIn;
+        stats.keyframesIn += f.keyframe;
         in.decoder->submit(clear, qint64(f.timestamp) * 100 / 9, f.keyframe);
+    }
+    // gaps: the server has them kept and sends them again on its retransmission ssrc
+    if (const QList<quint16> lost = in.depacketizer.takeMissing(); !lost.isEmpty()) {
+        stats.nacked += int(lost.size());
+        askForPackets(theirs, lost);
     }
     // lost something: ask the sender for a keyframe rather than wait for the next one, not too often
     if (in.depacketizer.wantsKeyframe() && clock.elapsed() - in.lastKeyframeAsk > 1000) {
@@ -874,6 +918,8 @@ void VoiceConnection::forgetVideo(Snowflake user)
             continue;
         }
         video.erase(it.key());
+        for (auto r = rtxMedia.begin(); r != rtxMedia.end();)
+            r = r.value() == it.key() ? rtxMedia.erase(r) : std::next(r);
         it = videoUsers.erase(it);
         had = true;
     }
@@ -898,30 +944,97 @@ void VoiceConnection::sendSealed(const QByteArray &header, const QByteArray &pay
         udp->writeDatagram(header + sealed + nonceBytes.left(4), QHostAddress(udpHost), udpPort);
 }
 
-void VoiceConnection::sendVideoFrame(const QByteArray &annexB, bool keyframe, quint32 timestamp90k)
+namespace {
+
+// rtp header extension, one byte form (0xbede, one word), and in that word playout delay
+// (webrtc's, id 5): show it as soon as it's here, at most 100 ms later. the preamble stays in
+// the clear with the header, the word itself is encrypted with the payload
+const QByteArray ExtensionPreamble("\xbe\xde\x00\x01", 4);
+const QByteArray PlayoutDelay("\x52\x00\x00\x0a", 4);
+
+} // namespace
+
+void VoiceConnection::sendVideoFrame(const QByteArray &annexB, bool, quint32 timestamp90k)
 {
-    Q_UNUSED(keyframe);
-    if (!sendingVideo() || st != State::Connected || !videoSsrc || !udp || !cipher->ready())
+    if (!sendingVideo() || st != State::Connected || !videoSsrc || !udp || !cipher->ready()) {
+        needKeyframe = true;
         return;
+    }
+    const bool keyframe = h264IsKeyframe(annexB);
+    if (needKeyframe && !keyframe) {
+        ++stats.heldForKeyframe;
+        emit keyframeWanted();
+        return;
+    }
     const QByteArray frame = dave->encrypt(videoSsrc, annexB, true);
-    if (frame.isEmpty())
+    if (frame.isEmpty()) {
+        ++stats.unencryptable;
+        needKeyframe = true;
+        emit keyframeWanted();
         return;
+    }
+    needKeyframe = false;
+    ++stats.framesSent;
+    stats.keyframesSent += keyframe;
     const QList<QByteArray> payloads = packetizeH264(frame);
     for (qsizetype k = 0; k < payloads.size(); ++k) {
         QByteArray header(12, '\0');
-        header[0] = char(0x80);
+        header[0] = char(0x90); // v2, an extension
         header[1] = char((k == payloads.size() - 1 ? 0x80 : 0) | H264Type);
         qToBigEndian<quint16>(videoSeq, header.data() + 2);
         qToBigEndian<quint32>(timestamp90k, header.data() + 4);
         qToBigEndian<quint32>(videoSsrc, header.data() + 8);
+        header += ExtensionPreamble;
         // kept a moment in case the server asks for it again
         sentVideo[videoSeq % SentKept] = { videoSeq, header, payloads[k] };
         ++videoSeq;
-        sendSealed(header, payloads[k]);
+        QByteArray nonceBytes(12, '\0');
+        qToBigEndian<quint32>(nonce++, nonceBytes.data());
+        QByteArray sealed;
+        const QByteArray body = PlayoutDelay + payloads[k];
+        if (!cipher->encrypt(nonceBytes, header, body.constData(), body.size(), sealed))
+            continue;
+        const QByteArray datagram = header + sealed + nonceBytes.left(4);
+        pacedBytes += datagram.size();
+        paced.push_back(datagram);
         ++videoPackets;
         videoOctets += quint32(payloads[k].size());
     }
     lastVideoTimestamp = timestamp90k;
+    lastVideoMs = clock.elapsed();
+    if (!paceTimer.isActive()) {
+        lastPaced = clock.elapsed();
+        paceBudget = 6000; // a few packets straight away
+        paceTimer.start();
+    }
+    sendPaced();
+}
+
+void VoiceConnection::sendPaced()
+{
+    // the stream's rate three times over, and no less than 8 mbit/s: a keyframe is out in a
+    // tenth of a second or two, without a burst no router or server will take
+    const double bytesPerMs = qMax(outKbps * 3, 8000) / 8.0;
+    const qint64 now = clock.elapsed();
+    paceBudget = qMin(paceBudget + double(now - lastPaced) * bytesPerMs, bytesPerMs * 6 + 1500);
+    lastPaced = now;
+    // more than a second behind (the network can't take it): skip ahead, from a keyframe
+    if (pacedBytes > bytesPerMs * 1000) {
+        ++stats.backlogDrops;
+        paced.clear();
+        pacedBytes = 0;
+        needKeyframe = true;
+        emit keyframeWanted();
+    }
+    while (!paced.empty() && paceBudget > 0 && udp) {
+        const QByteArray &d = paced.front();
+        udp->writeDatagram(d, QHostAddress(udpHost), udpPort);
+        paceBudget -= double(d.size());
+        pacedBytes -= d.size();
+        paced.pop_front();
+    }
+    if (paced.empty())
+        paceTimer.stop();
 }
 
 void VoiceConnection::receiveRtcp(const QByteArray &p)
@@ -943,6 +1056,7 @@ void VoiceConnection::receiveRtcp(const QByteArray &p)
         const quint32 media = qFromBigEndian<quint32>(h + 8);
         if (type == 206 && (fmt == 1 || fmt == 4) && (media == videoSsrc || fmt == 4)) {
             // a viewer can't go on without a fresh picture
+            ++stats.keyframeAsks;
             emit keyframeWanted();
         } else if (type == 205 && fmt == 1 && media == videoSsrc) {
             // lost packets: each entry is a sequence number and a bitmask of the 16 after it
@@ -971,7 +1085,8 @@ void VoiceConnection::resend(quint16 seq)
     qToBigEndian<quint32>(rtxSsrc, header.data() + 8);
     QByteArray payload(2, '\0');
     qToBigEndian<quint16>(seq, payload.data());
-    sendSealed(header, payload + s.payload);
+    sendSealed(header, PlayoutDelay + payload + s.payload);
+    ++stats.resent;
 }
 
 void VoiceConnection::sendSenderReport()
@@ -988,31 +1103,73 @@ void VoiceConnection::sendSenderReport()
     const qint64 ms = QDateTime::currentMSecsSinceEpoch();
     qToBigEndian<quint32>(quint32(ms / 1000 + 2208988800ULL), body.data());
     qToBigEndian<quint32>(quint32((ms % 1000) * 4294967ULL), body.data() + 4);
-    qToBigEndian<quint32>(lastVideoTimestamp, body.data() + 8);
+    // the rtp clock now, not at the last frame: on from it at 90 kHz
+    qToBigEndian<quint32>(quint32(lastVideoTimestamp + quint32((clock.elapsed() - lastVideoMs) * 90)), body.data() + 8);
     qToBigEndian<quint32>(videoPackets, body.data() + 12);
     qToBigEndian<quint32>(videoOctets, body.data() + 16);
     sendSealed(head, body);
 }
 
-void VoiceConnection::askForKeyframe(quint32 mediaSsrc)
+void VoiceConnection::logStats()
+{
+    if (!stats.any())
+        return;
+    const VideoStats s = std::exchange(stats, {});
+    // dave: "e2ee" when our frames are sealed, "clear" while passed through as they are
+    const char *e2ee = dave->version() == 0 ? "off" : dave->encrypting() ? "e2ee" : "clear";
+    if (s.framesSent || s.heldForKeyframe || s.unencryptable || s.keyframeAsks || s.resent)
+        qInfo("video out (5 s): %d frames (%d key), %d held for a keyframe, %d not encryptable, %d keyframe asks, %d resent, %d backlog drops, dave %s",
+              s.framesSent, s.keyframesSent, s.heldForKeyframe, s.unencryptable, s.keyframeAsks, s.resent, s.backlogDrops, e2ee);
+    if (s.framesIn || s.undecryptable || s.nacked || s.rtxIn || s.keyframesAsked)
+        qInfo("video in (5 s): %d frames (%d key), %d not decryptable, %d packets nacked, %d resent to us, %d keyframes asked for, dave %s",
+              s.framesIn, s.keyframesIn, s.undecryptable, s.nacked, s.rtxIn, s.keyframesAsked, e2ee);
+}
+
+void VoiceConnection::sendFeedback(int fmt, int type, quint32 mediaSsrc, const QByteArray &fci)
 {
     if (!udp || !cipher->ready())
         return;
-    // rtcp picture loss indication (rfc 4585): v2, fmt 1, payload specific feedback, 3 words.
-    // the header and our ssrc stay clear (authenticated), the media ssrc is encrypted
+    // rtcp feedback (rfc 4585): v2 and the format, the type, length in words less one, our ssrc.
+    // that header stays clear (authenticated), the media ssrc and what follows are encrypted
     QByteArray head(8, '\0');
-    head[0] = char(0x81);
-    head[1] = char(206);
-    qToBigEndian<quint16>(2, head.data() + 2);
+    head[0] = char(0x80 | fmt);
+    head[1] = char(type);
+    qToBigEndian<quint16>(quint16(2 + fci.size() / 4), head.data() + 2);
     qToBigEndian<quint32>(ssrc, head.data() + 4);
-    char body[4];
-    qToBigEndian<quint32>(mediaSsrc, body);
+    QByteArray body(4, '\0');
+    qToBigEndian<quint32>(mediaSsrc, body.data());
+    body += fci;
     QByteArray nonceBytes(12, '\0');
     qToBigEndian<quint32>(nonce, nonceBytes.data());
     ++nonce;
     QByteArray sealed;
-    if (cipher->encrypt(nonceBytes, head, body, 4, sealed))
+    if (cipher->encrypt(nonceBytes, head, body.constData(), body.size(), sealed))
         udp->writeDatagram(head + sealed + nonceBytes.left(4), QHostAddress(udpHost), udpPort);
+}
+
+void VoiceConnection::askForKeyframe(quint32 mediaSsrc)
+{
+    ++stats.keyframesAsked;
+    // picture loss indication: payload specific feedback, format 1, nothing more
+    sendFeedback(1, 206, mediaSsrc, {});
+}
+
+void VoiceConnection::askForPackets(quint32 mediaSsrc, const QList<quint16> &seqs)
+{
+    // generic nack: transport feedback, format 1. each entry a sequence number and a bitmask of
+    // which of the 16 after it are missing too
+    QByteArray fci;
+    for (qsizetype i = 0; i < seqs.size();) {
+        const quint16 first = seqs[i++];
+        quint16 mask = 0;
+        while (i < seqs.size() && quint16(seqs[i] - first) >= 1 && quint16(seqs[i] - first) <= 16)
+            mask |= quint16(1u << (quint16(seqs[i++] - first) - 1));
+        char entry[4];
+        qToBigEndian<quint16>(first, entry);
+        qToBigEndian<quint16>(mask, entry + 2);
+        fci.append(entry, 4);
+    }
+    sendFeedback(1, 205, mediaSsrc, fci);
 }
 
 void VoiceConnection::markSpeaking(Snowflake userId)
