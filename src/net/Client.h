@@ -42,6 +42,8 @@ public:
 
     // the channel on screen. fetches its recent history the first time, marks it read
     void openChannel(Snowflake channelId);
+    // also on screen (a split): loaded and read, the active channel stays as it was
+    void viewChannel(Snowflake channelId);
     // read up to the newest message, here and on discord
     void markRead(Snowflake channelId, bool byHand = true);
     // this message and the ones after it are unread again, here and on discord. while we look at

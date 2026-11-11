@@ -262,6 +262,11 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
             emit searchWanted(current, query, search->mapToGlobal(QPoint(search->width(), search->height())));
     });
     hl->addWidget(search);
+    // a split's own way out
+    closeBtn = toolButton(QStringLiteral("close"), tr("Close this split"), header);
+    closeBtn->hide();
+    hl->addWidget(closeBtn);
+    connect(closeBtn, &QToolButton::clicked, this, &ChannelPane::closeRequested);
     root->addWidget(header);
     callBar = new CallBar(store, this);
     root->addWidget(callBar);
@@ -695,6 +700,11 @@ void ChannelPane::startEdit(Snowflake messageId)
     compose->setPlainText(m->content);
     compose->moveCursor(QTextCursor::End);
     compose->setFocus();
+}
+
+void ChannelPane::setClosable(bool on)
+{
+    closeBtn->setVisible(on);
 }
 
 void ChannelPane::toggleRecording()

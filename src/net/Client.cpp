@@ -236,6 +236,15 @@ void Client::openChannel(Snowflake channelId)
         markRead(channelId, false);
 }
 
+void Client::viewChannel(Snowflake channelId)
+{
+    // shown beside the active one: its history, read, without taking over as the active channel
+    if (store->channel(channelId) && !store->historyLoaded.contains(channelId))
+        fetchHistory(channelId);
+    if (windowActive && pref(Prefs::MarkReadOnView))
+        markRead(channelId, false);
+}
+
 void Client::setWindowActive(bool a)
 {
     windowActive = a;

@@ -313,6 +313,10 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         } else if (kind == NavTree::Server) {
             guildactions::addServerItems(menu, a->store, a->client, this, id);
         } else {
+            if (kind == NavTree::TextChannel || kind == NavTree::Dm) {
+                menu->addAction(tr("Open in Split &View"), this, [this, a, id] { openSplit(a, id); });
+                menu->addSeparator();
+            }
             guildactions::addChannelItems(menu, a->store, a->client, id, this);
         }
     };
@@ -830,6 +834,44 @@ void MainWindow::wirePane(Account *a, ChannelPane *pn)
         statusBar()->showMessage(tr("This build of Teamcord has no voice support (TEAMCORD_VOICE is off)."), 8000);
 #endif
     });
+}
+
+void MainWindow::openSplit(Account *a, Snowflake channelId)
+{
+    const Channel *c = a->store->channel(channelId);
+    if (!c || c->kind == ChannelKind::Category)
+        return;
+    if (current != a)
+        setCurrent(a);
+    // already beside: there it is
+    for (const QPointer<ChannelPane> &s : std::as_const(a->splits))
+        if (s && s->channelId() == channelId) {
+            s->messageView()->setFocus();
+            return;
+        }
+    auto *split = new ChannelPane(a->store, a->area);
+    a->area->addWidget(split);
+    wirePane(a, split);
+    split->setClosable(true);
+    // narrow beside the main one: no member list unless asked
+    split->setMemberListVisible(false);
+    connect(split, &ChannelPane::closeRequested, this, [this, a, split] { closeSplit(a, split); });
+    a->splits << split;
+    a->client->viewChannel(channelId);
+    split->showChannel(channelId);
+    // the same room each
+    QList<int> sizes;
+    for (int i = 0; i < a->area->count(); ++i)
+        sizes << 1000;
+    a->area->setSizes(sizes);
+}
+
+void MainWindow::closeSplit(Account *a, ChannelPane *split)
+{
+    a->splits.removeAll(split);
+    a->splits.removeAll(nullptr);
+    split->hide();
+    split->deleteLater();
 }
 
 void MainWindow::showIncomingCall(Account *a, Snowflake channelId, bool ringing)
@@ -1780,6 +1822,12 @@ void MainWindow::setupMenus()
     channel->addAction(icons::get(QStringLiteral("thread")), tr("&Threads"), this, [this] { pane->browseThreads(); });
     channel->addSeparator();
     channel->addAction(tr("&Close Tab"), QKeySequence(Qt::CTRL | Qt::Key_W), this, [this] { closeTab(tabs->currentIndex()); });
+    channel->addAction(tr("Close All &Splits"), this, [this] {
+        if (current)
+            for (const QPointer<ChannelPane> &s : QList<QPointer<ChannelPane>>(current->splits))
+                if (s)
+                    closeSplit(current, s);
+    });
     channel->addSeparator();
     // moving through the channel list without the mouse, like discord's alt+arrows
     const auto step = [this](int by, bool unread) {

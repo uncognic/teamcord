@@ -98,6 +98,8 @@ public:
     void showPins();
     // whether there's somewhere to go back or forward to
     void setNavigation(bool back, bool forward);
+    // a split beside the main pane: it gets a close button
+    void setClosable(bool on);
     // goes with the next message sent, up to discord's ten
     void addFiles(const QList<OutgoingFile> &files);
 
@@ -126,6 +128,8 @@ signals:
     void pinsWanted(Snowflake channelId, const QPoint &globalPos);
     // the threads button: browse this channel's threads, the popup goes at pos
     void threadsWanted(Snowflake channelId, const QPoint &globalPos);
+    // a split's close button
+    void closeRequested();
 
 protected:
     void dragEnterEvent(QDragEnterEvent *e) override;
@@ -146,6 +150,7 @@ private:
     QToolButton *joinBtn; // on threads we're not in
     QToolButton *pinsBtn;
     QToolButton *callBtn;
+    QToolButton *closeBtn;
     class CallBar *callBar;
     QToolButton *membersBtn;
     QLineEdit *search;
