@@ -212,6 +212,7 @@ private:
     bool voiceDeaf = false;
     VoiceServer voiceServer; // what VOICE_SERVER_UPDATE said, until our session id is known too
     void handleOwnVoiceState(const QJsonObject &d);
+    static VoiceState readVoiceState(const QJsonObject &vs);
     void voiceMaybeReady();
     void handleCall(const QString &type, const QJsonObject &d);
     void handleVoiceServer(const QJsonObject &d);

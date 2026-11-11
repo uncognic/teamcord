@@ -1,6 +1,7 @@
 #include "ui/ChannelPane.h"
 
 #include "model/Prefs.h"
+#include "ui/CallBar.h"
 #include "ui/Completer.h"
 #include "ui/EmojiPicker.h"
 #include "ui/Icons.h"
@@ -259,6 +260,10 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     });
     hl->addWidget(search);
     root->addWidget(header);
+    callBar = new CallBar(store, this);
+    root->addWidget(callBar);
+    connect(callBar, &CallBar::joinWanted, this, &ChannelPane::callWanted);
+    connect(callBar, &CallBar::userCardWanted, this, &ChannelPane::userCardWanted);
 
     // chat | members
     split = new QSplitter(Qt::Horizontal, this);
@@ -620,6 +625,7 @@ void ChannelPane::refreshHeader()
     slowmodeLabel->setText(ch->slowmode ? tr("Slowmode: %1s").arg(ch->slowmode) : QString());
     threadsBtn->setEnabled(!dm);
     callBtn->setVisible(dm);
+    callBar->showChannel(dm ? channelId : 0);
     // a call going on here: joining it, not starting one
     callBtn->setToolTip(store->callMembers.value(ch->id).isEmpty() ? tr("Start a call") : tr("Join the call"));
     joinBtn->setVisible(ch->kind == ChannelKind::Thread && !ch->joined && !ch->archived);

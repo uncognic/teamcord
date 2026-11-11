@@ -74,6 +74,8 @@ public:
     // the member list again, soon. bursts of updates make one rebuild
     void refreshMembers();
     MessageView *messageView() const { return messages; }
+    // a dm's call, under the header
+    class CallBar *callStrip() const { return callBar; }
     void setMemberListVisible(bool visible);
     bool memberListVisible() const;
     // the member list's width, to keep between runs
@@ -144,6 +146,7 @@ private:
     QToolButton *joinBtn; // on threads we're not in
     QToolButton *pinsBtn;
     QToolButton *callBtn;
+    class CallBar *callBar;
     QToolButton *membersBtn;
     QLineEdit *search;
     QSplitter *split;

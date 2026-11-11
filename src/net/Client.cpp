@@ -848,8 +848,10 @@ void Client::handleCall(const QString &type, const QJsonObject &d)
         ringing << json::id(v);
     store->calls.insert(channelId, ringing);
     QList<Snowflake> members;
-    for (const QJsonValue &v : d.value(str("voice_states")).toArray())
+    for (const QJsonValue &v : d.value(str("voice_states")).toArray()) {
         members << json::id(v.toObject().value(str("user_id")));
+        store->voiceStates.insert(members.last(), readVoiceState(v.toObject()));
+    }
     if (d.contains(str("voice_states")))
         store->callMembers.insert(channelId, members);
     // a call from someone we blocked rings for nobody
@@ -2045,6 +2047,18 @@ void Client::handleReadySupplemental(const QJsonObject &d)
     emit presenceChanged(0);
 }
 
+VoiceState Client::readVoiceState(const QJsonObject &vs)
+{
+    VoiceState s;
+    s.selfMute = vs.value(str("self_mute")).toBool();
+    s.selfDeaf = vs.value(str("self_deaf")).toBool();
+    s.mute = vs.value(str("mute")).toBool();
+    s.deaf = vs.value(str("deaf")).toBool();
+    s.streaming = vs.value(str("self_stream")).toBool();
+    s.video = vs.value(str("self_video")).toBool();
+    return s;
+}
+
 void Client::handleVoiceState(Snowflake guildId, const QJsonObject &vs, bool announce)
 {
     const Snowflake userId = json::id(vs.value(str("user_id")));
@@ -2076,13 +2090,7 @@ void Client::handleVoiceState(Snowflake guildId, const QJsonObject &vs, bool ann
 
     // muting or going live changes their row, not who's there
     if (inChannel) {
-        VoiceState s;
-        s.selfMute = vs.value(str("self_mute")).toBool();
-        s.selfDeaf = vs.value(str("self_deaf")).toBool();
-        s.mute = vs.value(str("mute")).toBool();
-        s.deaf = vs.value(str("deaf")).toBool();
-        s.streaming = vs.value(str("self_stream")).toBool();
-        s.video = vs.value(str("self_video")).toBool();
+        const VoiceState s = readVoiceState(vs);
         auto old = store->voiceStates.constFind(userId);
         if ((old == store->voiceStates.constEnd() || *old != s) && !changed.contains(channelId))
             changed << channelId;
@@ -2177,6 +2185,11 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
                     it->removeAll(user);
             if (channel && !store->callMembers[channel].contains(user))
                 store->callMembers[channel] << user;
+            // muted and deafened, for the call strip
+            if (channel)
+                store->voiceStates.insert(user, readVoiceState(d));
+            else
+                store->voiceStates.remove(user);
             emit callChanged(channel ? channel : voiceChannelId, false);
         }
         handleVoiceState(json::id(d.value(str("guild_id"))), d, true);

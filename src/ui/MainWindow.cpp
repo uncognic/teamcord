@@ -5,6 +5,7 @@
 #include "net/ImageCache.h"
 #include "net/TokenStore.h"
 #include "ui/Avatars.h"
+#include "ui/CallBar.h"
 #include "ui/ChannelPane.h"
 #include "ui/Icons.h"
 #include "ui/LoginDialog.h"
@@ -608,7 +609,10 @@ void MainWindow::wireAccount(Account *a)
             });
         });
         connect(a->voice, &VoiceConnection::speakingChanged, this,
-                [this, a](Snowflake user, bool on) { nav->setSpeaking(indexOf(a), user, on); });
+                [this, a](Snowflake user, bool on) {
+                    nav->setSpeaking(indexOf(a), user, on);
+                    a->pane->callStrip()->setSpeaking(user, on);
+                });
         nav->setInVoice(indexOf(a), server.channelId);
         updateVoiceStatus();
 #else
@@ -616,6 +620,7 @@ void MainWindow::wireAccount(Account *a)
         Q_UNUSED(a);
 #endif
     });
+    connect(pn->callStrip(), &CallBar::leaveWanted, this, [this, a] { joinVoice(a, 0); });
     connect(pn, &ChannelPane::callWanted, this, [this, a](Snowflake channelId) {
 #ifdef TEAMCORD_VOICE
         for (const auto &other : accounts)
@@ -741,6 +746,8 @@ void MainWindow::updateVoiceStatus()
         return;
     Account *a = inCall();
     hangupAct->setVisible(a != nullptr);
+    for (const auto &each : accounts)
+        each->pane->callStrip()->setOurCall(each->client->voiceChannel());
     if (!a) {
         voiceLabel->hide();
         return;
