@@ -969,6 +969,38 @@ void Client::forwardMessage(Snowflake fromChannel, Snowflake messageId, Snowflak
               });
 }
 
+void Client::useComponent(Snowflake channelId, Snowflake messageId, int row, int index, const QStringList &values)
+{
+    const Message *m = store->message(channelId, messageId);
+    const Channel *c = store->channel(channelId);
+    if (!m || !c || row >= m->components.size() || index >= m->components.at(row).size() || !m->applicationId)
+        return;
+    const Component &comp = m->components.at(row).at(index);
+    // the bot hears about it (type 3, a message component), and answers by editing or posting
+    QList<json::Field> data { { "component_type", comp.type }, { "custom_id", comp.customId } };
+    if (comp.type != 2) {
+        QList<json::Raw> vals;
+        for (const QString &v : values)
+            vals << json::Raw(v);
+        data << json::Field { "type", comp.type } << json::Field { "values", json::array(vals) };
+    }
+    const QString nonce = QString::number(snowflakeNow(nonceSeq++));
+    QList<json::Field> body { { "type", 3 },
+                              { "nonce", nonce },
+                              { "channel_id", QString::number(channelId) },
+                              { "message_flags", m->flags },
+                              { "message_id", QString::number(messageId) },
+                              { "application_id", QString::number(m->applicationId) },
+                              { "session_id", gateway.session() },
+                              { "data", json::object(data) } };
+    if (c->guildId)
+        body << json::Field { "guild_id", QString::number(c->guildId) };
+    rest.post(QStringLiteral("/interactions"), json::object(body).text, [this](const RestReply &r) {
+        if (!r.ok())
+            emit requestFailed(tr("The bot didn't take that: %1").arg(r.error));
+    });
+}
+
 void Client::votePoll(Snowflake channelId, Snowflake messageId, const QList<int> &answerIds)
 {
     // the whole of our vote, every time: an empty list takes it back. the gateway brings the counts
@@ -2515,6 +2547,8 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         handleMessageCreate(d);
     } else if (type == QLatin1String("MESSAGE_UPDATE")) {
         handleMessageUpdate(d);
+    } else if (type == QLatin1String("INTERACTION_FAILURE")) {
+        emit requestFailed(tr("The bot didn't respond."));
     } else if (type == QLatin1String("MESSAGE_POLL_VOTE_ADD") || type == QLatin1String("MESSAGE_POLL_VOTE_REMOVE")) {
         const Snowflake channelId = json::id(d.value(str("channel_id")));
         const Snowflake messageId = json::id(d.value(str("message_id")));

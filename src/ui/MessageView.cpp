@@ -691,6 +691,31 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
         L.embeds << el;
     }
 
+    // a bot's buttons, a row each as it sent them, wrapping when narrow. a select is a wide box
+    for (const QList<Component> &row : m.components) {
+        y += 4;
+        const int bh = fm.height() + 10;
+        int x = textX;
+        QList<QRect> rects;
+        for (const Component &comp : row) {
+            int w;
+            if (comp.type == 2) {
+                const QString text = (comp.emoji.isEmpty() ? QString() : comp.emoji + QLatin1Char(' ')) + comp.label;
+                w = qMax(40, fm.horizontalAdvance(text) + 20 + (comp.style == 5 ? 14 : 0));
+            } else {
+                w = qMin(textW, 360);
+            }
+            if (x + w > textX + textW && x > textX) {
+                x = textX;
+                y += bh + 4;
+            }
+            rects << QRect(x, y, w, bh);
+            x += w + 6;
+        }
+        y += bh;
+        L.components << rects;
+    }
+
     if (!m.reactions.isEmpty()) {
         y += 3;
         const int rh = fm.height() + 2;
@@ -904,6 +929,16 @@ std::pair<int, double> MessageDelegate::audioAt(int row, int width, const QPoint
             return { i, -1 };
         return { i, std::clamp(double(pos.x() - wave.left()) / qMax(1, wave.width()), 0.0, 1.0) };
     }
+    return { -1, -1 };
+}
+
+std::pair<int, int> MessageDelegate::componentAt(int row, int width, const QPoint &pos) const
+{
+    const Layout L = layoutFor(row, width, false);
+    for (int r = 0; r < L.components.size(); ++r)
+        for (int i = 0; i < L.components.at(r).size(); ++i)
+            if (L.components.at(r).at(i).contains(pos))
+                return { r, i };
     return { -1, -1 };
 }
 
@@ -1407,6 +1442,36 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
             p->restore();
         }
     }
+
+    // buttons in discord's colours (the style says which), selects as a box with an arrow
+    for (int r = 0; r < L.components.size() && r < m.components.size(); ++r)
+        for (int i = 0; i < L.components.at(r).size() && i < m.components.at(r).size(); ++i) {
+            const Component &comp = m.components.at(r).at(i);
+            const QRect br = L.components.at(r).at(i).translated(o);
+            if (comp.type == 2) {
+                static const QColor styles[] = { QColor(0x58, 0x65, 0xf2), QColor(0x4e, 0x50, 0x58), QColor(0x24, 0x80, 0x46), QColor(0xda, 0x37, 0x3c),
+                                                 QColor(0x4e, 0x50, 0x58) };
+                QColor bg = comp.style >= 1 && comp.style <= 5 ? styles[comp.style - 1] : styles[1];
+                if (comp.disabled)
+                    bg = bg.darker(160);
+                p->fillRect(br, bg);
+                p->setPen(comp.disabled ? QColor(0x99, 0x99, 0x99) : Qt::white);
+                p->setFont(font);
+                const QString text = (comp.emoji.isEmpty() ? QString() : comp.emoji + QLatin1Char(' ')) + comp.label;
+                p->drawText(br.adjusted(0, 0, comp.style == 5 ? -12 : 0, 0), Qt::AlignCenter, text);
+                if (comp.style == 5)
+                    p->drawText(br.adjusted(0, 0, -6, 0), Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("\u2197"));
+            } else {
+                p->fillRect(br, c.embedBg);
+                p->setPen(c.border);
+                p->drawRect(br.adjusted(0, 0, -1, -1));
+                p->setFont(font);
+                p->setPen(comp.disabled ? c.textMuted : c.textDim);
+                const QString shown = comp.label.isEmpty() ? tr("Make a selection") : comp.label;
+                p->drawText(br.adjusted(8, 0, -20, 0), Qt::AlignLeft | Qt::AlignVCenter, fm.elidedText(shown, Qt::ElideRight, br.width() - 28));
+                p->drawText(br.adjusted(0, 0, -8, 0), Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("\u25be"));
+            }
+        }
 
     p->setFont(font);
     for (int i = 0; i < L.reactions.size(); ++i) {
@@ -1975,10 +2040,16 @@ void MessageView::mousePressEvent(QMouseEvent *e)
     pressedImage = { 0, -1 };
     pressedAudio = { 0, -1 };
     pressedPoll = { 0, -1 };
+    pressedComponentMsg = 0;
+    pressedComponent = { -1, -1 };
     if (const QModelIndex index = indexAt(e->position().toPoint()); left && index.isValid()) {
         const QRect r = visualRect(index);
         if (const int answer = delegate->pollAnswerAt(index.row(), r.width(), e->position().toPoint() - r.topLeft()); answer >= 0)
             pressedPoll = { model->at(index.row()).id, answer };
+        if (const auto comp = delegate->componentAt(index.row(), r.width(), e->position().toPoint() - r.topLeft()); comp.first >= 0) {
+            pressedComponentMsg = model->at(index.row()).id;
+            pressedComponent = comp;
+        }
         if (const auto [clip, where] = delegate->audioAt(index.row(), r.width(), e->position().toPoint() - r.topLeft()); clip >= 0) {
             // sound plays on the press, like a button
             const Message &m = model->at(index.row());
@@ -2020,6 +2091,18 @@ void MessageView::mouseReleaseEvent(QMouseEvent *e)
     const bool left = e->button() == Qt::LeftButton;
     const auto image = std::exchange(pressedImage, { 0, -1 });
     const auto pollPress = std::exchange(pressedPoll, { 0, -1 });
+    const Snowflake compMsg = std::exchange(pressedComponentMsg, 0);
+    const auto compPress = std::exchange(pressedComponent, { -1, -1 });
+    if (left && compMsg) {
+        const QModelIndex index = indexAt(e->position().toPoint());
+        if (index.isValid() && model->at(index.row()).id == compMsg) {
+            const QRect r = visualRect(index);
+            if (delegate->componentAt(index.row(), r.width(), e->position().toPoint() - r.topLeft()) == compPress) {
+                emit componentClicked(compMsg, compPress.first, compPress.second, e->globalPosition().toPoint());
+                return;
+            }
+        }
+    }
     if (left && pollPress.second >= 0) {
         const QModelIndex index = indexAt(e->position().toPoint());
         if (index.isValid() && model->at(index.row()).id == pollPress.first) {

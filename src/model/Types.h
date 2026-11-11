@@ -248,6 +248,25 @@ struct ScheduledEvent {
     bool interested = false; // we are
 };
 
+// a bot's button or select menu under a message
+struct Component {
+    int type = 2;        // 2 button, 3 string select, 5 user, 6 role, 7 mentionable, 8 channel select
+    int style = 2;       // buttons: 1 primary, 2 secondary, 3 success, 4 danger, 5 link
+    QString label;       // or a select's placeholder
+    QString emoji;
+    QString customId;    // what the bot gets back
+    QString url;         // a link button's
+    bool disabled = false;
+    struct Option {
+        QString label;
+        QString value;
+        QString description;
+    };
+    QList<Option> options; // a string select's
+    int minValues = 1;
+    int maxValues = 1;
+};
+
 // a poll in a message: the question, the answers with their votes so far
 struct Poll {
     struct Answer {
@@ -304,6 +323,9 @@ struct Message {
     int threadCount = 0; // messages in it, when discord said
     std::optional<Poll> poll;
     bool forwarded = false; // content and attachments are another message's, sent on
+    QList<QList<Component>> components; // rows of buttons and selects
+    Snowflake applicationId = 0;        // the bot behind them, for clicking
+    int flags = 0;
 };
 
 } // namespace tc

@@ -160,6 +160,8 @@ public:
     QString watchStream(Snowflake ownerId);
     // a copy of a message, marked forwarded, into another channel
     void forwardMessage(Snowflake fromChannel, Snowflake messageId, Snowflake toChannel);
+    // a bot's button clicked, or a select menu's choice (values), on a message
+    void useComponent(Snowflake channelId, Snowflake messageId, int row, int index, const QStringList &values = {});
     // our vote in a poll, all of it (empty takes it back)
     void votePoll(Snowflake channelId, Snowflake messageId, const QList<int> &answerIds);
     // stopping watching, or (our own key) ending our stream

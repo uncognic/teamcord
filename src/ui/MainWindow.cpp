@@ -69,6 +69,7 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTabBar>
+#include <QDesktopServices>
 #include <QElapsedTimer>
 #include <QTimer>
 #include <QToolBar>
@@ -686,6 +687,59 @@ void MainWindow::wirePane(Account *a, ChannelPane *pn)
         }
         cl->votePoll(pn->channelId(), messageId, ids);
     });
+    connect(pn->messageView(), &MessageView::componentClicked, this,
+            [this, cl, pn, st](Snowflake messageId, int row, int index, const QPoint &pos) {
+                const Message *m = st->message(pn->channelId(), messageId);
+                if (!m || row >= m->components.size() || index >= m->components.at(row).size())
+                    return;
+                const Component &comp = m->components.at(row).at(index);
+                if (comp.disabled)
+                    return;
+                if (comp.type == 2 && comp.style == 5) {
+                    QDesktopServices::openUrl(QUrl(comp.url));
+                    return;
+                }
+                if (comp.type == 2) {
+                    cl->useComponent(pn->channelId(), messageId, row, index);
+                    return;
+                }
+                // a select: its options in a menu (several when it takes several)
+                if (comp.type != 3) {
+                    statusBar()->showMessage(tr("Teamcord can't pick users, roles or channels for a bot's menu yet."), 8000);
+                    return;
+                }
+                QMenu menu(this);
+                QList<QAction *> picks;
+                for (const Component::Option &o : comp.options) {
+                    QAction *a = menu.addAction(o.label);
+                    a->setToolTip(o.description);
+                    a->setData(o.value);
+                    a->setCheckable(comp.maxValues > 1);
+                    picks << a;
+                }
+                if (comp.maxValues > 1) {
+                    menu.addSeparator();
+                    menu.addAction(tr("Send"))->setData(QStringLiteral("\x01send"));
+                    // stay open while ticking
+                    for (QAction *a : picks)
+                        connect(a, &QAction::triggered, &menu, [&menu] { menu.show(); });
+                }
+                const QAction *chosen = menu.exec(pos);
+                if (!chosen)
+                    return;
+                QStringList values;
+                if (comp.maxValues > 1) {
+                    if (chosen->data().toString() != QLatin1String("\x01send"))
+                        return;
+                    for (const QAction *a : std::as_const(picks))
+                        if (a->isChecked())
+                            values << a->data().toString();
+                } else {
+                    values << chosen->data().toString();
+                }
+                if (!values.isEmpty())
+                    cl->useComponent(pn->channelId(), messageId, row, index, values);
+            });
     connect(pn->messageView(), &MessageView::reactionClicked, this, [cl, pn](Snowflake messageId, int index) {
         cl->toggleReaction(pn->channelId(), messageId, index);
     });

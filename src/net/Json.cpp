@@ -404,6 +404,65 @@ void applyPollResults(Poll &p, const QJsonObject &results)
     }
 }
 
+namespace {
+
+Component component(const QJsonObject &o)
+{
+    Component c;
+    c.type = o.value(QStringLiteral("type")).toInt();
+    c.style = o.value(QStringLiteral("style")).toInt(2);
+    c.label = o.value(QStringLiteral("label")).toString();
+    if (c.label.isEmpty())
+        c.label = o.value(QStringLiteral("placeholder")).toString();
+    const QJsonObject emoji = o.value(QStringLiteral("emoji")).toObject();
+    if (!emoji.isEmpty())
+        c.emoji = emoji.value(QStringLiteral("id")).toString().isEmpty() ? emoji.value(QStringLiteral("name")).toString()
+                                                                         : QStringLiteral(":%1:").arg(emoji.value(QStringLiteral("name")).toString());
+    c.customId = o.value(QStringLiteral("custom_id")).toString();
+    c.url = o.value(QStringLiteral("url")).toString();
+    c.disabled = o.value(QStringLiteral("disabled")).toBool();
+    c.minValues = o.value(QStringLiteral("min_values")).toInt(1);
+    c.maxValues = o.value(QStringLiteral("max_values")).toInt(1);
+    for (const QJsonValue &v : o.value(QStringLiteral("options")).toArray()) {
+        const QJsonObject opt = v.toObject();
+        c.options << Component::Option { opt.value(QStringLiteral("label")).toString(), opt.value(QStringLiteral("value")).toString(),
+                                         opt.value(QStringLiteral("description")).toString() };
+    }
+    return c;
+}
+
+// components, old style (rows of buttons and selects) and new (text, sections, containers):
+// the text joins the message's, what can be clicked goes in rows
+void readComponents(const QJsonArray &list, Message &m, QStringList &text)
+{
+    for (const QJsonValue &v : list) {
+        const QJsonObject o = v.toObject();
+        const int type = o.value(QStringLiteral("type")).toInt();
+        if (type == 1) { // action row
+            QList<Component> row;
+            for (const QJsonValue &c : o.value(QStringLiteral("components")).toArray())
+                row << component(c.toObject());
+            if (!row.isEmpty())
+                m.components << row;
+        } else if (type == 2 || (type >= 3 && type <= 8)) {
+            m.components << QList<Component> { component(o) };
+        } else if (type == 10) { // text display
+            text << o.value(QStringLiteral("content")).toString();
+        } else if (type == 9) { // section: text, and a button or picture beside it
+            readComponents(o.value(QStringLiteral("components")).toArray(), m, text);
+            const QJsonObject accessory = o.value(QStringLiteral("accessory")).toObject();
+            if (accessory.value(QStringLiteral("type")).toInt() == 2)
+                m.components << QList<Component> { component(accessory) };
+        } else if (type == 17) { // container
+            readComponents(o.value(QStringLiteral("components")).toArray(), m, text);
+        } else if (type == 14) { // separator
+            text << QString();
+        }
+    }
+}
+
+} // namespace
+
 Message message(const QJsonObject &o, Snowflake selfId)
 {
     Message m;
@@ -455,6 +514,18 @@ Message message(const QJsonObject &o, Snowflake selfId)
         m.reactions << reaction(v.toObject());
     if (o.value(QStringLiteral("poll")).isObject())
         m.poll = poll(o.value(QStringLiteral("poll")).toObject());
+    m.flags = o.value(QStringLiteral("flags")).toInt();
+    m.applicationId = id(o.value(QStringLiteral("application_id")));
+    if (!m.applicationId)
+        m.applicationId = id(o.value(QStringLiteral("interaction_metadata")).toObject().value(QStringLiteral("authorizing_integration_owners")).toObject().value(QStringLiteral("0")));
+    if (!m.applicationId && o.value(QStringLiteral("author")).toObject().value(QStringLiteral("bot")).toBool())
+        m.applicationId = m.authorId;
+    {
+        QStringList text;
+        readComponents(o.value(QStringLiteral("components")).toArray(), m, text);
+        if (!text.isEmpty())
+            m.content += (m.content.isEmpty() ? QString() : QStringLiteral("\n")) + text.join(QLatin1Char('\n')).trimmed();
+    }
 
     for (const QJsonValue &v : o.value(QStringLiteral("sticker_items")).toArray()) {
         const QJsonObject so = v.toObject();
@@ -489,6 +560,13 @@ void applyMessageUpdate(Message &m, const QJsonObject &o, Snowflake selfId)
     }
     if (o.contains(QStringLiteral("thread")))
         readThread(m, o);
+    if (o.contains(QStringLiteral("components"))) {
+        m.components.clear();
+        QStringList text;
+        readComponents(o.value(QStringLiteral("components")).toArray(), m, text);
+        if (!text.isEmpty() && o.contains(QStringLiteral("content")))
+            m.content += (m.content.isEmpty() ? QString() : QStringLiteral("\n")) + text.join(QLatin1Char('\n')).trimmed();
+    }
     // a poll closing comes as an update with the final results
     if (o.value(QStringLiteral("poll")).isObject())
         m.poll = poll(o.value(QStringLiteral("poll")).toObject());
