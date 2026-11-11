@@ -811,6 +811,11 @@ void MainWindow::wirePane(Account *a, ChannelPane *pn)
             pn->messageView()->messageRemoved(id);
     });
     connect(pn, &ChannelPane::sendRequested, cl, &Client::sendMessage);
+    pn->slowmodeExempt = [cl](Snowflake channelId) { return cl->slowmodeExempt(channelId); };
+    connect(cl, &Client::slowmodeStarted, pn, [pn](Snowflake channelId) {
+        if (pn->channelId() == channelId)
+            pn->refreshSlowmode();
+    });
     connect(pn, &ChannelPane::editRequested, cl, &Client::editMessage);
     connect(pn, &ChannelPane::typingStarted, cl, &Client::startedTyping);
     connect(cl, &Client::typingChanged, this, [st, pn](Snowflake channelId) {

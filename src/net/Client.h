@@ -210,6 +210,8 @@ public:
     void addReaction(Snowflake channelId, Snowflake messageId, const Reaction &emoji);
     // whether we may delete other people's messages in this channel
     bool canManageMessages(Snowflake channelId) const;
+    // slowmode doesn't apply to us here (dms have none, moderators skip it)
+    bool slowmodeExempt(Snowflake channelId) const;
     // the user is typing here. tells discord, which shows it to others for a few seconds
     void startedTyping(Snowflake channelId);
 
@@ -244,6 +246,8 @@ signals:
     void customStatusChanged();
     // slash commands for a server (or dm channel) arrived
     void commandsLoaded(Snowflake scope);
+    // we posted in a slowmode channel, store->slowUntil has when we can again
+    void slowmodeStarted(Snowflake channelId);
     // a bot wants a form filled in (the modal as discord sent it)
     void modalWanted(const QJsonObject &modal);
     void soundboardLoaded(Snowflake guildId);
@@ -374,6 +378,8 @@ private:
                        bool mentionReplied, const QList<OutgoingFile> &files);
     // our message in flight didn't make it, it stays with the reason
     void failSend(Snowflake channelId, Snowflake localId, const QString &error);
+    // slowmode: no posting in a channel until then (kept when we already wait longer)
+    void startSlowmode(Snowflake channelId, const QDateTime &until);
     QHash<Snowflake, QList<OutgoingFile>> outgoingFiles; // by local id, kept until sent so a failed one can go again
     void handleMessageUpdate(const QJsonObject &d);
     // one person's reaction more (delta 1) or less (-1). false if that changed nothing, like

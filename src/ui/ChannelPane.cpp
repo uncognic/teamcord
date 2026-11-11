@@ -13,6 +13,7 @@
 #include "ui/Theme.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QBuffer>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -146,6 +147,10 @@ void ComposeEdit::keyPressEvent(QKeyEvent *e)
                                                    : !(e->modifiers() & Qt::ShiftModifier);
     if (enter && sends) {
         const QString text = toPlainText().trimmed();
+        if ((!text.isEmpty() || sendEmpty) && holdSend && holdSend(text)) {
+            QApplication::beep();
+            return;
+        }
         if (!text.isEmpty() || sendEmpty) {
             // cleared first, a finished edit puts the earlier draft back
             clear();
@@ -324,6 +329,9 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     slowmodeLabel->setStyleSheet(QStringLiteral("color: %1;").arg(c.textDim.name()));
     infoRow->addWidget(typingLabel, 1);
     infoRow->addWidget(slowmodeLabel);
+    slowTick = new QTimer(this);
+    slowTick->setInterval(250);
+    connect(slowTick, &QTimer::timeout, this, &ChannelPane::refreshSlowmode);
     bl->addLayout(infoRow);
 
     // "replying to" / "editing" strip, sits on top of the box while one is going on
@@ -431,18 +439,12 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
         if (!current)
             return;
         // a known slash command goes to its bot, not into the chat
-        if (!editing && text.startsWith(QLatin1Char('/'))) {
-            const Channel *ch = this->store->channel(current);
-            const Snowflake scope = ch && ch->guildId ? ch->guildId : current;
-            const QString name = text.mid(1).section(QLatin1Char(' '), 0, 0);
-            for (const AppCommand &cmd : this->store->commands.value(scope))
-                if (cmd.type == 1 && cmd.name.compare(name, Qt::CaseInsensitive) == 0) {
-                    emit commandRequested(current, completer->resolve(text));
-                    completer->clearPicked();
-                    cancelCompose();
-                    mentionBtn->show();
-                    return;
-                }
+        if (!editing && isCommand(text)) {
+            emit commandRequested(current, completer->resolve(text));
+            completer->clearPicked();
+            cancelCompose();
+            mentionBtn->show();
+            return;
         }
         if (editing) {
             emit editRequested(current, editing, completer->resolve(text));
@@ -454,6 +456,8 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
         }
         cancelCompose();
     });
+    // slowmode: what's written waits in the box (edits and bots' commands don't count)
+    compose->holdSend = [this](const QString &text) { return !editing && slowmodeLeft() > 0 && !isCommand(text); };
     connect(compose, &ComposeEdit::filesAdded, this, &ChannelPane::addFiles);
     connect(&Prefs::instance(), &Prefs::changed, this, [this](Prefs::Key k) {
         if (k == Prefs::ChatFontFamily || k == Prefs::ChatFontSize)
@@ -693,7 +697,7 @@ void ChannelPane::refreshHeader()
         membersBtn->setText(QString::number(store->guilds.value(ch->guildId).memberCount));
     }
 
-    slowmodeLabel->setText(ch->slowmode ? tr("Slowmode: %1s").arg(ch->slowmode) : QString());
+    refreshSlowmode();
     threadsBtn->setEnabled(!dm);
     callBtn->setVisible(dm);
     callBar->showChannel(dm ? channelId : 0);
@@ -702,6 +706,70 @@ void ChannelPane::refreshHeader()
     joinBtn->setVisible(ch->kind == ChannelKind::Thread && !ch->joined && !ch->archived);
     compose->setPlaceholderText(dm || parent ? tr("Message %1").arg(store->channelTitle(channelId))
                                              : tr("Message #%1").arg(ch->name));
+}
+
+bool ChannelPane::isCommand(const QString &text) const
+{
+    if (!text.startsWith(QLatin1Char('/')))
+        return false;
+    const Channel *ch = store->channel(current);
+    const Snowflake scope = ch && ch->guildId ? ch->guildId : current;
+    const QString name = text.mid(1).section(QLatin1Char(' '), 0, 0);
+    for (const AppCommand &cmd : store->commands.value(scope))
+        if (cmd.type == 1 && cmd.name.compare(name, Qt::CaseInsensitive) == 0)
+            return true;
+    return false;
+}
+
+int ChannelPane::slowmodeLeft() const
+{
+    const QDateTime until = store->slowUntil.value(current);
+    if (!until.isValid())
+        return 0;
+    // rounded up: "1s" until it's actually over
+    const qint64 ms = QDateTime::currentDateTimeUtc().msecsTo(until);
+    return ms > 0 ? int((ms + 999) / 1000) : 0;
+}
+
+void ChannelPane::refreshSlowmode()
+{
+    const Channel *ch = store->channel(current);
+    const int every = ch ? ch->slowmode : 0;
+    const int left = every ? slowmodeLeft() : 0;
+    // 30s, 5m, 2h for the setting; 45s, 4:59, 1:59:59 for the wait
+    const auto setting = [](int s) {
+        if (s >= 3600 && s % 3600 == 0)
+            return QStringLiteral("%1h").arg(s / 3600);
+        if (s >= 60 && s % 60 == 0)
+            return QStringLiteral("%1m").arg(s / 60);
+        return QStringLiteral("%1s").arg(s);
+    };
+    const auto wait = [](int s) {
+        if (s < 60)
+            return QStringLiteral("%1s").arg(s);
+        const QString ms = QStringLiteral("%1:%2").arg((s / 60) % 60, s >= 3600 ? 2 : 1, 10, QLatin1Char('0')).arg(s % 60, 2, 10, QLatin1Char('0'));
+        return s >= 3600 ? QStringLiteral("%1:%2").arg(s / 3600).arg(ms) : ms;
+    };
+    const QColor &colour = left ? theme::colors().textBright : theme::colors().textDim;
+    slowmodeLabel->setStyleSheet(QStringLiteral("color: %1;").arg(colour.name()));
+    if (!every) {
+        slowmodeLabel->clear();
+        slowmodeLabel->setToolTip(QString());
+    } else if (left) {
+        slowmodeLabel->setText(tr("Slowmode: %1 until you can send").arg(wait(left)));
+        slowmodeLabel->setToolTip(tr("One message every %1 here").arg(setting(every)));
+    } else if (slowmodeExempt && slowmodeExempt(current)) {
+        slowmodeLabel->setText(tr("Slowmode: %1, not for you").arg(setting(every)));
+        slowmodeLabel->setToolTip(tr("You can manage messages here, so slowmode skips you"));
+    } else {
+        slowmodeLabel->setText(tr("Slowmode: %1").arg(setting(every)));
+        slowmodeLabel->setToolTip(tr("One message every %1 here").arg(setting(every)));
+    }
+    // ticking only while there's something to count
+    if (left && !slowTick->isActive())
+        slowTick->start();
+    else if (!left)
+        slowTick->stop();
 }
 
 void ChannelPane::startReply(Snowflake messageId)

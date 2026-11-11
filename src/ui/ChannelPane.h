@@ -34,6 +34,8 @@ public:
     void setSendEmpty(bool on) { sendEmpty = on; }
     // gets keys first (the completer's list), true when it took one
     std::function<bool(QKeyEvent *)> keyHook;
+    // true keeps this text in the box instead of sending it (slowmode)
+    std::function<bool(const QString &)> holdSend;
     // esc belongs to something else right now, not the window's mark as read
     std::function<bool()> escapeClaimed;
 
@@ -68,6 +70,10 @@ public:
     void showChannel(Snowflake channelId);
     // name, topic, slowmode and so on changed for the channel on screen
     void refreshHeader();
+    // the slowmode label again, counting down while we have to wait
+    void refreshSlowmode();
+    // whether slowmode skips us in a channel, from the client
+    std::function<bool(Snowflake)> slowmodeExempt;
     Snowflake channelId() const { return current; }
     void reloadMessages();
     void refreshMessages();
@@ -165,6 +171,11 @@ private:
     MemberList *members;
     QLabel *typingLabel;
     QLabel *slowmodeLabel;
+    QTimer *slowTick;
+    // seconds until the channel on screen takes a message, 0 when it does now
+    int slowmodeLeft() const;
+    // a slash command one of the channel's bots knows
+    bool isCommand(const QString &text) const;
     QFrame *modeBar;
     QLabel *modeLabel;
     QToolButton *mentionBtn;

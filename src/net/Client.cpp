@@ -25,6 +25,8 @@ namespace {
 constexpr quint64 PermAdministrator = 1ull << 3;
 constexpr quint64 PermViewChannel = 1ull << 10;
 constexpr quint64 PermManageMessages = 1ull << 13;
+constexpr quint64 PermManageChannels = 1ull << 4;
+constexpr quint64 PermBypassSlowmode = 1ull << 52;
 constexpr quint64 PermManageThreads = 1ull << 34;
 constexpr quint64 PermConnect = 1ull << 20;
 constexpr quint64 PermMoveMembers = 1ull << 24;
@@ -410,6 +412,8 @@ void Client::sendMessage(Snowflake channelId, const QString &text, Snowflake rep
     const QString nonce = QString::number(localId);
     // the next thing typed here is a new message, others should see that straight away
     lastTypingSent.remove(channelId);
+    if (const Channel *c = store->channel(channelId); c->slowmode && !slowmodeExempt(channelId))
+        startSlowmode(channelId, QDateTime::currentDateTimeUtc().addSecs(c->slowmode));
     if (tracksMessages(channelId)) {
         Message m;
         m.id = localId;
@@ -484,6 +488,13 @@ void Client::postMessage(Snowflake channelId, Snowflake localId, const QString &
                       outgoingFiles.remove(localId);
                       // usually the gateway was faster, this is a no-op then
                       handleMessageCreate(r.json.object());
+                      return;
+                  }
+                  if (r.status == 429 && r.json.object().value(str("code")).toInt() == 20016) {
+                      // slowmode we didn't know about (sent from somewhere else): wait as long as discord says
+                      const double wait = r.json.object().value(str("retry_after")).toDouble();
+                      startSlowmode(channelId, QDateTime::currentDateTimeUtc().addMSecs(qint64(wait * 1000)));
+                      failSend(channelId, localId, tr("Slowmode, send it again when the countdown ends"));
                       return;
                   }
                   failSend(channelId, localId, r.error);
@@ -1498,6 +1509,27 @@ QString Client::cantJoinVoice(Snowflake channelId) const
     return {};
 }
 
+bool Client::slowmodeExempt(Snowflake channelId) const
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || !c->guildId)
+        return true;
+    // a thread's slowmode is its own, who skips it goes by the parent
+    if (c->kind == ChannelKind::Thread)
+        if (const Channel *parent = store->channel(c->parentId))
+            c = parent;
+    const auto g = store->guilds.constFind(c->guildId);
+    return g != store->guilds.constEnd() && (permissions(*g, *c) & (PermManageMessages | PermManageChannels | PermBypassSlowmode));
+}
+
+void Client::startSlowmode(Snowflake channelId, const QDateTime &until)
+{
+    if (until <= QDateTime::currentDateTimeUtc() || store->slowUntil.value(channelId) >= until)
+        return;
+    store->slowUntil.insert(channelId, until);
+    emit slowmodeStarted(channelId);
+}
+
 bool Client::canManageMessages(Snowflake channelId) const
 {
     const Channel *c = store->channel(channelId);
@@ -1565,6 +1597,9 @@ void Client::handleMessageCreate(const QJsonObject &d)
     if (m.authorId == store->selfId) {
         // discord counts our own messages as read
         c->lastReadId = c->lastMessageId;
+        // sent from here or another device, slowmode runs from when it was posted
+        if (c->slowmode && (m.type == 0 || m.type == 19) && !slowmodeExempt(channelId))
+            startSlowmode(channelId, m.timestamp.addSecs(c->slowmode));
     } else if (!watching) {
         ++c->unread;
         if (m.mentionsMe && !c->muted)

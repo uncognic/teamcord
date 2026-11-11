@@ -48,6 +48,7 @@ public:
     QHash<Snowflake, VoiceState> voiceStates;            // per user in a server voice channel
     QHash<Snowflake, QList<ScheduledEvent>> events;      // per server, soonest first
     QHash<Snowflake, QList<AppCommand>> commands;        // slash commands, per server (or dm channel)
+    QHash<Snowflake, QDateTime> slowUntil;               // slowmode: when a channel takes our next message
     QHash<Snowflake, QList<SoundboardSound>> soundboard; // per server, 0 for discord's own
     QHash<Snowflake, QList<MemberListRow>> memberLists;  // per guild, the list for the viewed channel
     QHash<Snowflake, QHash<Snowflake, qint64>> typing;   // channel -> user -> expiry (ms since epoch)

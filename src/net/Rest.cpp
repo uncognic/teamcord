@@ -101,7 +101,7 @@ void Rest::send(const QByteArray &verb, const QString &path, const QByteArray &b
         r.json = QJsonDocument::fromJson(resp.body);
 
         // rate limited: wait as long as told and try again
-        if (r.status == 429 && attempt < MaxAttempts) {
+        if (r.status == 429 && attempt < MaxAttempts && r.json.object().value(QStringLiteral("code")).toInt() != 20016) {
             const double wait = r.json.object().value(QStringLiteral("retry_after")).toDouble(1.0);
             QTimer::singleShot(int(wait * 1000) + 50, self.data(), [self, verb, path, body, cb, attempt] {
                 self->send(verb, path, body, cb, attempt + 1);
