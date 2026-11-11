@@ -85,6 +85,8 @@ private:
         Store *store = nullptr;
         Client *client = nullptr;
         ChannelPane *pane = nullptr;
+        class QSplitter *area = nullptr;       // pane and splits side by side
+        QList<QPointer<ChannelPane>> splits;   // more channels beside the main one
         QString unsavedToken;    // saved to the keychain once READY proves it works
         bool tokenSaved = false; // so a rejected saved token gets forgotten
         bool listed = false;     // in the saved list of accounts
@@ -108,6 +110,11 @@ private:
     Account *makeAccount(const QString &key);
     // every signal of its client and pane, to this window
     void wireAccount(Account *a);
+    // a pane's signals to its account: the main pane's, and each split's
+    void wirePane(Account *a, ChannelPane *pn);
+    // another channel beside the one in the tab (ripcord's split view), and closing one
+    void openSplit(Account *a, Snowflake channelId);
+    void closeSplit(Account *a, ChannelPane *split);
     // the account on screen: store, client and pane point at it
     void setCurrent(Account *a);
     int indexOf(const Account *a) const;

@@ -334,7 +334,8 @@ MainWindow::~MainWindow()
     delete tray;
     tray = nullptr;
     for (const auto &a : accounts) {
-        delete a->pane;
+        delete a->area;
+        a->area = nullptr;
         a->pane = nullptr;
     }
     accounts.clear();
@@ -396,7 +397,7 @@ void MainWindow::setCurrent(Account *a)
     store = a->store;
     client = a->client;
     pane = a->pane;
-    panes->setCurrentWidget(a->pane);
+    panes->setCurrentWidget(a->area);
     // only the account on screen reads what's in front of it
     const bool appActive = QGuiApplication::applicationState() == Qt::ApplicationActive;
     if (before && before != a)
@@ -415,12 +416,16 @@ void MainWindow::setCurrent(Account *a)
 
 void MainWindow::wireAccount(Account *a)
 {
-    a->pane = new ChannelPane(a->store, panes);
-    panes->addWidget(a->pane);
+    // the account's chat area: its pane, and any split beside it
+    a->area = new QSplitter(Qt::Horizontal, panes);
+    a->area->setChildrenCollapsible(false);
+    a->pane = new ChannelPane(a->store, a->area);
+    a->area->addWidget(a->pane);
+    panes->addWidget(a->area);
     Store *const st = a->store;
     Client *const cl = a->client;
-    ChannelPane *const pn = a->pane;
     const auto isCurrent = [this, a] { return current == a; };
+    wirePane(a, a->pane);
 
     connect(cl, &Client::stateChanged, this, [this, isCurrent](Gateway::State s) {
         if (isCurrent())
@@ -467,74 +472,9 @@ void MainWindow::wireAccount(Account *a)
         nav->rebuild();
         syncTabs();
     });
-    connect(cl, &Client::historyLoaded, this, [pn](Snowflake channelId) {
-        if (pn->channelId() == channelId)
-            pn->reloadMessages();
-    });
-    connect(cl, &Client::olderLoaded, this, [pn](Snowflake channelId) {
-        if (pn->channelId() == channelId)
-            pn->messageView()->olderLoaded();
-    });
-    connect(pn->messageView(), &MessageView::pollAnswerClicked, this, [cl, pn, st](Snowflake messageId, int index) {
-        const Message *m = st->message(pn->channelId(), messageId);
-        if (!m || !m->poll || !m->poll->open() || index >= m->poll->answers.size())
-            return;
-        // one answer: that one, or none if it was already ours. several: that one in or out
-        const Poll::Answer &clicked = m->poll->answers.at(index);
-        QList<int> ids;
-        if (m->poll->multi) {
-            for (const Poll::Answer &a : m->poll->answers)
-                if (a.me != (a.id == clicked.id))
-                    ids << a.id;
-        } else if (!clicked.me) {
-            ids << clicked.id;
-        }
-        cl->votePoll(pn->channelId(), messageId, ids);
-    });
-    connect(pn->messageView(), &MessageView::reactionClicked, this, [cl, pn](Snowflake messageId, int index) {
-        cl->toggleReaction(pn->channelId(), messageId, index);
-    });
-    connect(pn->messageView(), &MessageView::olderWanted, this, [cl, pn] { cl->loadOlder(pn->channelId()); });
-    connect(cl, &Client::messageAdded, this, [pn](Snowflake channelId, Snowflake id) {
-        if (pn->channelId() == channelId)
-            pn->messageView()->messageAdded(id);
-    });
-    connect(cl, &Client::messageChanged, this, [pn](Snowflake channelId, Snowflake id) {
-        if (pn->channelId() == channelId)
-            pn->messageView()->messageChanged(id);
-    });
-    connect(cl, &Client::messageRemoved, this, [pn](Snowflake channelId, Snowflake id) {
-        if (pn->channelId() == channelId)
-            pn->messageView()->messageRemoved(id);
-    });
     connect(cl, &Client::channelStateChanged, this, [this, a](Snowflake id) { nav->updateChannel(indexOf(a), id); });
-    connect(pn, &ChannelPane::sendRequested, cl, &Client::sendMessage);
-    connect(pn, &ChannelPane::editRequested, cl, &Client::editMessage);
-    connect(pn, &ChannelPane::typingStarted, cl, &Client::startedTyping);
-    connect(cl, &Client::typingChanged, this, [st, pn](Snowflake channelId) {
-        if (pn->channelId() == channelId)
-            pn->setTyping(st->typingNames(channelId));
-    });
-    connect(pn->messageView(), &MessageView::messageMenuRequested, this, [this, st, cl, pn](Snowflake id, const QPoint &pos) {
-        messagemenu::show(cl, st, pn, id, pos, this);
-    });
     connect(cl, &Client::requestFailed, this, [this](const QString &message) { statusBar()->showMessage(message, 10000); });
-    connect(cl, &Client::membersChanged, this, [st, pn](Snowflake guildId) {
-        const Channel *c = st->channel(pn->channelId());
-        if (c && c->guildId == guildId) {
-            pn->refreshMessages();
-            pn->refreshMembers();
-        }
-    });
-    connect(cl, &Client::memberListChanged, this, [st, pn](Snowflake guildId) {
-        const Channel *c = st->channel(pn->channelId());
-        if (c && c->guildId == guildId)
-            pn->refreshMembers();
-    });
-    connect(cl, &Client::presenceChanged, this, [this, a, pn](Snowflake userId) {
-        nav->updatePresence(indexOf(a), userId);
-        pn->refreshMembers();
-    });
+    connect(cl, &Client::presenceChanged, this, [this, a](Snowflake userId) { nav->updatePresence(indexOf(a), userId); });
     connect(cl, &Client::voiceChanged, this, [this, a](Snowflake id) {
         nav->updateVoice(indexOf(a), id);
         if (id && id == a->client->voiceChannel())
@@ -548,107 +488,13 @@ void MainWindow::wireAccount(Account *a)
         // not from inside the gateway's signal, the dialog runs its own event loop
         QTimer::singleShot(0, this, [this, a, reason] { showLogin(a, reason); });
     });
-    connect(cl, &Client::relationshipsChanged, this, [this, a, pn] {
-        nav->updateFriends(indexOf(a));
-        pn->refreshMessages();
-    });
+    connect(cl, &Client::relationshipsChanged, this, [this, a] { nav->updateFriends(indexOf(a)); });
     connect(cl, &Client::statusChanged, this, [this, isCurrent](const QString &s) {
         if (!isCurrent() || !statusBox)
             return;
         const int i = statusBox->findData(s);
         if (i >= 0)
             statusBox->setCurrentIndex(i);
-    });
-    connect(pn, &ChannelPane::memberRowsWanted, cl, &Client::requestMemberRows);
-    connect(pn, &ChannelPane::threadOpenRequested, this, [this, a](Snowflake id, bool newTab) { openThread(a, id, newTab); });
-    connect(pn, &ChannelPane::backRequested, this, &MainWindow::goBack);
-    connect(pn->messageView(), &MessageView::replyClicked, this,
-            [this, a, pn](Snowflake messageId) { openMessage(a, pn->channelId(), messageId); });
-    connect(pn, &ChannelPane::userCardWanted, this, [this, a, st, cl, pn](Snowflake userId, const QPoint &pos, bool leftOfPos) {
-        const Channel *c = st->channel(pn->channelId());
-        auto *card = new UserCard(st, cl, userId, c ? c->guildId : 0, this);
-        connect(card, &UserCard::mentionWanted, pn, &ChannelPane::insertMention);
-        connect(card, &UserCard::messageWanted, this, [this, a](Snowflake id) { messageUser(a, id); });
-        card->adjustSize();
-        // from the member list it opens to the left of it, from chat at the click
-        card->popup(leftOfPos ? pos - QPoint(card->width() + 4, 0) : pos);
-    });
-    connect(pn, &ChannelPane::searchWanted, this, [this, a, st, cl](Snowflake channelId, const QString &query, const QPoint &pos) {
-        auto *list = new MessageListPopup(st, tr("Searching for \"%1\"...").arg(query), true, this);
-        connect(list, &MessageListPopup::messageChosen, this, [this, a](Snowflake c, Snowflake m) { openMessage(a, c, m); });
-        list->popup(pos);
-        QPointer<MessageListPopup> guard(list);
-        // pages of 25, the popup asks for the next one
-        auto shown = std::make_shared<int>(0);
-        auto fetch = std::make_shared<std::function<void()>>();
-        *fetch = [cl, guard, channelId, query, shown, fetch] {
-            cl->searchMessages(channelId, query, *shown, [guard, query, shown](const Client::SearchResult &r) {
-                if (!guard)
-                    return;
-                if (!r.error.isEmpty()) {
-                    guard->setError(r.error);
-                    return;
-                }
-                if (*shown == 0)
-                    guard->setMessages(r.messages, tr("Nothing found."));
-                else
-                    guard->appendMessages(r.messages);
-                *shown += 25;
-                guard->setTitle(r.total == 1 ? tr("1 result for \"%1\"").arg(query) : tr("%1 results for \"%2\"").arg(r.total).arg(query));
-                guard->setHasMore(*shown < r.total && !r.messages.isEmpty());
-            });
-        };
-        connect(list, &MessageListPopup::moreWanted, this, [fetch] { (*fetch)(); });
-        // the lambda holds itself through the popup's connection, gone with the popup
-        connect(list, &QObject::destroyed, this, [fetch] { *fetch = nullptr; });
-        (*fetch)();
-    });
-    connect(pn, &ChannelPane::pinsWanted, this, [this, a, st, cl](Snowflake channelId, const QPoint &pos) {
-        auto *list = new MessageListPopup(st, tr("Pinned in %1").arg(st->channelTitle(channelId)), false, this);
-        connect(list, &MessageListPopup::messageChosen, this, [this, a](Snowflake c, Snowflake m) { openMessage(a, c, m); });
-        list->popup(pos);
-        QPointer<MessageListPopup> guard(list);
-        cl->fetchPins(channelId, [guard](const QList<Message> &pins, const QString &error) {
-            if (!guard)
-                return;
-            if (!error.isEmpty())
-                guard->setError(error);
-            else
-                guard->setMessages(pins, tr("Nothing is pinned here."));
-        });
-    });
-    connect(pn->messageView(), &MessageView::presentWanted, this, [cl, pn] { cl->jumpToPresent(pn->channelId()); });
-    connect(cl, &Client::jumped, this, [this, pn, isCurrent](Snowflake channelId, Snowflake messageId) {
-        if (!isCurrent() || pendingJump != std::pair { channelId, messageId } || pn->channelId() != channelId)
-            return;
-        pendingJump = { 0, 0 };
-        pn->messageView()->scrollToMessage(messageId);
-    });
-    connect(pn, &ChannelPane::forwardRequested, this, &MainWindow::goForward);
-    connect(pn, &ChannelPane::joinThreadRequested, cl, [cl](Snowflake id) { cl->setThreadJoined(id, true); });
-    connect(pn->messageView(), &MessageView::threadClicked, this, [this, a](Snowflake id, bool newTab) { openThread(a, id, newTab); });
-    connect(pn->messageView(), &MessageView::markUnreadRequested, this, [cl, pn](Snowflake messageId) {
-        if (const Snowflake readUpTo = cl->markUnread(pn->channelId(), messageId))
-            pn->messageView()->setUnreadMarker(readUpTo);
-    });
-    connect(pn->messageView(), &MessageView::linkToChannel, this, [this, a](Snowflake channelId, Snowflake messageId) {
-        if (messageId)
-            openMessage(a, channelId, messageId);
-        else if (a->store->channel(channelId))
-            openChannel(a, channelId, false);
-        else
-            openThread(a, channelId, false); // a thread we haven't seen yet
-    });
-    connect(pn->messageView(), &MessageView::imageClicked, this, [this, st, pn](Snowflake messageId, int index) {
-        const Message *m = st->message(pn->channelId(), messageId);
-        const QList<ViewImage> list = m ? viewImages(*m) : QList<ViewImage>();
-        if (index >= 0 && index < list.size())
-            new ImageViewer(list, index, this);
-    });
-    connect(pn, &ChannelPane::threadsWanted, this, [this](Snowflake channelId, const QPoint &pos) { browseThreads(channelId, {}, pos); });
-    connect(pn, &ChannelPane::memberListToggled, this, [this, isCurrent](bool on) {
-        if (memberListAct && isCurrent())
-            memberListAct->setChecked(on);
     });
     connect(cl, &Client::notableMessage, this, [this](const Message &) {
         if (pref(Prefs::FlashTaskbar) && !isActiveWindow())
@@ -708,29 +554,8 @@ void MainWindow::wireAccount(Account *a)
         Q_UNUSED(a);
 #endif
     });
-    connect(pn->callStrip(), &CallBar::leaveWanted, this, [this, a] { joinVoice(a, 0); });
-    connect(pn->callStrip(), &CallBar::streamWanted, this, [this, a](Snowflake userId) { watchStream(a, userId); });
-    connect(pn, &ChannelPane::callWanted, this, [this, a](Snowflake channelId) {
-#ifdef TEAMCORD_VOICE
-        for (const auto &other : accounts)
-            if (other.get() != a && other->client->voiceChannel())
-                other->client->leaveVoice();
-        a->client->setVoiceMuted(muteAct->isChecked(), deafenAct->isChecked());
-        a->client->startCall(channelId);
-        a->callPeople = callPeopleNow(a);
-        giveUpJoining(a, channelId);
-        nav->setInVoice(indexOf(a), channelId);
-        updateVoiceStatus();
-#else
-        Q_UNUSED(channelId);
-        Q_UNUSED(a);
-        statusBar()->showMessage(tr("This build of Teamcord has no voice support (TEAMCORD_VOICE is off)."), 8000);
-#endif
-    });
     connect(cl, &Client::callChanged, this, [this, a](Snowflake channelId, bool ringingUs) {
         showIncomingCall(a, channelId, ringingUs);
-        if (a->pane->channelId() == channelId)
-            a->pane->refreshHeader();
         if (channelId && channelId == a->client->voiceChannel())
             noteCallPeople(a);
     });
@@ -820,6 +645,191 @@ void MainWindow::wireAccount(Account *a)
     tray->addAccount(st, cl);
     // idle goes for every account, it's the same person away from the keyboard
     new IdleWatcher(cl, cl);
+}
+
+void MainWindow::wirePane(Account *a, ChannelPane *pn)
+{
+    Store *const st = a->store;
+    Client *const cl = a->client;
+    const auto isCurrent = [this, a] { return current == a; };
+    connect(cl, &Client::presenceChanged, pn, [pn] { pn->refreshMembers(); });
+    connect(cl, &Client::relationshipsChanged, pn, [pn] { pn->refreshMessages(); });
+    connect(cl, &Client::callChanged, pn, [pn](Snowflake channelId) {
+        if (pn->channelId() == channelId)
+            pn->refreshHeader();
+    });
+    connect(cl, &Client::historyLoaded, this, [pn](Snowflake channelId) {
+        if (pn->channelId() == channelId)
+            pn->reloadMessages();
+    });
+    connect(cl, &Client::olderLoaded, this, [pn](Snowflake channelId) {
+        if (pn->channelId() == channelId)
+            pn->messageView()->olderLoaded();
+    });
+    connect(pn->messageView(), &MessageView::pollAnswerClicked, this, [cl, pn, st](Snowflake messageId, int index) {
+        const Message *m = st->message(pn->channelId(), messageId);
+        if (!m || !m->poll || !m->poll->open() || index >= m->poll->answers.size())
+            return;
+        // one answer: that one, or none if it was already ours. several: that one in or out
+        const Poll::Answer &clicked = m->poll->answers.at(index);
+        QList<int> ids;
+        if (m->poll->multi) {
+            for (const Poll::Answer &a : m->poll->answers)
+                if (a.me != (a.id == clicked.id))
+                    ids << a.id;
+        } else if (!clicked.me) {
+            ids << clicked.id;
+        }
+        cl->votePoll(pn->channelId(), messageId, ids);
+    });
+    connect(pn->messageView(), &MessageView::reactionClicked, this, [cl, pn](Snowflake messageId, int index) {
+        cl->toggleReaction(pn->channelId(), messageId, index);
+    });
+    connect(pn->messageView(), &MessageView::olderWanted, this, [cl, pn] { cl->loadOlder(pn->channelId()); });
+    connect(cl, &Client::messageAdded, this, [pn](Snowflake channelId, Snowflake id) {
+        if (pn->channelId() == channelId)
+            pn->messageView()->messageAdded(id);
+    });
+    connect(cl, &Client::messageChanged, this, [pn](Snowflake channelId, Snowflake id) {
+        if (pn->channelId() == channelId)
+            pn->messageView()->messageChanged(id);
+    });
+    connect(cl, &Client::messageRemoved, this, [pn](Snowflake channelId, Snowflake id) {
+        if (pn->channelId() == channelId)
+            pn->messageView()->messageRemoved(id);
+    });
+    connect(pn, &ChannelPane::sendRequested, cl, &Client::sendMessage);
+    connect(pn, &ChannelPane::editRequested, cl, &Client::editMessage);
+    connect(pn, &ChannelPane::typingStarted, cl, &Client::startedTyping);
+    connect(cl, &Client::typingChanged, this, [st, pn](Snowflake channelId) {
+        if (pn->channelId() == channelId)
+            pn->setTyping(st->typingNames(channelId));
+    });
+    connect(pn->messageView(), &MessageView::messageMenuRequested, this, [this, st, cl, pn](Snowflake id, const QPoint &pos) {
+        messagemenu::show(cl, st, pn, id, pos, this);
+    });
+    connect(cl, &Client::membersChanged, this, [st, pn](Snowflake guildId) {
+        const Channel *c = st->channel(pn->channelId());
+        if (c && c->guildId == guildId) {
+            pn->refreshMessages();
+            pn->refreshMembers();
+        }
+    });
+    connect(cl, &Client::memberListChanged, this, [st, pn](Snowflake guildId) {
+        const Channel *c = st->channel(pn->channelId());
+        if (c && c->guildId == guildId)
+            pn->refreshMembers();
+    });
+    connect(pn, &ChannelPane::memberRowsWanted, cl, &Client::requestMemberRows);
+    connect(pn, &ChannelPane::threadOpenRequested, this, [this, a](Snowflake id, bool newTab) { openThread(a, id, newTab); });
+    connect(pn, &ChannelPane::backRequested, this, &MainWindow::goBack);
+    connect(pn->messageView(), &MessageView::replyClicked, this,
+            [this, a, pn](Snowflake messageId) { openMessage(a, pn->channelId(), messageId); });
+    connect(pn, &ChannelPane::userCardWanted, this, [this, a, st, cl, pn](Snowflake userId, const QPoint &pos, bool leftOfPos) {
+        const Channel *c = st->channel(pn->channelId());
+        auto *card = new UserCard(st, cl, userId, c ? c->guildId : 0, this);
+        connect(card, &UserCard::mentionWanted, pn, &ChannelPane::insertMention);
+        connect(card, &UserCard::messageWanted, this, [this, a](Snowflake id) { messageUser(a, id); });
+        card->adjustSize();
+        // from the member list it opens to the left of it, from chat at the click
+        card->popup(leftOfPos ? pos - QPoint(card->width() + 4, 0) : pos);
+    });
+    connect(pn, &ChannelPane::searchWanted, this, [this, a, st, cl](Snowflake channelId, const QString &query, const QPoint &pos) {
+        auto *list = new MessageListPopup(st, tr("Searching for \"%1\"...").arg(query), true, this);
+        connect(list, &MessageListPopup::messageChosen, this, [this, a](Snowflake c, Snowflake m) { openMessage(a, c, m); });
+        list->popup(pos);
+        QPointer<MessageListPopup> guard(list);
+        // pages of 25, the popup asks for the next one
+        auto shown = std::make_shared<int>(0);
+        auto fetch = std::make_shared<std::function<void()>>();
+        *fetch = [cl, guard, channelId, query, shown, fetch] {
+            cl->searchMessages(channelId, query, *shown, [guard, query, shown](const Client::SearchResult &r) {
+                if (!guard)
+                    return;
+                if (!r.error.isEmpty()) {
+                    guard->setError(r.error);
+                    return;
+                }
+                if (*shown == 0)
+                    guard->setMessages(r.messages, tr("Nothing found."));
+                else
+                    guard->appendMessages(r.messages);
+                *shown += 25;
+                guard->setTitle(r.total == 1 ? tr("1 result for \"%1\"").arg(query) : tr("%1 results for \"%2\"").arg(r.total).arg(query));
+                guard->setHasMore(*shown < r.total && !r.messages.isEmpty());
+            });
+        };
+        connect(list, &MessageListPopup::moreWanted, this, [fetch] { (*fetch)(); });
+        // the lambda holds itself through the popup's connection, gone with the popup
+        connect(list, &QObject::destroyed, this, [fetch] { *fetch = nullptr; });
+        (*fetch)();
+    });
+    connect(pn, &ChannelPane::pinsWanted, this, [this, a, st, cl](Snowflake channelId, const QPoint &pos) {
+        auto *list = new MessageListPopup(st, tr("Pinned in %1").arg(st->channelTitle(channelId)), false, this);
+        connect(list, &MessageListPopup::messageChosen, this, [this, a](Snowflake c, Snowflake m) { openMessage(a, c, m); });
+        list->popup(pos);
+        QPointer<MessageListPopup> guard(list);
+        cl->fetchPins(channelId, [guard](const QList<Message> &pins, const QString &error) {
+            if (!guard)
+                return;
+            if (!error.isEmpty())
+                guard->setError(error);
+            else
+                guard->setMessages(pins, tr("Nothing is pinned here."));
+        });
+    });
+    connect(pn->messageView(), &MessageView::presentWanted, this, [cl, pn] { cl->jumpToPresent(pn->channelId()); });
+    connect(cl, &Client::jumped, this, [this, pn, isCurrent](Snowflake channelId, Snowflake messageId) {
+        if (!isCurrent() || pendingJump != std::pair { channelId, messageId } || pn->channelId() != channelId)
+            return;
+        pendingJump = { 0, 0 };
+        pn->messageView()->scrollToMessage(messageId);
+    });
+    connect(pn, &ChannelPane::forwardRequested, this, &MainWindow::goForward);
+    connect(pn, &ChannelPane::joinThreadRequested, cl, [cl](Snowflake id) { cl->setThreadJoined(id, true); });
+    connect(pn->messageView(), &MessageView::threadClicked, this, [this, a](Snowflake id, bool newTab) { openThread(a, id, newTab); });
+    connect(pn->messageView(), &MessageView::markUnreadRequested, this, [cl, pn](Snowflake messageId) {
+        if (const Snowflake readUpTo = cl->markUnread(pn->channelId(), messageId))
+            pn->messageView()->setUnreadMarker(readUpTo);
+    });
+    connect(pn->messageView(), &MessageView::linkToChannel, this, [this, a](Snowflake channelId, Snowflake messageId) {
+        if (messageId)
+            openMessage(a, channelId, messageId);
+        else if (a->store->channel(channelId))
+            openChannel(a, channelId, false);
+        else
+            openThread(a, channelId, false); // a thread we haven't seen yet
+    });
+    connect(pn->messageView(), &MessageView::imageClicked, this, [this, st, pn](Snowflake messageId, int index) {
+        const Message *m = st->message(pn->channelId(), messageId);
+        const QList<ViewImage> list = m ? viewImages(*m) : QList<ViewImage>();
+        if (index >= 0 && index < list.size())
+            new ImageViewer(list, index, this);
+    });
+    connect(pn, &ChannelPane::threadsWanted, this, [this](Snowflake channelId, const QPoint &pos) { browseThreads(channelId, {}, pos); });
+    connect(pn, &ChannelPane::memberListToggled, this, [this, isCurrent, a, pn](bool on) {
+        if (memberListAct && isCurrent() && pn == a->pane)
+            memberListAct->setChecked(on);
+    });
+    connect(pn->callStrip(), &CallBar::leaveWanted, this, [this, a] { joinVoice(a, 0); });
+    connect(pn->callStrip(), &CallBar::streamWanted, this, [this, a](Snowflake userId) { watchStream(a, userId); });
+    connect(pn, &ChannelPane::callWanted, this, [this, a](Snowflake channelId) {
+#ifdef TEAMCORD_VOICE
+        for (const auto &other : accounts)
+            if (other.get() != a && other->client->voiceChannel())
+                other->client->leaveVoice();
+        a->client->setVoiceMuted(muteAct->isChecked(), deafenAct->isChecked());
+        a->client->startCall(channelId);
+        a->callPeople = callPeopleNow(a);
+        giveUpJoining(a, channelId);
+        nav->setInVoice(indexOf(a), channelId);
+        updateVoiceStatus();
+#else
+        Q_UNUSED(channelId);
+        Q_UNUSED(a);
+        statusBar()->showMessage(tr("This build of Teamcord has no voice support (TEAMCORD_VOICE is off)."), 8000);
+#endif
+    });
 }
 
 void MainWindow::showIncomingCall(Account *a, Snowflake channelId, bool ringing)
@@ -1326,7 +1336,8 @@ void MainWindow::removeAccount(Account *a)
         setCurrent(accounts.front().get());
     }
     refreshTree();
-    delete gone->pane;
+    delete gone->area;
+    gone->area = nullptr;
     gone->pane = nullptr;
     // its client may be in the middle of emitting, let it finish first
     Account *raw = gone.release();
