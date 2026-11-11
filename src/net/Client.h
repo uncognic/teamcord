@@ -134,6 +134,11 @@ public:
     void joinVoice(Snowflake channelId);
     // why we can't join this voice channel (no permission, full), empty when we can
     QString cantJoinVoice(Snowflake channelId) const;
+    // someone's go live in the call we're in: watch it (its key back, empty when we're in no
+    // call), and stop
+    QString watchStream(Snowflake ownerId);
+    void stopWatching(const QString &key);
+    QString streamKey(Snowflake ownerId) const;
     void leaveVoice();
     void setVoiceMuted(bool mute, bool deaf);
     Snowflake voiceChannel() const { return voiceChannelId; }
@@ -179,6 +184,11 @@ signals:
     void voiceEnded();
     // ended because we joined a call on another device
     void voiceTakenOver();
+    // a stream we asked to watch: where to connect, or that it's over (discord's reason:
+    // stream_ended, stream_full, unauthorized, user_requested...)
+    void streamServerReady(const tc::VoiceServer &server);
+    void streamEnded(const QString &key, const QString &reason);
+    void streamPaused(const QString &key, bool paused);
     // a dm's call started, changed who it rings, or ended. ringingUs when it's calling us
     void callChanged(Snowflake channelId, bool ringingUs);
     // someone else's message was deleted or edited and went into the message log
@@ -216,6 +226,8 @@ private:
     void handleOwnVoiceState(const QJsonObject &d);
     static VoiceState readVoiceState(const QJsonObject &vs);
     void voiceMaybeReady();
+    QHash<QString, VoiceServer> watching; // streams, by key: what's known of their server so far
+    void streamMaybeReady(const QString &key);
     void handleCall(const QString &type, const QJsonObject &d);
     void handleVoiceServer(const QJsonObject &d);
     void storeRelationship(const QJsonObject &r);

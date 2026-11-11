@@ -186,6 +186,11 @@ struct VoiceServer {
     QString endpoint;        // host:port, no scheme
     QString token;
     QString sessionId;
+    // watching someone's stream: its key, and the server it's on (channelId is then the stream's
+    // rtc channel). empty for the call itself
+    QString streamKey;
+    Snowflake rtcServerId = 0;
+    Snowflake streamOwner = 0;
 };
 
 // how someone sits in a voice channel

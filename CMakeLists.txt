@@ -47,8 +47,8 @@ endif()
 
 if(TEAMCORD_VOICE)
     include(cmake/Voice.cmake)
-    find_package(Qt6 REQUIRED COMPONENTS Multimedia)
-    target_link_libraries(teamcord PRIVATE Qt6::Multimedia dave::dave opus::opus)
+    find_package(Qt6 REQUIRED COMPONENTS Multimedia MultimediaWidgets)
+    target_link_libraries(teamcord PRIVATE Qt6::Multimedia Qt6::MultimediaWidgets dave::dave opus::opus)
     target_compile_definitions(teamcord PRIVATE TEAMCORD_VOICE=1)
     # dave.h would mark its functions as exported, they're imported from the dll here
     if(WIN32)

@@ -884,10 +884,58 @@ void Client::shutdown()
     gateway.stop();
 }
 
+QString Client::streamKey(Snowflake ownerId) const
+{
+    const Channel *c = store->channel(voiceChannelId);
+    if (!c)
+        return {};
+    return c->guildId ? QStringLiteral("guild:%1:%2:%3").arg(c->guildId).arg(c->id).arg(ownerId)
+                      : QStringLiteral("call:%1:%2").arg(c->id).arg(ownerId);
+}
+
+QString Client::watchStream(Snowflake ownerId)
+{
+    // only from inside the call it's in
+    const QString key = streamKey(ownerId);
+    if (key.isEmpty() || watching.contains(key))
+        return key;
+    VoiceServer s;
+    s.streamKey = key;
+    s.streamOwner = ownerId;
+    s.guildId = voiceGuildId;
+    s.userId = store->selfId;
+    watching.insert(key, s);
+    gateway.watchStream(key);
+    return key;
+}
+
+void Client::stopWatching(const QString &key)
+{
+    if (!watching.remove(key))
+        return;
+    gateway.deleteStream(key);
+    emit streamEnded(key, QStringLiteral("user_requested"));
+}
+
+void Client::streamMaybeReady(const QString &key)
+{
+    auto it = watching.find(key);
+    if (it == watching.end() || !it->rtcServerId || it->endpoint.isEmpty() || it->token.isEmpty())
+        return;
+    VoiceServer s = *it;
+    s.sessionId = voiceSessionId.isEmpty() ? gateway.session() : voiceSessionId;
+    // each update is a new connection
+    it->token.clear();
+    emit streamServerReady(s);
+}
+
 void Client::leaveVoice()
 {
     if (!voiceChannelId)
         return;
+    // streams are watched from inside the call, they end with it
+    for (const QString &key : watching.keys())
+        stopWatching(key);
     gateway.updateVoiceState(voiceGuildId, 0, voiceMute, voiceDeaf);
     voiceChannelId = 0;
     voiceGuildId = 0;
@@ -925,6 +973,10 @@ void Client::handleOwnVoiceState(const QJsonObject &d)
     }
     if (!channelId) {
         // disconnected by a moderator, the channel deleted, or our own leave coming back
+        for (const QString &key : watching.keys()) {
+            watching.remove(key);
+            emit streamEnded(key, QStringLiteral("stream_ended"));
+        }
         if (voiceChannelId) {
             voiceChannelId = 0;
             voiceGuildId = 0;
@@ -2212,6 +2264,30 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
             emit callChanged(channel ? channel : voiceChannelId, false);
         }
         handleVoiceState(json::id(d.value(str("guild_id"))), d, true);
+    } else if (type == QLatin1String("STREAM_CREATE") || type == QLatin1String("STREAM_UPDATE")) {
+        const QString key = d.value(str("stream_key")).toString();
+        auto it = watching.find(key);
+        if (it != watching.end()) {
+            if (d.contains(str("rtc_server_id"))) {
+                it->rtcServerId = json::id(d.value(str("rtc_server_id")));
+                it->channelId = json::id(d.value(str("rtc_channel_id")));
+            }
+            emit streamPaused(key, d.value(str("paused")).toBool());
+            streamMaybeReady(key);
+        }
+    } else if (type == QLatin1String("STREAM_SERVER_UPDATE")) {
+        const QString key = d.value(str("stream_key")).toString();
+        auto it = watching.find(key);
+        if (it != watching.end()) {
+            // null: the server went, another update brings the next
+            it->endpoint = d.value(str("endpoint")).toString();
+            it->token = d.value(str("token")).toString();
+            streamMaybeReady(key);
+        }
+    } else if (type == QLatin1String("STREAM_DELETE")) {
+        const QString key = d.value(str("stream_key")).toString();
+        if (watching.remove(key))
+            emit streamEnded(key, d.value(str("reason")).toString());
     } else if (type == QLatin1String("VOICE_SERVER_UPDATE")) {
         handleVoiceServer(d);
     } else if (type == QLatin1String("CALL_CREATE") || type == QLatin1String("CALL_UPDATE") || type == QLatin1String("CALL_DELETE")) {

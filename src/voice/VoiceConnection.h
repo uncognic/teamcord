@@ -1,6 +1,8 @@
 #pragma once
 
 #include "model/Types.h"
+#include "voice/H264Depacketizer.h"
+#include "voice/VideoDecoder.h"
 
 #include <QAudioFormat>
 #include <QElapsedTimer>
@@ -10,6 +12,9 @@
 #include <QTimer>
 #include <QWebSocket>
 
+#include <QVideoFrame>
+
+#include <map>
 #include <memory>
 
 class QUdpSocket;
@@ -44,6 +49,11 @@ public:
     // the voice server ended it on purpose (we were moved or disconnected): the gateway says what's next
     bool endedByDiscord() const { return lastCloseCode == 4014; }
     Snowflake channelId() const { return server.channelId; }
+    // a connection to someone's stream rather than to the call
+    bool watching() const { return !server.streamKey.isEmpty(); }
+    QString streamKey() const { return server.streamKey; }
+    // what the stream's in, when discord has said (h264 is all that shows)
+    QString streamCodec() const { return videoCodec; }
 
     void setMuted(bool muted);
     void setDeafened(bool deafened);
@@ -55,6 +65,8 @@ signals:
     void stateChanged(tc::VoiceConnection::State state);
     // someone (us included) started or stopped talking
     void speakingChanged(Snowflake userId, bool speaking);
+    // a picture of someone's stream (only on a stream connection)
+    void videoFrame(Snowflake userId, const QVideoFrame &frame);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *e) override;
@@ -78,6 +90,10 @@ private:
     void sendFrame(const QByteArray &pcm48kMono);
     void setSpeaking(bool on);
     void receivePacket(const QByteArray &packet);
+    void receiveVideo(const QByteArray &packet, const QByteArray &payload);
+    void askForKeyframe(quint32 mediaSsrc);
+    // the end to end encryption group: the channel, or for a stream one less than its rtc server
+    Snowflake daveGroup() const { return server.rtcServerId ? server.rtcServerId - 1 : server.channelId; }
     // keeps the speakers fed: what's due from each jitter buffer, mixed
     void playout();
     void setState(State s, const QString &why = {});
@@ -88,6 +104,9 @@ private:
     QTimer heartbeatTimer;
     QTimer reconnectTimer;
     QTimer discoveryTimer;
+    QTimer keepAliveTimer;
+    quint32 keepAlives = 0;
+    bool resumable() const { return resuming; }
     QTimer silenceTimer; // people stop "speaking" a moment after their last packet
     QTimer deviceTimer;
     bool audioOn = false;
@@ -133,6 +152,15 @@ private:
         qint64 lastLate = 0;
     };
     QHash<quint32, Jitter> jitter;
+    // a stream's pictures, per ssrc
+    struct VideoIn {
+        H264Depacketizer depacketizer;
+        std::unique_ptr<VideoDecoder> decoder;
+        qint64 lastKeyframeAsk = -10000;
+    };
+    std::map<quint32, VideoIn> video;
+    QHash<quint32, Snowflake> videoUsers;
+    QString videoCodec;
     // their next 20 ms (or more) of 48 kHz stereo, 0 when they've stopped
     int nextFrame(quint32 ssrc, Jitter &j, qint16 *pcm);
     QTimer playoutTimer;

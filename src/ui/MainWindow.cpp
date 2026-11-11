@@ -30,6 +30,8 @@
 
 #ifdef TEAMCORD_VOICE
 #include "voice/Sounds.h"
+#include "voice/StreamWindow.h"
+#include "voice/VideoDecoder.h"
 #include "voice/VoiceConnection.h"
 #endif
 
@@ -226,6 +228,11 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
 #ifdef TEAMCORD_VOICE
             if (id == a->store->selfId)
                 return;
+            if (a->store->voiceStates.value(id).streaming) {
+                QAction *watch = menu->addAction(icons::get(QStringLiteral("screen")), tr("&Watch Stream"));
+                connect(watch, &QAction::triggered, this, [this, a, id] { watchStream(a, id); });
+                menu->addSeparator();
+            }
             // a slider for how loud they are, for us only, and muting them just for us
             auto *row = new QWidget(menu);
             auto *rl = new QHBoxLayout(row);
@@ -602,11 +609,17 @@ void MainWindow::wireAccount(Account *a)
         a->voice->setMuted(muteAct->isChecked());
         a->voice->setDeafened(deafenAct->isChecked());
         connect(a->voice, &VoiceConnection::stateChanged, this, &MainWindow::updateVoiceStatus);
-        connect(a->voice, &VoiceConnection::stateChanged, this, [a](VoiceConnection::State s) {
+        connect(a->voice, &VoiceConnection::stateChanged, this, [this, a](VoiceConnection::State s) {
             if (s == VoiceConnection::State::Connected && !a->connectedOnce) {
                 a->connectedOnce = true;
                 sounds::play(sounds::Cue::Joined);
             }
+            // asked to watch someone before we were in their call
+            if (s == VoiceConnection::State::Connected && a->watchOnceIn)
+                QTimer::singleShot(0, this, [this, a] {
+                    if (const Snowflake owner = std::exchange(a->watchOnceIn, 0))
+                        watchStream(a, owner);
+                });
         });
         // given up on: out of the channel too, rather than sitting in it for everyone to see while
         // hearing nothing. moved or kicked is the gateway's to say
@@ -657,6 +670,46 @@ void MainWindow::wireAccount(Account *a)
         if (channelId && channelId == a->client->voiceChannel())
             noteCallPeople(a);
     });
+#ifdef TEAMCORD_VOICE
+    connect(cl, &Client::streamServerReady, this, [this, a](const VoiceServer &server) {
+        delete a->streams.take(server.streamKey);
+        auto *vc = new VoiceConnection(server, this);
+        vc->setDeafened(deafenAct->isChecked());
+        a->streams.insert(server.streamKey, vc);
+        const QString key = server.streamKey;
+        connect(vc, &VoiceConnection::videoFrame, this, [a, key](Snowflake, const QVideoFrame &frame) {
+            if (StreamWindow *w = a->streamWindows.value(key))
+                w->showFrame(frame);
+        });
+        connect(vc, &VoiceConnection::stateChanged, this, [a, key, vc](VoiceConnection::State s) {
+            StreamWindow *w = a->streamWindows.value(key);
+            if (!w)
+                return;
+            if (s == VoiceConnection::State::Connected) {
+                const QString codec = vc->streamCodec();
+                w->setStatus(!codec.isEmpty() && codec.compare(QLatin1String("H264"), Qt::CaseInsensitive) != 0
+                                 ? tr("The stream is in %1, Teamcord can only show H264.").arg(codec)
+                                 : tr("Waiting for the picture..."));
+            } else {
+                w->setStatus(vc->statusText());
+            }
+        });
+    });
+    connect(cl, &Client::streamEnded, this, [this, a](const QString &key, const QString &reason) {
+        QString why;
+        if (reason == QLatin1String("stream_full"))
+            why = tr("The stream is full.");
+        else if (reason == QLatin1String("unauthorized"))
+            why = tr("You can't watch this stream.");
+        else if (reason != QLatin1String("user_requested"))
+            why = tr("The stream ended.");
+        endStream(a, key, why);
+    });
+    connect(cl, &Client::streamPaused, this, [a](const QString &key, bool paused) {
+        if (StreamWindow *w = a->streamWindows.value(key))
+            w->setStatus(paused ? tr("Paused") : QString());
+    });
+#endif
     connect(cl, &Client::voiceTakenOver, this,
             [this] { statusBar()->showMessage(tr("The call moved to your other device."), 15000); });
     connect(cl, &Client::voiceEnded, this, [this, a] {
@@ -729,6 +782,84 @@ void MainWindow::showIncomingCall(Account *a, Snowflake channelId, bool ringing)
     // answered, declined, or given up on: the ring stops with the last one
     connect(dialog, &QObject::destroyed, this, [this] { QTimer::singleShot(0, this, &MainWindow::updateRinging); });
     updateRinging();
+}
+
+Snowflake MainWindow::voiceChannelOf(const Account *a, Snowflake userId) const
+{
+    // the call we're in first, it's the likely one
+    if (const Channel *ours = a->store->channel(a->client->voiceChannel()))
+        if ((ours->isDm() ? a->store->callMembers.value(ours->id) : ours->voiceUsers).contains(userId))
+            return ours->id;
+    for (auto it = a->store->channels.cbegin(); it != a->store->channels.cend(); ++it)
+        if (it->voiceUsers.contains(userId))
+            return it.key();
+    for (auto it = a->store->callMembers.cbegin(); it != a->store->callMembers.cend(); ++it)
+        if (it->contains(userId))
+            return it.key();
+    return 0;
+}
+
+void MainWindow::watchStream(Account *a, Snowflake ownerId)
+{
+#ifdef TEAMCORD_VOICE
+    if (!VideoDecoder::available()) {
+        statusBar()->showMessage(tr("This build can't show video (it was built without ffmpeg's libavcodec)."), 10000);
+        return;
+    }
+    const Snowflake where = voiceChannelOf(a, ownerId);
+    if (!where) {
+        statusBar()->showMessage(tr("They aren't in a call Teamcord knows about."), 8000);
+        return;
+    }
+    // streams are watched from inside the call: in first, then this again
+    if (a->client->voiceChannel() != where || !a->voice || a->voice->state() != VoiceConnection::State::Connected) {
+        a->watchOnceIn = ownerId;
+        if (a->client->voiceChannel() != where) {
+            const Channel *c = a->store->channel(where);
+            if (c && c->isDm()) {
+                a->client->setVoiceMuted(muteAct->isChecked(), deafenAct->isChecked());
+                a->client->startCall(where);
+                giveUpJoining(a, where);
+            } else {
+                joinVoice(a, where);
+            }
+        }
+        return;
+    }
+    const QString key = a->client->watchStream(ownerId);
+    if (key.isEmpty())
+        return;
+    QPointer<StreamWindow> &w = a->streamWindows[key];
+    if (!w) {
+        w = new StreamWindow(key, tr("%1's stream").arg(a->store->nameIn(a->store->channel(where) ? a->store->channel(where)->guildId : 0, ownerId)));
+        connect(w, &StreamWindow::closed, this, [a](const QString &k) { a->client->stopWatching(k); });
+    }
+    w->show();
+    w->raise();
+    w->activateWindow();
+#else
+    Q_UNUSED(a);
+    Q_UNUSED(ownerId);
+#endif
+}
+
+void MainWindow::endStream(Account *a, const QString &key, const QString &why)
+{
+#ifdef TEAMCORD_VOICE
+    delete a->streams.take(key);
+    // the window stays to say why, unless it was closed
+    if (StreamWindow *w = a->streamWindows.value(key)) {
+        if (why.isEmpty())
+            w->close();
+        else
+            w->setStatus(why);
+    }
+    a->streamWindows.remove(key);
+#else
+    Q_UNUSED(a);
+    Q_UNUSED(key);
+    Q_UNUSED(why);
+#endif
 }
 
 void MainWindow::giveUpJoining(Account *a, Snowflake channelId)
@@ -1434,6 +1565,8 @@ void MainWindow::setupToolBar()
                 a->voice->setMuted(mute->isChecked());
                 a->voice->setDeafened(deafen->isChecked());
             }
+            for (VoiceConnection *stream : std::as_const(a->streams))
+                stream->setDeafened(deafen->isChecked());
         }
     };
     connect(mute, &QAction::triggered, this, [apply, mute, deafen] {

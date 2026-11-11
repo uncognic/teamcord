@@ -201,14 +201,15 @@ QByteArray Dave::encrypt(quint32 ssrc, const QByteArray &opus)
     return out;
 }
 
-QByteArray Dave::decrypt(Snowflake userId, const QByteArray &frame)
+QByteArray Dave::decrypt(Snowflake userId, const QByteArray &frame, bool video)
 {
+    const DAVEMediaType type = video ? DAVE_MEDIA_TYPE_VIDEO : DAVE_MEDIA_TYPE_AUDIO;
     if (protocolVersion == 0 && !decryptors.contains(userId))
         return frame;
     DAVEDecryptorHandle d = decryptorFor(userId);
-    QByteArray out(qsizetype(daveDecryptorGetMaxPlaintextByteSize(d, DAVE_MEDIA_TYPE_AUDIO, size_t(frame.size()))), Qt::Uninitialized);
+    QByteArray out(qsizetype(daveDecryptorGetMaxPlaintextByteSize(d, type, size_t(frame.size()))), Qt::Uninitialized);
     size_t written = 0;
-    const DAVEDecryptorResultCode r = daveDecryptorDecrypt(d, DAVE_MEDIA_TYPE_AUDIO, reinterpret_cast<const uint8_t *>(frame.constData()),
+    const DAVEDecryptorResultCode r = daveDecryptorDecrypt(d, type, reinterpret_cast<const uint8_t *>(frame.constData()),
                                                           size_t(frame.size()), reinterpret_cast<uint8_t *>(out.data()), size_t(out.size()), &written);
     if (r != DAVE_DECRYPTOR_RESULT_CODE_SUCCESS)
         return {};

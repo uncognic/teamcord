@@ -3,6 +3,7 @@
 #include "model/Prefs.h"
 #include "net/Identity.h"
 #include "voice/Dave.h"
+#include "voice/VideoDecoder.h"
 #include "voice/TransportCipher.h"
 
 #include <QAudioDevice>
@@ -40,6 +41,9 @@ constexpr int Rate = 48000;
 constexpr int FrameSamples = 960; // 20 ms at 48 kHz
 constexpr int MaxPacket = 4000;
 const char *Mode = "aead_aes256_gcm_rtpsize";
+constexpr int OpusType = 120;
+constexpr int H264Type = 101; // what we offer h264 as, discord sends it back with this
+constexpr int H264RtxType = 102;
 
 enum Op {
     Identify = 0,
@@ -53,7 +57,9 @@ enum Op {
     Hello = 8,
     Resumed = 9,
     ClientsConnect = 11,
+    Video = 12,
     ClientDisconnect = 13,
+    MediaSinkWants = 15,
     DavePrepareTransition = 21,
     DaveExecuteTransition = 22,
     DaveTransitionReady = 23,
@@ -116,10 +122,10 @@ VoiceConnection::VoiceConnection(const VoiceServer &s, QObject *parent)
 {
     clock.start();
     cipher = std::make_unique<TransportCipher>();
-    dave = std::make_unique<Dave>(server.userId, server.channelId);
+    dave = std::make_unique<Dave>(server.userId, daveGroup());
     connect(&ws, &QWebSocket::connected, this, [this] {
-        // the server id is the guild, or for a dm call the channel
-        const QString serverId = QString::number(server.guildId ? server.guildId : server.channelId);
+        // the server id is the guild, or for a dm call the channel, or for a stream its rtc server
+        const QString serverId = QString::number(server.rtcServerId ? server.rtcServerId : server.guildId ? server.guildId : server.channelId);
         if (resuming) {
             // the same session picks up where it was: same udp, same keys, same encryption group
             send(Resume, QJsonObject { { QStringLiteral("server_id"), serverId },
@@ -135,6 +141,13 @@ VoiceConnection::VoiceConnection(const VoiceServer &s, QObject *parent)
             { QStringLiteral("token"), server.token },
             { QStringLiteral("max_dave_protocol_version"), Dave::maxVersion() },
         };
+        if (watching()) {
+            d.insert(QStringLiteral("channel_id"), QString::number(server.channelId));
+            d.insert(QStringLiteral("video"), true);
+            d.insert(QStringLiteral("streams"), QJsonArray { QJsonObject { { QStringLiteral("type"), QStringLiteral("screen") },
+                                                                          { QStringLiteral("rid"), QStringLiteral("100") },
+                                                                          { QStringLiteral("quality"), 100 } } });
+        }
         send(Identify, d);
     });
     connect(&ws, &QWebSocket::textMessageReceived, this, &VoiceConnection::onText);
@@ -144,6 +157,16 @@ VoiceConnection::VoiceConnection(const VoiceServer &s, QObject *parent)
     reconnectTimer.setSingleShot(true);
     connect(&reconnectTimer, &QTimer::timeout, this, &VoiceConnection::connectSocket);
     discoveryTimer.setInterval(1000);
+    // a few bytes every 5 s, as discord's own clients do: home routers forget a udp mapping that
+    // only ever sees traffic coming in, and then nothing arrives (listening with the microphone off)
+    keepAliveTimer.setInterval(5000);
+    connect(&keepAliveTimer, &QTimer::timeout, this, [this] {
+        if (!udp || !discovered)
+            return;
+        char beat[8] = {};
+        qToLittleEndian<quint32>(keepAlives++, beat);
+        udp->writeDatagram(beat, 8, QHostAddress(udpHost), udpPort);
+    });
     connect(&discoveryTimer, &QTimer::timeout, this, &VoiceConnection::discoverIp);
     silenceTimer.setInterval(100);
     connect(&silenceTimer, &QTimer::timeout, this, [this] {
@@ -310,6 +333,11 @@ void VoiceConnection::onText(const QString &text)
             return;
         }
         const int version = d.value(QStringLiteral("dave_protocol_version")).toInt();
+        if (watching()) {
+            videoCodec = d.value(QStringLiteral("video_codec")).toString();
+            if (!videoCodec.isEmpty() && videoCodec.compare(QLatin1String("H264"), Qt::CaseInsensitive) != 0)
+                qWarning("voice: the stream is %s, only h264 can be shown", qPrintable(videoCodec));
+        }
         qInfo("voice: session described, mode %s, dave version %d", qPrintable(d.value(QStringLiteral("mode")).toString()), version);
         if (version > 0) {
             const QByteArray kp = dave->start(version);
@@ -328,6 +356,28 @@ void VoiceConnection::onText(const QString &text)
             ssrcUsers.insert(theirs, user);
             dave->addUser(user);
         }
+        break;
+    }
+    case Video: {
+        const Snowflake user = d.value(QStringLiteral("user_id")).toString().toULongLong();
+        if (!user)
+            break;
+        const quint32 audio = quint32(d.value(QStringLiteral("audio_ssrc")).toDouble());
+        if (audio)
+            ssrcUsers.insert(audio, user);
+        QList<quint32> mine { quint32(d.value(QStringLiteral("video_ssrc")).toDouble()) };
+        for (const QJsonValue &v : d.value(QStringLiteral("streams")).toArray())
+            mine << quint32(v.toObject().value(QStringLiteral("ssrc")).toDouble());
+        QJsonObject wants { { QStringLiteral("any"), 100 } };
+        for (quint32 v : std::as_const(mine))
+            if (v) {
+                videoUsers.insert(v, user);
+                wants.insert(QString::number(v), 100);
+            }
+        dave->addUser(user);
+        // the best there is of it
+        send(MediaSinkWants, wants);
+        qInfo("voice: video from %llu on %d ssrc(s)", user, int(videoUsers.size()));
         break;
     }
     case ClientsConnect:
@@ -423,6 +473,8 @@ void VoiceConnection::onClosed()
 {
     heartbeatTimer.stop();
     discoveryTimer.stop();
+    if (!resumable())
+        keepAliveTimer.stop();
     if (st == State::Failed)
         return;
     const int code = ws.closeCode();
@@ -452,7 +504,7 @@ void VoiceConnection::onClosed()
     resuming = discovered && cipher->ready();
     if (!resuming) {
         stopAudio();
-        dave = std::make_unique<Dave>(server.userId, server.channelId);
+        dave = std::make_unique<Dave>(server.userId, daveGroup());
     }
     reconnectTimer.start(1000 * reconnects);
 }
@@ -485,15 +537,31 @@ void VoiceConnection::onUdp()
                 continue;
             discovered = true;
             discoveryTimer.stop();
+            keepAliveTimer.start();
             qInfo("voice: ip discovery answered");
             const QString address = QString::fromLatin1(packet.constData() + 8);
             const quint16 port = qFromBigEndian<quint16>(packet.constData() + 72);
-            send(SelectProtocol, QJsonObject {
-                                     { QStringLiteral("protocol"), QStringLiteral("udp") },
-                                     { QStringLiteral("data"), QJsonObject { { QStringLiteral("address"), address },
-                                                                             { QStringLiteral("port"), port },
-                                                                             { QStringLiteral("mode"), QLatin1String(Mode) } } },
-                                 });
+            QJsonObject select {
+                { QStringLiteral("protocol"), QStringLiteral("udp") },
+                { QStringLiteral("data"), QJsonObject { { QStringLiteral("address"), address },
+                                                        { QStringLiteral("port"), port },
+                                                        { QStringLiteral("mode"), QLatin1String(Mode) } } },
+            };
+            // what we can play: opus, and for a stream h264 (decode only, we don't send video)
+            if (watching())
+                select.insert(QStringLiteral("codecs"),
+                              QJsonArray { QJsonObject { { QStringLiteral("name"), QStringLiteral("opus") },
+                                                         { QStringLiteral("type"), QStringLiteral("audio") },
+                                                         { QStringLiteral("priority"), 1000 },
+                                                         { QStringLiteral("payload_type"), OpusType } },
+                                           QJsonObject { { QStringLiteral("name"), QStringLiteral("H264") },
+                                                         { QStringLiteral("type"), QStringLiteral("video") },
+                                                         { QStringLiteral("priority"), 1000 },
+                                                         { QStringLiteral("payload_type"), H264Type },
+                                                         { QStringLiteral("rtx_payload_type"), H264RtxType },
+                                                         { QStringLiteral("encode"), false },
+                                                         { QStringLiteral("decode"), true } } });
+            send(SelectProtocol, select);
             continue;
         }
         receivePacket(packet);
@@ -502,8 +570,9 @@ void VoiceConnection::onUdp()
 
 void VoiceConnection::receivePacket(const QByteArray &p)
 {
-    // rtp, payload type 120 is opus. rtcp and the rest aren't for us
-    if (p.size() < 12 + TransportCipher::TagSize + 4 || (quint8(p.at(1)) & 0x7f) != 0x78 || !cipher->ready())
+    // rtp: payload type 120 is opus, 101 h264 on a stream. rtcp, retransmissions and the rest aren't for us
+    const int payloadType = quint8(p.at(1)) & 0x7f;
+    if (p.size() < 12 + TransportCipher::TagSize + 4 || (payloadType != OpusType && payloadType != H264Type) || !cipher->ready())
         return;
     const int csrcs = quint8(p.at(0)) & 0x0f;
     const bool extension = quint8(p.at(0)) & 0x10;
@@ -522,6 +591,10 @@ void VoiceConnection::receivePacket(const QByteArray &p)
     if (!cipher->decrypt(nonce, p.left(header), p.constData() + header, p.size() - header - 4, plain))
         return;
     plain.remove(0, qMin<qsizetype>(plain.size(), qsizetype(extensionWords) * 4));
+    if (payloadType == H264Type) {
+        receiveVideo(p, plain);
+        return;
+    }
     if (deafened)
         return;
 
@@ -686,6 +759,54 @@ void VoiceConnection::playout()
     }
 }
 
+void VoiceConnection::receiveVideo(const QByteArray &packet, const QByteArray &payload)
+{
+    const quint32 theirs = qFromBigEndian<quint32>(packet.constData() + 8);
+    const Snowflake user = videoUsers.value(theirs);
+    if (!user)
+        return; // op 12 says whose it is, it comes first
+    VideoIn &in = video[theirs];
+    if (!in.decoder)
+        in.decoder = std::make_unique<VideoDecoder>();
+    const bool marker = quint8(packet.at(1)) & 0x80;
+    const quint16 seq = qFromBigEndian<quint16>(packet.constData() + 2);
+    const quint32 ts = qFromBigEndian<quint32>(packet.constData() + 4);
+    for (const H264Depacketizer::Frame &f : in.depacketizer.push(seq, ts, marker, payload)) {
+        const QByteArray clear = dave->decrypt(user, f.data, true);
+        if (clear.isEmpty())
+            continue;
+        const QVideoFrame picture = in.decoder->decode(clear, qint64(f.timestamp) * 100 / 9);
+        if (picture.isValid())
+            emit videoFrame(user, picture);
+    }
+    // lost something: ask the sender for a keyframe rather than wait for the next one, not too often
+    if (in.depacketizer.wantsKeyframe() && clock.elapsed() - in.lastKeyframeAsk > 1000) {
+        in.lastKeyframeAsk = clock.elapsed();
+        askForKeyframe(theirs);
+    }
+}
+
+void VoiceConnection::askForKeyframe(quint32 mediaSsrc)
+{
+    if (!udp || !cipher->ready())
+        return;
+    // rtcp picture loss indication (rfc 4585): v2, fmt 1, payload specific feedback, 3 words.
+    // the header and our ssrc stay clear (authenticated), the media ssrc is encrypted
+    QByteArray head(8, '\0');
+    head[0] = char(0x81);
+    head[1] = char(206);
+    qToBigEndian<quint16>(2, head.data() + 2);
+    qToBigEndian<quint32>(ssrc, head.data() + 4);
+    char body[4];
+    qToBigEndian<quint32>(mediaSsrc, body);
+    QByteArray nonceBytes(12, '\0');
+    qToBigEndian<quint32>(nonce, nonceBytes.data());
+    ++nonce;
+    QByteArray sealed;
+    if (cipher->encrypt(nonceBytes, head, body, 4, sealed))
+        udp->writeDatagram(head + sealed + nonceBytes.left(4), QHostAddress(udpHost), udpPort);
+}
+
 void VoiceConnection::markSpeaking(Snowflake userId)
 {
     if (!lastHeard.contains(userId))
@@ -734,7 +855,7 @@ void VoiceConnection::startAudio()
     }
 
     // "off": listening only
-    if (wantIn == QLatin1String("off"))
+    if (wantIn == QLatin1String("off") || watching())
         return;
     const QAudioFormat inFormat = formatFor(inDev, 1);
     mic = new QAudioSource(inDev, inFormat, this);

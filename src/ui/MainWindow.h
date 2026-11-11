@@ -92,6 +92,10 @@ private:
         QSet<Snowflake> callPeople;  // who else is in it, to hear them come and go
         bool connectedOnce = false;  // the joined sound went, the left one goes too
         int joinAttempt = 0;         // so an old join's time limit leaves a newer one alone
+        // streams being watched, by key: their connections and windows
+        QHash<QString, class VoiceConnection *> streams;
+        QHash<QString, QPointer<class StreamWindow>> streamWindows;
+        Snowflake watchOnceIn = 0; // someone to watch as soon as we're in their call
     };
 
     Account *makeAccount(const QString &key);
@@ -116,6 +120,11 @@ private:
     void updateRinging();
     // still not connected after a while: out again, with a message
     void giveUpJoining(Account *a, Snowflake channelId);
+    // someone's go live: joins their call first if need be, then opens it in a window
+    void watchStream(Account *a, Snowflake ownerId);
+    // the voice channel (or dm call) someone is in, 0 if none we know of
+    Snowflake voiceChannelOf(const Account *a, Snowflake userId) const;
+    void endStream(Account *a, const QString &key, const QString &why);
     // who's in our call besides us, and a sound when that changes (if announce)
     QSet<Snowflake> callPeopleNow(const Account *a) const;
     void noteCallPeople(Account *a);

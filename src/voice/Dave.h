@@ -52,7 +52,7 @@ public:
     // our opus frame for this ssrc, encrypted. empty when it can't be sent yet
     QByteArray encrypt(quint32 ssrc, const QByteArray &opus);
     // someone's frame, decrypted. empty if it doesn't decrypt
-    QByteArray decrypt(Snowflake userId, const QByteArray &frame);
+    QByteArray decrypt(Snowflake userId, const QByteArray &frame, bool video = false);
 
     // the code to compare out loud with someone, to know nobody's in between
     void fingerprint(Snowflake userId, std::function<void(const QByteArray &)> done);
