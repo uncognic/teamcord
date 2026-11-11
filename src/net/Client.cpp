@@ -1799,9 +1799,41 @@ void Client::searchMessages(Snowflake channelId, const QString &query, int offse
     const Snowflake guildId = c->guildId;
     QUrlQuery q;
     QStringList words;
+    // someone we know by username, display name or nick
+    const auto person = [this, guildId](QString name) -> Snowflake {
+        name.remove(QLatin1Char('@'));
+        for (auto it = store->users.cbegin(); it != store->users.cend(); ++it)
+            if (it->name.compare(name, Qt::CaseInsensitive) == 0 || it->displayName.compare(name, Qt::CaseInsensitive) == 0
+                || (guildId && store->nameIn(guildId, it.key()).compare(name, Qt::CaseInsensitive) == 0))
+                return it.key();
+        return 0;
+    };
+    // the first id of a day (local time), discord's ids being times
+    const auto dayId = [](const QDate &day) {
+        const qint64 ms = QDateTime(day, QTime(0, 0)).toMSecsSinceEpoch() - 1420070400000LL;
+        return QString::number(quint64(qMax<qint64>(0, ms)) << 22);
+    };
+    bool oldestFirst = false;
     for (const QString &word : query.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
         const QString lower = word.toLower();
-        if (lower.startsWith(QLatin1String("has:")) && word.size() > 4) {
+        const auto date = [&](int skip) { return QDate::fromString(word.mid(skip), Qt::ISODate); };
+        if (lower.startsWith(QLatin1String("mentions:")) && word.size() > 9) {
+            if (const Snowflake who = person(word.mid(9)))
+                q.addQueryItem(QStringLiteral("mentions"), json::idString(who));
+            else
+                words << word;
+        } else if (lower.startsWith(QLatin1String("before:")) && date(7).isValid()) {
+            q.addQueryItem(QStringLiteral("max_id"), dayId(date(7)));
+        } else if (lower.startsWith(QLatin1String("after:")) && date(6).isValid()) {
+            q.addQueryItem(QStringLiteral("min_id"), dayId(date(6).addDays(1)));
+        } else if (lower.startsWith(QLatin1String("during:")) && date(7).isValid()) {
+            q.addQueryItem(QStringLiteral("min_id"), dayId(date(7)));
+            q.addQueryItem(QStringLiteral("max_id"), dayId(date(7).addDays(1)));
+        } else if (lower == QLatin1String("pinned:true") || lower == QLatin1String("is:pinned")) {
+            q.addQueryItem(QStringLiteral("pinned"), QStringLiteral("true"));
+        } else if (lower == QLatin1String("sort:oldest")) {
+            oldestFirst = true;
+        } else if (lower.startsWith(QLatin1String("has:")) && word.size() > 4) {
             q.addQueryItem(QStringLiteral("has"), lower.mid(4));
         } else if (lower.startsWith(QLatin1String("in:")) && guildId) {
             // a channel of this server by name, with or without the #
@@ -1817,14 +1849,7 @@ void Client::searchMessages(Snowflake channelId, const QString &query, int offse
             else
                 words << word;
         } else if (lower.startsWith(QLatin1String("from:"))) {
-            // someone we know by username, display name or nick
-            const QString name = word.mid(5).remove(QLatin1Char('@'));
-            Snowflake found = 0;
-            for (auto it = store->users.cbegin(); it != store->users.cend() && !found; ++it)
-                if (it->name.compare(name, Qt::CaseInsensitive) == 0 || it->displayName.compare(name, Qt::CaseInsensitive) == 0
-                    || (guildId && store->nameIn(guildId, it.key()).compare(name, Qt::CaseInsensitive) == 0))
-                    found = it.key();
-            if (found)
+            if (const Snowflake found = person(word.mid(5)))
                 q.addQueryItem(QStringLiteral("author_id"), json::idString(found));
             else
                 words << word;
@@ -1835,7 +1860,7 @@ void Client::searchMessages(Snowflake channelId, const QString &query, int offse
     if (!words.isEmpty())
         q.addQueryItem(QStringLiteral("content"), words.join(QLatin1Char(' ')));
     q.addQueryItem(QStringLiteral("sort_by"), QStringLiteral("timestamp"));
-    q.addQueryItem(QStringLiteral("sort_order"), QStringLiteral("desc"));
+    q.addQueryItem(QStringLiteral("sort_order"), oldestFirst ? QStringLiteral("asc") : QStringLiteral("desc"));
     if (offset > 0)
         q.addQueryItem(QStringLiteral("offset"), QString::number(offset));
     const QString base = guildId ? QStringLiteral("/guilds/%1/messages/search").arg(guildId)

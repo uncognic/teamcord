@@ -253,7 +253,9 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     search->setPlaceholderText(tr("Search"));
     search->setFixedWidth(170);
     search->addAction(icons::get(QStringLiteral("search"), c.textMuted), QLineEdit::LeadingPosition);
-    search->setToolTip(tr("Search this server, or this conversation. from:name, in:#channel and has:image work too"));
+    search->setToolTip(tr("Search this server, or this conversation. Filters: from:name, mentions:name, in:#channel, "
+                          "has:link/embed/file/image/video/sound/sticker/poll, before:2026-01-31, after:, during:, "
+                          "pinned:true, sort:oldest"));
     connect(search, &QLineEdit::returnPressed, this, [this] {
         const QString query = search->text().trimmed();
         if (current && !query.isEmpty())
