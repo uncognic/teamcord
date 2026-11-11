@@ -60,6 +60,9 @@ public:
     void setOutgoingVideo(QSize size, int fps, int kbps);
     // an encoded frame of our stream, out to the server
     void sendVideoFrame(const QByteArray &annexB, bool keyframe, quint32 timestamp90k);
+    // our camera in a call: on says what we'll send (setOutgoingVideo first), off says it stopped
+    void setCamera(bool on);
+    bool sendingVideo() const { return streaming() || cameraOn; }
     // what the stream's in, when discord has said (h264 is all that shows)
     QString streamCodec() const { return videoCodec; }
 
@@ -77,6 +80,8 @@ signals:
     void videoFrame(Snowflake userId, const QVideoFrame &frame);
     // streaming: the next frame needs to be a keyframe (we just started, or a viewer lost some)
     void keyframeWanted();
+    // someone's camera (or stream) stopped: their picture can go
+    void videoStopped(Snowflake userId);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *e) override;
@@ -103,6 +108,7 @@ private:
     void receiveVideo(const QByteArray &packet, const QByteArray &payload);
     void askForKeyframe(quint32 mediaSsrc);
     void announceVideo();
+    void forgetVideo(Snowflake user);
     void sendSealed(const QByteArray &header, const QByteArray &payload);
     void receiveRtcp(const QByteArray &packet);
     void resend(quint16 seq);
@@ -195,6 +201,7 @@ private:
     static constexpr int SentKept = 512;
     std::array<SentPacket, SentKept> sentVideo;
     QTimer senderReportTimer;
+    bool cameraOn = false;
     // their next 20 ms (or more) of 48 kHz stereo, 0 when they've stopped
     int nextFrame(quint32 ssrc, Jitter &j, qint16 *pcm);
     QTimer playoutTimer;

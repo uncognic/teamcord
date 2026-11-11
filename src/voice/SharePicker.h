@@ -1,6 +1,6 @@
 #pragma once
 
-#include "voice/ScreenShare.h"
+#include "voice/VideoSource.h"
 
 #include <QCapturableWindow>
 #include <QDialog>
@@ -21,7 +21,7 @@ public:
     // one of these is set once accepted
     QScreen *screen() const;
     QCapturableWindow window() const;
-    ScreenShare::Settings settings() const;
+    VideoSource::Settings settings() const;
 
 private:
     QListWidget *sources;

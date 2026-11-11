@@ -38,7 +38,7 @@ public:
     void requestMembers(Snowflake guildId, const QList<Snowflake> &userIds);
     // join a voice channel (or a dm call, guild 0), change mute and deafen, or leave with channel 0.
     // discord answers with VOICE_STATE_UPDATE and VOICE_SERVER_UPDATE
-    void updateVoiceState(Snowflake guildId, Snowflake channelId, bool mute, bool deaf);
+    void updateVoiceState(Snowflake guildId, Snowflake channelId, bool mute, bool deaf, bool video = false);
     // someone's go live stream in the call we're in: STREAM_CREATE and STREAM_SERVER_UPDATE
     // follow, or STREAM_DELETE. deleting one that isn't ours stops watching it
     void watchStream(const QString &streamKey);

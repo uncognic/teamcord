@@ -142,13 +142,13 @@ VoiceConnection::VoiceConnection(const VoiceServer &s, QObject *parent)
             { QStringLiteral("token"), server.token },
             { QStringLiteral("max_dave_protocol_version"), Dave::maxVersion() },
         };
-        if (watching()) {
+        // video either way: a stream's screen, or in a call the cameras
+        if (watching())
             d.insert(QStringLiteral("channel_id"), QString::number(server.channelId));
-            d.insert(QStringLiteral("video"), true);
-            d.insert(QStringLiteral("streams"), QJsonArray { QJsonObject { { QStringLiteral("type"), QStringLiteral("screen") },
-                                                                          { QStringLiteral("rid"), QStringLiteral("100") },
-                                                                          { QStringLiteral("quality"), 100 } } });
-        }
+        d.insert(QStringLiteral("video"), true);
+        d.insert(QStringLiteral("streams"), QJsonArray { QJsonObject { { QStringLiteral("type"), watching() ? QStringLiteral("screen") : QStringLiteral("video") },
+                                                                      { QStringLiteral("rid"), QStringLiteral("100") },
+                                                                      { QStringLiteral("quality"), 100 } } });
         send(Identify, d);
     });
     connect(&ws, &QWebSocket::textMessageReceived, this, &VoiceConnection::onText);
@@ -358,7 +358,7 @@ void VoiceConnection::onText(const QString &text)
                 sendBinary(DaveKeyPackage, kp);
         }
         reconnects = 0;
-        if (streaming())
+        if (sendingVideo())
             announceVideo();
         setState(State::Connected);
         startAudio();
@@ -377,6 +377,11 @@ void VoiceConnection::onText(const QString &text)
         const Snowflake user = d.value(QStringLiteral("user_id")).toString().toULongLong();
         if (!user)
             break;
+        // their camera went off
+        if (!quint32(d.value(QStringLiteral("video_ssrc")).toDouble())) {
+            forgetVideo(user);
+            break;
+        }
         const quint32 audio = quint32(d.value(QStringLiteral("audio_ssrc")).toDouble());
         if (audio)
             ssrcUsers.insert(audio, user);
@@ -402,6 +407,7 @@ void VoiceConnection::onText(const QString &text)
     case ClientDisconnect: {
         const Snowflake user = d.value(QStringLiteral("user_id")).toString().toULongLong();
         dave->removeUser(user);
+        forgetVideo(user);
         for (auto it = ssrcUsers.begin(); it != ssrcUsers.end();) {
             if (it.value() != user) {
                 ++it;
@@ -562,9 +568,8 @@ void VoiceConnection::onUdp()
                                                         { QStringLiteral("port"), port },
                                                         { QStringLiteral("mode"), QLatin1String(Mode) } } },
             };
-            // what we can play: opus, and for a stream h264 (decode only, we don't send video)
-            if (watching())
-                select.insert(QStringLiteral("codecs"),
+            // what we can play and send: opus, and h264 for streams and cameras
+            select.insert(QStringLiteral("codecs"),
                               QJsonArray { QJsonObject { { QStringLiteral("name"), QStringLiteral("opus") },
                                                          { QStringLiteral("type"), QStringLiteral("audio") },
                                                          { QStringLiteral("priority"), 1000 },
@@ -574,7 +579,7 @@ void VoiceConnection::onUdp()
                                                          { QStringLiteral("priority"), 1000 },
                                                          { QStringLiteral("payload_type"), H264Type },
                                                          { QStringLiteral("rtx_payload_type"), H264RtxType },
-                                                         { QStringLiteral("encode"), streaming() },
+                                                         { QStringLiteral("encode"), true },
                                                          { QStringLiteral("decode"), true } } });
             send(SelectProtocol, select);
             continue;
@@ -587,7 +592,7 @@ void VoiceConnection::receivePacket(const QByteArray &p)
 {
     // rtcp (payload types 200 to 206 where rtp's would be): what the server says about our video
     if (p.size() >= 8 + TransportCipher::TagSize + 4 && quint8(p.at(1)) >= 200 && quint8(p.at(1)) <= 206) {
-        if (streaming())
+        if (sendingVideo())
             receiveRtcp(p);
         return;
     }
@@ -831,9 +836,46 @@ void VoiceConnection::announceVideo()
                                                  { QStringLiteral("max_framerate"), outFps },
                                                  { QStringLiteral("max_resolution"), res } } } },
                 });
-    send(Speaking, QJsonObject { { QStringLiteral("speaking"), 1 }, { QStringLiteral("delay"), 0 }, { QStringLiteral("ssrc"), qint64(ssrc) } });
+    // a stream's audio ssrc has to be known as speaking. a call's goes by the microphone
+    if (streaming())
+        send(Speaking, QJsonObject { { QStringLiteral("speaking"), 1 }, { QStringLiteral("delay"), 0 }, { QStringLiteral("ssrc"), qint64(ssrc) } });
     senderReportTimer.start();
     emit keyframeWanted();
+}
+
+void VoiceConnection::setCamera(bool on)
+{
+    if (cameraOn == on || watching())
+        return;
+    cameraOn = on;
+    if (st != State::Connected)
+        return; // said once connected
+    if (on) {
+        announceVideo();
+        return;
+    }
+    // nothing going out any more
+    send(Video, QJsonObject { { QStringLiteral("audio_ssrc"), qint64(ssrc) },
+                              { QStringLiteral("video_ssrc"), 0 },
+                              { QStringLiteral("rtx_ssrc"), 0 },
+                              { QStringLiteral("streams"), QJsonArray() } });
+    senderReportTimer.stop();
+}
+
+void VoiceConnection::forgetVideo(Snowflake user)
+{
+    bool had = false;
+    for (auto it = videoUsers.begin(); it != videoUsers.end();) {
+        if (it.value() != user) {
+            ++it;
+            continue;
+        }
+        video.erase(it.key());
+        it = videoUsers.erase(it);
+        had = true;
+    }
+    if (had)
+        emit videoStopped(user);
 }
 
 void VoiceConnection::setOutgoingVideo(QSize size, int fps, int kbps)
@@ -856,7 +898,7 @@ void VoiceConnection::sendSealed(const QByteArray &header, const QByteArray &pay
 void VoiceConnection::sendVideoFrame(const QByteArray &annexB, bool keyframe, quint32 timestamp90k)
 {
     Q_UNUSED(keyframe);
-    if (!streaming() || st != State::Connected || !videoSsrc || !udp || !cipher->ready())
+    if (!sendingVideo() || st != State::Connected || !videoSsrc || !udp || !cipher->ready())
         return;
     const QByteArray frame = dave->encrypt(videoSsrc, annexB, true);
     if (frame.isEmpty())
@@ -931,7 +973,7 @@ void VoiceConnection::resend(quint16 seq)
 
 void VoiceConnection::sendSenderReport()
 {
-    if (!streaming() || !udp || !cipher->ready() || !videoSsrc)
+    if (!sendingVideo() || !udp || !cipher->ready() || !videoSsrc)
         return;
     // rtcp sender report: wall clock and rtp clock side by side, and how much went out
     QByteArray head(8, '\0');

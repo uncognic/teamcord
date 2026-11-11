@@ -1,7 +1,9 @@
-#include "voice/ScreenShare.h"
+#include "voice/VideoSource.h"
 
 #include "voice/VideoEncoder.h"
 
+#include <QCamera>
+#include <QCameraDevice>
 #include <QElapsedTimer>
 #include <QMediaCaptureSession>
 #include <QScreen>
@@ -34,7 +36,7 @@ QElapsedTimer &clock()
 
 } // namespace
 
-ScreenShare::ScreenShare(QScreen *screen, const Settings &settings, QObject *parent)
+VideoSource::VideoSource(QScreen *screen, const Settings &settings, QObject *parent)
     : QObject(parent), chosen(settings), session(new QMediaCaptureSession(this)), sink(new QVideoSink(this)), thread(new QThread),
       worker(new EncodeWorker), busy(std::make_shared<std::atomic<int>>(0))
 {
@@ -48,7 +50,7 @@ ScreenShare::ScreenShare(QScreen *screen, const Settings &settings, QObject *par
     start();
 }
 
-ScreenShare::ScreenShare(const QCapturableWindow &window, const Settings &settings, QObject *parent)
+VideoSource::VideoSource(const QCapturableWindow &window, const Settings &settings, QObject *parent)
     : QObject(parent), chosen(settings), session(new QMediaCaptureSession(this)), sink(new QVideoSink(this)), thread(new QThread),
       worker(new EncodeWorker), busy(std::make_shared<std::atomic<int>>(0))
 {
@@ -62,25 +64,52 @@ ScreenShare::ScreenShare(const QCapturableWindow &window, const Settings &settin
     start();
 }
 
-ScreenShare::~ScreenShare()
+VideoSource::~VideoSource()
 {
     if (screenCapture)
         screenCapture->setActive(false);
     if (windowCapture)
         windowCapture->setActive(false);
+    if (camera)
+        camera->stop();
     thread->quit();
     thread->wait();
     delete thread;
 }
 
-void ScreenShare::start()
+VideoSource::VideoSource(const QCameraDevice &device, const Settings &settings, QObject *parent)
+    : QObject(parent), chosen(settings), session(new QMediaCaptureSession(this)), sink(new QVideoSink(this)), thread(new QThread),
+      worker(new EncodeWorker), busy(std::make_shared<std::atomic<int>>(0))
 {
-    thread->setObjectName(QStringLiteral("screen share encoder"));
+    camera = new QCamera(device, this);
+    // the format nearest what's wanted: as big as it goes up to the stream's size, fast enough
+    QCameraFormat best;
+    const auto score = [&](const QCameraFormat &f) {
+        const QSize r = f.resolution();
+        const bool fits = r.width() <= settings.size.width() && r.height() <= settings.size.height();
+        return (fits ? 1000000000LL : 0) + (f.maxFrameRate() + 0.5 >= settings.fps ? 100000000LL : 0) + (fits ? r.width() * r.height() : -r.width() * r.height());
+    };
+    for (const QCameraFormat &f : device.videoFormats())
+        if (best.isNull() || score(f) > score(best))
+            best = f;
+    if (!best.isNull())
+        camera->setCameraFormat(best);
+    session->setCamera(camera);
+    connect(camera, &QCamera::errorOccurred, this, [this](QCamera::Error, const QString &why) {
+        problem = why;
+        emit failed(why);
+    });
+    start();
+}
+
+void VideoSource::start()
+{
+    thread->setObjectName(QStringLiteral("video encoder"));
     worker->moveToThread(thread);
     connect(thread, &QThread::finished, worker, &QObject::deleteLater);
     thread->start();
     session->setVideoSink(sink);
-    connect(sink, &QVideoSink::videoFrameChanged, this, &ScreenShare::onFrame);
+    connect(sink, &QVideoSink::videoFrameChanged, this, &VideoSource::onFrame);
     // a still screen sends no new frames: the last one again now and then, so new viewers (and
     // keyframe requests) get a picture
     auto *again = new QTimer(this);
@@ -94,9 +123,11 @@ void ScreenShare::start()
         screenCapture->setActive(true);
     if (windowCapture)
         windowCapture->setActive(true);
+    if (camera)
+        camera->start();
 }
 
-void ScreenShare::onFrame(const QVideoFrame &frame)
+void VideoSource::onFrame(const QVideoFrame &frame)
 {
     if (!frame.isValid())
         return;
@@ -112,7 +143,7 @@ void ScreenShare::onFrame(const QVideoFrame &frame)
     ++*busy;
     auto counter = busy;
     const Settings s = chosen;
-    QPointer<ScreenShare> self(this);
+    QPointer<VideoSource> self(this);
     QMetaObject::invokeMethod(worker, [w = static_cast<EncodeWorker *>(worker), frame, ts, key, s, counter, self] {
         if (!w->encoder)
             w->encoder = std::make_unique<VideoEncoder>(s.size, s.fps, s.kbps);

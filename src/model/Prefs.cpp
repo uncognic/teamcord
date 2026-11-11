@@ -96,6 +96,8 @@ QVariant Prefs::defaultValue(Key k)
     case CallSounds: return true;
     case RingForCalls: return true;
     case SoundVolume: return 50;
+    case VoiceCamera: return QString();
+    case AutoOpenVideo: return true;
     case MuteHotkey: return QString();
     case DeafenHotkey: return QString();
     case KeyCount: break;

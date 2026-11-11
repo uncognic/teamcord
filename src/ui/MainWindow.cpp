@@ -29,11 +29,15 @@
 #include "ui/Theme.h"
 
 #ifdef TEAMCORD_VOICE
-#include "voice/ScreenShare.h"
+#include "voice/VideoSource.h"
 #include "voice/SharePicker.h"
+#include "voice/CallVideoWindow.h"
 #include "voice/Sounds.h"
 #include "voice/StreamWindow.h"
 #include "voice/VideoDecoder.h"
+#include <QCameraDevice>
+#include <QMediaDevices>
+#include <QVideoSink>
 #include "voice/VideoEncoder.h"
 #include "voice/VoiceConnection.h"
 #endif
@@ -616,6 +620,14 @@ void MainWindow::wireAccount(Account *a)
         a->voice->setMuted(muteAct->isChecked());
         a->voice->setDeafened(deafenAct->isChecked());
         connect(a->voice, &VoiceConnection::stateChanged, this, &MainWindow::updateVoiceStatus);
+        // cameras
+        connect(a->voice, &VoiceConnection::videoFrame, this, [this, a](Snowflake user, const QVideoFrame &f) { showCallVideo(a, user, f); });
+        connect(a->voice, &VoiceConnection::videoStopped, this, [this](Snowflake user) {
+            if (callVideo)
+                callVideo->removeUser(user);
+        });
+        if (a->camera)
+            wireCamera(a);
         connect(a->voice, &VoiceConnection::stateChanged, this, [this, a](VoiceConnection::State s) {
             if (s == VoiceConnection::State::Connected && !a->connectedOnce) {
                 a->connectedOnce = true;
@@ -643,6 +655,8 @@ void MainWindow::wireAccount(Account *a)
         connect(a->voice, &VoiceConnection::speakingChanged, this,
                 [this, a](Snowflake user, bool on) {
                     nav->setSpeaking(indexOf(a), user, on);
+                    if (callVideo)
+                        callVideo->setSpeaking(user, on);
                     a->pane->callStrip()->setSpeaking(user, on);
                 });
         nav->setInVoice(indexOf(a), server.channelId);
@@ -686,10 +700,10 @@ void MainWindow::wireAccount(Account *a)
         a->streams.insert(server.streamKey, vc);
         const QString key = server.streamKey;
         if (key == a->sharingKey && a->sharing) {
-            const ScreenShare::Settings s = a->sharing->settings();
+            const VideoSource::Settings s = a->sharing->settings();
             vc->setOutgoingVideo(s.size, s.fps, s.kbps);
-            connect(a->sharing, &ScreenShare::frameEncoded, vc, &VoiceConnection::sendVideoFrame);
-            connect(vc, &VoiceConnection::keyframeWanted, a->sharing, &ScreenShare::requestKeyframe);
+            connect(a->sharing, &VideoSource::frameEncoded, vc, &VoiceConnection::sendVideoFrame);
+            connect(vc, &VoiceConnection::keyframeWanted, a->sharing, &VideoSource::requestKeyframe);
             connect(vc, &VoiceConnection::stateChanged, this, [this, vc](VoiceConnection::State s) {
                 if (s == VoiceConnection::State::Failed)
                     statusBar()->showMessage(tr("Your stream stopped: %1").arg(vc->statusText()), 15000);
@@ -735,6 +749,10 @@ void MainWindow::wireAccount(Account *a)
 #ifdef TEAMCORD_VOICE
         delete a->voice;
         a->voice = nullptr;
+        delete a->camera;
+        a->camera = nullptr;
+        if (callVideo)
+            callVideo->clear();
         if (a->connectedOnce)
             sounds::play(sounds::Cue::Left);
 #endif
@@ -862,6 +880,99 @@ void MainWindow::watchStream(Account *a, Snowflake ownerId)
 #endif
 }
 
+void MainWindow::openCallVideo()
+{
+#ifdef TEAMCORD_VOICE
+    if (!callVideo)
+        callVideo = new CallVideoWindow(this);
+    callVideo->show();
+    callVideo->raise();
+#endif
+}
+
+void MainWindow::showCallVideo(Account *a, Snowflake userId, const QVideoFrame &frame)
+{
+#ifdef TEAMCORD_VOICE
+    const bool fresh = !callVideo;
+    if (fresh)
+        callVideo = new CallVideoWindow(this);
+    const Channel *c = a->store->channel(a->client->voiceChannel());
+    const bool wasEmpty = callVideo->isEmpty();
+    callVideo->showFrame(userId, a->store->nameIn(c ? c->guildId : 0, userId), frame);
+    // the first camera in the call opens it, if wanted. closed by hand, it stays closed until then
+    if ((fresh || wasEmpty) && !callVideo->isVisible() && (userId == a->store->selfId || pref(Prefs::AutoOpenVideo)))
+        callVideo->show();
+#else
+    Q_UNUSED(a);
+    Q_UNUSED(userId);
+    Q_UNUSED(frame);
+#endif
+}
+
+void MainWindow::wireCamera(Account *a)
+{
+#ifdef TEAMCORD_VOICE
+    if (!a->camera || !a->voice)
+        return;
+    const VideoSource::Settings s = a->camera->settings();
+    a->voice->setOutgoingVideo(s.size, s.fps, s.kbps);
+    connect(a->camera, &VideoSource::frameEncoded, a->voice, &VoiceConnection::sendVideoFrame, Qt::UniqueConnection);
+    connect(a->voice, &VoiceConnection::keyframeWanted, a->camera, &VideoSource::requestKeyframe, Qt::UniqueConnection);
+    a->voice->setCamera(true);
+#else
+    Q_UNUSED(a);
+#endif
+}
+
+void MainWindow::toggleCamera()
+{
+#ifdef TEAMCORD_VOICE
+    Account *a = inCall();
+    if (!a) {
+        updateVoiceStatus();
+        return;
+    }
+    if (a->camera) {
+        delete a->camera;
+        a->camera = nullptr;
+        if (a->voice)
+            a->voice->setCamera(false);
+        a->client->setVoiceVideo(false);
+        if (callVideo)
+            callVideo->removeUser(a->store->selfId);
+        updateVoiceStatus();
+        return;
+    }
+    const QList<QCameraDevice> cams = QMediaDevices::videoInputs();
+    if (cams.isEmpty() || !VideoEncoder::available()) {
+        statusBar()->showMessage(cams.isEmpty() ? tr("No camera found.") : tr("This build can't send video (it was built without ffmpeg's libavcodec)."), 8000);
+        updateVoiceStatus();
+        return;
+    }
+    const QString want = Prefs::instance().value(Prefs::VoiceCamera).toString();
+    QCameraDevice device = QMediaDevices::defaultVideoInput();
+    for (const QCameraDevice &d : cams)
+        if (!want.isEmpty() && QString::fromUtf8(d.id()) == want)
+            device = d;
+    a->camera = new VideoSource(device, VideoSource::Settings { QSize(1280, 720), 30, 1500 }, this);
+    // ourselves, as the others see us
+    connect(a->camera->preview(), &QVideoSink::videoFrameChanged, this, [this, a](const QVideoFrame &f) {
+        if (f.isValid())
+            showCallVideo(a, a->store->selfId, f);
+    });
+    connect(a->camera, &VideoSource::failed, this, [this](const QString &why) {
+        statusBar()->showMessage(tr("The camera stopped: %1").arg(why), 15000);
+        QTimer::singleShot(0, this, [this] {
+            if (Account *in = inCall(); in && in->camera)
+                toggleCamera();
+        });
+    });
+    wireCamera(a);
+    a->client->setVoiceVideo(true);
+    updateVoiceStatus();
+#endif
+}
+
 void MainWindow::toggleScreenShare()
 {
 #ifdef TEAMCORD_VOICE
@@ -890,9 +1001,9 @@ void MainWindow::toggleScreenShare()
         updateVoiceStatus();
         return;
     }
-    a->sharing = picker.screen() ? new ScreenShare(picker.screen(), picker.settings(), this)
-                                 : new ScreenShare(picker.window(), picker.settings(), this);
-    connect(a->sharing, &ScreenShare::failed, this, [this, a](const QString &why) {
+    a->sharing = picker.screen() ? new VideoSource(picker.screen(), picker.settings(), this)
+                                 : new VideoSource(picker.window(), picker.settings(), this);
+    connect(a->sharing, &VideoSource::failed, this, [this, a](const QString &why) {
         statusBar()->showMessage(tr("Couldn't capture: %1").arg(why), 15000);
         // not from inside the capture's own signal: ending the stream deletes it
         QTimer::singleShot(0, this, [a] {
@@ -1037,6 +1148,10 @@ void MainWindow::updateVoiceStatus()
         shareAct->setChecked(a && a->sharing);
         shareAct->setIcon(a && a->sharing ? icons::get(QStringLiteral("screen"), theme::colors().dnd) : icons::get(QStringLiteral("screen")));
         shareAct->setToolTip(a && a->sharing ? tr("Stop sharing your screen") : tr("Share your screen"));
+        cameraAct->setVisible(a != nullptr);
+        cameraAct->setChecked(a && a->camera);
+        cameraAct->setIcon(a && a->camera ? icons::get(QStringLiteral("camera"), theme::colors().online) : icons::get(QStringLiteral("camera")));
+        cameraAct->setToolTip(a && a->camera ? tr("Turn your camera off") : tr("Turn your camera on"));
 #endif
     }
     for (const auto &each : accounts)
@@ -1448,6 +1563,9 @@ void MainWindow::setupMenus()
     view->addAction(icons::get(QStringLiteral("search")), tr("&Go To..."), QKeySequence(Qt::CTRL | Qt::Key_K), this,
                     &MainWindow::showQuickSwitcher);
     view->addSeparator();
+#ifdef TEAMCORD_VOICE
+    view->addAction(icons::get(QStringLiteral("camera")), tr("Call &Video"), this, &MainWindow::openCallVideo);
+#endif
     QAction *reopen = view->addAction(tr("&Reopen Closed Tab"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T), this,
                                       &MainWindow::reopenClosedTab);
     connect(view, &QMenu::aboutToShow, reopen, [this, reopen] { reopen->setEnabled(!closedTabs.isEmpty()); });
@@ -1678,6 +1796,10 @@ void MainWindow::setupToolBar()
             setHotkeys();
     });
 #endif
+    cameraAct = tb->addAction(icons::get(QStringLiteral("camera")), tr("Turn your camera on"));
+    cameraAct->setCheckable(true);
+    cameraAct->setVisible(false);
+    connect(cameraAct, &QAction::triggered, this, &MainWindow::toggleCamera);
     shareAct = tb->addAction(icons::get(QStringLiteral("screen")), tr("Share your screen"));
     shareAct->setCheckable(true);
     shareAct->setVisible(false);

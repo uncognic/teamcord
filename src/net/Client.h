@@ -144,6 +144,8 @@ public:
     QString streamKey(Snowflake ownerId) const;
     void leaveVoice();
     void setVoiceMuted(bool mute, bool deaf);
+    // our camera's on in the call (the camera icon others see)
+    void setVoiceVideo(bool on);
     Snowflake voiceChannel() const { return voiceChannelId; }
     bool voiceMuted() const { return voiceMute; }
     bool voiceDeafened() const { return voiceDeaf; }
@@ -225,6 +227,7 @@ private:
     QString voiceSessionId;
     bool voiceMute = false;
     bool voiceDeaf = false;
+    bool voiceVideo = false;
     VoiceServer voiceServer; // what VOICE_SERVER_UPDATE said, until our session id is known too
     void handleOwnVoiceState(const QJsonObject &d);
     static VoiceState readVoiceState(const QJsonObject &vs);

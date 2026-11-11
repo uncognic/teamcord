@@ -102,10 +102,10 @@ QCapturableWindow SharePicker::window() const
     return i >= 0 && i < windows.size() ? windows[i] : QCapturableWindow();
 }
 
-ScreenShare::Settings SharePicker::settings() const
+VideoSource::Settings SharePicker::settings() const
 {
     const Quality &q = qualities[std::clamp(quality->currentIndex(), 0, int(std::size(qualities)) - 1)];
-    return ScreenShare::Settings { q.size, q.fps, q.kbps };
+    return VideoSource::Settings { q.size, q.fps, q.kbps };
 }
 
 } // namespace tc

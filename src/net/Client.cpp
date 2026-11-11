@@ -875,7 +875,7 @@ void Client::joinVoice(Snowflake channelId)
     voiceGuildId = c->guildId;
     voiceSessionId.clear();
     voiceServer = {};
-    gateway.updateVoiceState(voiceGuildId, channelId, voiceMute, voiceDeaf);
+    gateway.updateVoiceState(voiceGuildId, channelId, voiceMute, voiceDeaf, voiceVideo);
 }
 
 void Client::shutdown()
@@ -952,11 +952,19 @@ void Client::leaveVoice()
     for (const QString &key : watching.keys())
         stopWatching(key);
     gateway.updateVoiceState(voiceGuildId, 0, voiceMute, voiceDeaf);
+    voiceVideo = false;
     voiceChannelId = 0;
     voiceGuildId = 0;
     voiceSessionId.clear();
     voiceServer = {};
     emit voiceEnded();
+}
+
+void Client::setVoiceVideo(bool on)
+{
+    voiceVideo = on;
+    if (voiceChannelId)
+        gateway.updateVoiceState(voiceGuildId, voiceChannelId, voiceMute, voiceDeaf, voiceVideo);
 }
 
 void Client::setVoiceMuted(bool mute, bool deaf)
@@ -965,7 +973,7 @@ void Client::setVoiceMuted(bool mute, bool deaf)
     voiceMute = mute || deaf;
     voiceDeaf = deaf;
     if (voiceChannelId)
-        gateway.updateVoiceState(voiceGuildId, voiceChannelId, voiceMute, voiceDeaf);
+        gateway.updateVoiceState(voiceGuildId, voiceChannelId, voiceMute, voiceDeaf, voiceVideo);
 }
 
 void Client::handleOwnVoiceState(const QJsonObject &d)
@@ -2387,7 +2395,7 @@ void Client::handleReady(const QJsonObject &d)
     if (voiceChannelId) {
         voiceSessionId.clear();
         voiceServer = {};
-        gateway.updateVoiceState(voiceGuildId, voiceChannelId, voiceMute, voiceDeaf);
+        gateway.updateVoiceState(voiceGuildId, voiceChannelId, voiceMute, voiceDeaf, voiceVideo);
     }
     // pages still in flight belong to the store that was just cleared
     ++session;

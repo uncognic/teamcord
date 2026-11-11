@@ -11,6 +11,7 @@
 #include <vector>
 
 class QAction;
+class QVideoFrame;
 class QLabel;
 class QComboBox;
 class QSplitter;
@@ -96,7 +97,8 @@ private:
         QHash<QString, class VoiceConnection *> streams;
         QHash<QString, QPointer<class StreamWindow>> streamWindows;
         Snowflake watchOnceIn = 0; // someone to watch as soon as we're in their call
-        class ScreenShare *sharing = nullptr; // our own go live
+        class VideoSource *sharing = nullptr; // our own go live
+        class VideoSource *camera = nullptr;  // our camera in the call
         QString sharingKey;
     };
 
@@ -129,6 +131,13 @@ private:
     void endStream(Account *a, const QString &key, const QString &why);
     // the share button: pick a screen or window and go live, or stop
     void toggleScreenShare();
+    // the camera button: on or off in the call
+    void toggleCamera();
+    // our camera's frames to the call's connection (again, when the connection's new)
+    void wireCamera(Account *a);
+    // someone's camera picture, into the call video window (opening it the first time, if wanted)
+    void showCallVideo(Account *a, Snowflake userId, const QVideoFrame &frame);
+    void openCallVideo();
     // who's in our call besides us, and a sound when that changes (if announce)
     QSet<Snowflake> callPeopleNow(const Account *a) const;
     void noteCallPeople(Account *a);
@@ -203,6 +212,8 @@ private:
     QAction *deafenAct = nullptr;
     QAction *hangupAct = nullptr;
     QAction *shareAct = nullptr;
+    QAction *cameraAct = nullptr;
+    QPointer<class CallVideoWindow> callVideo;
     QByteArray paneSplit; // the chat and member list widths, the same for every account's pane
 };
 

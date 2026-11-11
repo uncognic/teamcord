@@ -92,6 +92,8 @@ public:
         CallSounds,         // joining, leaving, people coming and going, muting: a little sound
         RingForCalls,       // incoming calls ring until answered
         SoundVolume,        // percent, for both
+        VoiceCamera,        // a camera's id, empty for the system's default
+        AutoOpenVideo,      // the call video window opens when someone turns their camera on
         MuteHotkey,         // key sequences, portable text, empty for none. global on windows
         DeafenHotkey,
 

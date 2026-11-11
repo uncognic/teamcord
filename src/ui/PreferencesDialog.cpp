@@ -28,6 +28,7 @@
 
 #ifdef TEAMCORD_VOICE
 #include <QAudioDevice>
+#include <QCameraDevice>
 #include <QAudioSource>
 #include <QMediaDevices>
 #include <QPointer>
@@ -325,6 +326,11 @@ void PreferencesDialog::buildPages()
         outputs.append({ d.description(), QString::fromUtf8(d.id()) });
     combo(voice, devices, Prefs::VoiceInputDevice, tr("Microphone"), inputs);
     combo(voice, devices, Prefs::VoiceOutputDevice, tr("Speakers"), outputs);
+    QList<std::pair<QString, QVariant>> cameras { { tr("System default"), QString() } };
+    for (const QCameraDevice &d : QMediaDevices::videoInputs())
+        cameras.append({ d.description(), QString::fromUtf8(d.id()) });
+    combo(voice, devices, Prefs::VoiceCamera, tr("Camera"), cameras);
+    check(voice, devices, Prefs::AutoOpenVideo, tr("Show video when someone turns their camera on"));
     QGroupBox *activity = addGroup(voice, 0, tr("Transmit"));
     combo(voice, activity, Prefs::PushToTalk, tr("Talk"), { { tr("When I'm speaking (voice activity)"), false }, { tr("While I hold a key (push to talk)"), true } });
     spin(voice, activity, Prefs::VoiceThreshold, tr("Speaking when louder than"), -90, 0, tr(" dB"));

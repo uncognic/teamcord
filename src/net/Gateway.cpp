@@ -358,14 +358,14 @@ void Gateway::subscribeChannel(Snowflake guildId, Snowflake channelId, const QLi
            json::object({ { "subscriptions", json::object({ { gid.constData(), guild } }) } }).text);
 }
 
-void Gateway::updateVoiceState(Snowflake guildId, Snowflake channelId, bool mute, bool deaf)
+void Gateway::updateVoiceState(Snowflake guildId, Snowflake channelId, bool mute, bool deaf, bool video)
 {
     const auto idOrNull = [](Snowflake id) { return id ? json::Raw(json::idString(id)) : json::Raw(QJsonValue(QJsonValue::Null)); };
     sendOp(VoiceStateUpdate, json::object({ { "guild_id", idOrNull(guildId) },
                                             { "channel_id", idOrNull(channelId) },
                                             { "self_mute", mute },
                                             { "self_deaf", deaf },
-                                            { "self_video", false } })
+                                            { "self_video", video } })
                                  .text);
 }
 
