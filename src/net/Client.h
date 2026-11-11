@@ -180,6 +180,10 @@ public:
     // on a stage: us asking to speak (or back to the audience), or a moderator moving someone
     void setStageSpeaker(Snowflake channelId, Snowflake userId, bool speak);
     bool canModerateStage(Snowflake channelId) const;
+    // a permission of ours in a server channel (discord's bit)
+    bool hasPermission(Snowflake channelId, quint64 bit) const;
+    // a moderator's: "mute", "deaf" (true or false) or "channel_id" (a channel, or null to disconnect)
+    void moderateVoice(Snowflake guildId, Snowflake userId, const QString &field, const QJsonValue &value);
     // a server's events, fresh, with how many are interested (eventsChanged when they're in)
     void fetchEvents(Snowflake guildId);
     void setInterested(Snowflake guildId, Snowflake eventId, bool interested);

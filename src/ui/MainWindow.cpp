@@ -264,6 +264,42 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
                 }
                 menu->addSeparator();
             }
+            // a moderator's: server mute and deafen, and moving people about
+            if (ch && ch->guildId && id != a->store->selfId) {
+                const VoiceState vs = a->store->voiceStates.value(id);
+                const Snowflake guild = ch->guildId;
+                bool any = false;
+                if (a->client->hasPermission(where, 1ull << 22)) {
+                    QAction *m = menu->addAction(tr("Server &Mute"));
+                    m->setCheckable(true);
+                    m->setChecked(vs.mute);
+                    connect(m, &QAction::toggled, this, [a, guild, id](bool on) { a->client->moderateVoice(guild, id, QStringLiteral("mute"), on); });
+                    any = true;
+                }
+                if (a->client->hasPermission(where, 1ull << 23)) {
+                    QAction *dm = menu->addAction(tr("Server &Deafen"));
+                    dm->setCheckable(true);
+                    dm->setChecked(vs.deaf);
+                    connect(dm, &QAction::toggled, this, [a, guild, id](bool on) { a->client->moderateVoice(guild, id, QStringLiteral("deaf"), on); });
+                    any = true;
+                }
+                if (a->client->hasPermission(where, 1ull << 24)) {
+                    QMenu *move = menu->addMenu(tr("Move &To"));
+                    for (Snowflake cid : a->store->guilds.value(guild).channels) {
+                        const Channel *other = a->store->channel(cid);
+                        if (!other || cid == where || (other->kind != ChannelKind::Voice && other->kind != ChannelKind::Stage))
+                            continue;
+                        move->addAction(other->name, this, [a, guild, id, cid] {
+                            a->client->moderateVoice(guild, id, QStringLiteral("channel_id"), QString::number(cid));
+                        });
+                    }
+                    move->setEnabled(!move->isEmpty());
+                    menu->addAction(tr("Dis&connect"), this, [a, guild, id] { a->client->moderateVoice(guild, id, QStringLiteral("channel_id"), QJsonValue()); });
+                    any = true;
+                }
+                if (any)
+                    menu->addSeparator();
+            }
             if (id == a->store->selfId)
                 return;
             if (a->store->voiceStates.value(id).streaming) {

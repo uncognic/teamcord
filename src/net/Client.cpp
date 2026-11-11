@@ -3218,6 +3218,25 @@ void Client::setStageSpeaker(Snowflake channelId, Snowflake userId, bool speak)
     });
 }
 
+bool Client::hasPermission(Snowflake channelId, quint64 bit) const
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || !c->guildId)
+        return false;
+    const auto g = store->guilds.constFind(c->guildId);
+    return g != store->guilds.constEnd() && (permissions(*g, *c) & bit);
+}
+
+void Client::moderateVoice(Snowflake guildId, Snowflake userId, const QString &field, const QJsonValue &value)
+{
+    // server mute, server deafen, or where they are (null: out of voice)
+    rest.patch(QStringLiteral("/guilds/%1/members/%2").arg(guildId).arg(userId),
+               QJsonDocument(QJsonObject { { field, value } }).toJson(QJsonDocument::Compact), [this](const RestReply &r) {
+                   if (!r.ok())
+                       emit requestFailed(tr("Couldn't do that: %1").arg(r.error));
+               });
+}
+
 bool Client::canModerateStage(Snowflake channelId) const
 {
     const Channel *c = store->channel(channelId);
