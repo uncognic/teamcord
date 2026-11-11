@@ -1,5 +1,7 @@
 #include "voice/VideoDecoder.h"
 
+#include <QPointer>
+#include <QThread>
 #include <QVideoFrameFormat>
 
 #include <cstring>
@@ -292,5 +294,64 @@ QVideoFrame VideoDecoder::decode(const QByteArray &, qint64)
 }
 
 #endif
+
+namespace {
+// lives on the decoding thread, and so does its decoder (made there, gone there)
+class DecodeWorker : public QObject
+{
+public:
+    std::unique_ptr<VideoDecoder> decoder;
+};
+} // namespace
+
+VideoDecodeThread::VideoDecodeThread(QObject *parent)
+    : QObject(parent),
+      thread(new QThread),
+      worker(new DecodeWorker),
+      waiting(std::make_shared<std::atomic<int>>(0)),
+      skipping(std::make_shared<std::atomic<bool>>(false))
+{
+    thread->setObjectName(QStringLiteral("video decoder"));
+    worker->moveToThread(thread);
+    // the decoder's made on the thread that uses it (media foundation wants com set up there)
+    connect(thread, &QThread::finished, worker, &QObject::deleteLater);
+    thread->start();
+}
+
+VideoDecodeThread::~VideoDecodeThread()
+{
+    thread->quit();
+    thread->wait();
+    delete thread;
+}
+
+void VideoDecodeThread::submit(const QByteArray &annexB, qint64 timestampUs, bool keyframe)
+{
+    // more than half a second waiting: drop it all, start again from a keyframe
+    if (waiting->load() > 15 && !skipping->exchange(true))
+        emit fellBehind();
+    if (skipping->load()) {
+        if (!keyframe)
+            return;
+        skipping->store(false);
+    }
+    ++*waiting;
+    auto counter = waiting;
+    auto skip = skipping;
+    QPointer<VideoDecodeThread> self(this);
+    QMetaObject::invokeMethod(worker, [w = static_cast<DecodeWorker *>(worker), annexB, timestampUs, counter, skip, self] {
+        --*counter;
+        if (!w->decoder)
+            w->decoder = std::make_unique<VideoDecoder>();
+        if (skip->load())
+            return; // dropped while it waited
+        const QVideoFrame pic = w->decoder->decode(annexB, timestampUs);
+        if (pic.isValid() && self)
+            QMetaObject::invokeMethod(self, [self, pic] {
+                if (self)
+                    emit self->picture(pic);
+            }, Qt::QueuedConnection);
+    }, Qt::QueuedConnection);
+}
 
 } // namespace tc

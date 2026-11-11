@@ -155,7 +155,7 @@ private:
     // a stream's pictures, per ssrc
     struct VideoIn {
         H264Depacketizer depacketizer;
-        std::unique_ptr<VideoDecoder> decoder;
+        VideoDecodeThread *decoder = nullptr; // a child of ours
         qint64 lastKeyframeAsk = -10000;
     };
     std::map<quint32, VideoIn> video;

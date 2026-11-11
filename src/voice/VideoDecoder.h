@@ -1,9 +1,13 @@
 #pragma once
 
 #include <QByteArray>
+#include <QObject>
 #include <QVideoFrame>
 
+#include <atomic>
 #include <memory>
+
+class QThread;
 
 namespace tc {
 
@@ -29,6 +33,29 @@ private:
     struct Impl;
     std::unique_ptr<Impl> d;
     QString lastError;
+};
+
+// a decoder on a thread of its own, so a big stream doesn't hold up the window or the call's sound.
+// frames go in from anywhere in order, pictures come back as signals
+class VideoDecodeThread : public QObject
+{
+    Q_OBJECT
+public:
+    explicit VideoDecodeThread(QObject *parent = nullptr);
+    ~VideoDecodeThread() override;
+
+    void submit(const QByteArray &annexB, qint64 timestampUs, bool keyframe);
+
+signals:
+    void picture(const QVideoFrame &frame);
+    // it couldn't keep up and dropped what was waiting: a keyframe gets it going again
+    void fellBehind();
+
+private:
+    QThread *thread;
+    QObject *worker;
+    std::shared_ptr<std::atomic<int>> waiting;
+    std::shared_ptr<std::atomic<bool>> skipping;
 };
 
 } // namespace tc

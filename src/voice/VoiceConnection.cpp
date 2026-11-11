@@ -766,8 +766,11 @@ void VoiceConnection::receiveVideo(const QByteArray &packet, const QByteArray &p
     if (!user)
         return; // op 12 says whose it is, it comes first
     VideoIn &in = video[theirs];
-    if (!in.decoder)
-        in.decoder = std::make_unique<VideoDecoder>();
+    if (!in.decoder) {
+        in.decoder = new VideoDecodeThread(this);
+        connect(in.decoder, &VideoDecodeThread::picture, this, [this, user](const QVideoFrame &f) { emit videoFrame(user, f); });
+        connect(in.decoder, &VideoDecodeThread::fellBehind, this, [this, theirs] { askForKeyframe(theirs); });
+    }
     const bool marker = quint8(packet.at(1)) & 0x80;
     const quint16 seq = qFromBigEndian<quint16>(packet.constData() + 2);
     const quint32 ts = qFromBigEndian<quint32>(packet.constData() + 4);
@@ -775,9 +778,7 @@ void VoiceConnection::receiveVideo(const QByteArray &packet, const QByteArray &p
         const QByteArray clear = dave->decrypt(user, f.data, true);
         if (clear.isEmpty())
             continue;
-        const QVideoFrame picture = in.decoder->decode(clear, qint64(f.timestamp) * 100 / 9);
-        if (picture.isValid())
-            emit videoFrame(user, picture);
+        in.decoder->submit(clear, qint64(f.timestamp) * 100 / 9, f.keyframe);
     }
     // lost something: ask the sender for a keyframe rather than wait for the next one, not too often
     if (in.depacketizer.wantsKeyframe() && clock.elapsed() - in.lastKeyframeAsk > 1000) {
