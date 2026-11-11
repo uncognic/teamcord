@@ -436,7 +436,7 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
             const Snowflake scope = ch && ch->guildId ? ch->guildId : current;
             const QString name = text.mid(1).section(QLatin1Char(' '), 0, 0);
             for (const AppCommand &cmd : this->store->commands.value(scope))
-                if (cmd.name.compare(name, Qt::CaseInsensitive) == 0) {
+                if (cmd.type == 1 && cmd.name.compare(name, Qt::CaseInsensitive) == 0) {
                     emit commandRequested(current, completer->resolve(text));
                     completer->clearPicked();
                     cancelCompose();

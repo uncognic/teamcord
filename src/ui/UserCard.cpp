@@ -10,6 +10,7 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenu>
 #include <QPointer>
 #include <QPushButton>
 #include <QScreen>
@@ -35,7 +36,7 @@ QString presenceText(Presence p)
 } // namespace
 
 UserCard::UserCard(const Store *store, Client *client, Snowflake userId, Snowflake guildId, QWidget *parent)
-    : QFrame(parent, Qt::Popup)
+    : QFrame(parent, Qt::Popup), cardStore(store), user(userId)
 {
     setAttribute(Qt::WA_DeleteOnClose);
     const auto &c = theme::colors();
@@ -175,6 +176,7 @@ UserCard::UserCard(const Store *store, Client *client, Snowflake userId, Snowfla
     });
     buttons->addWidget(copy);
     root->addLayout(buttons);
+    this->buttons = buttons;
 
     // the bio isn't in what the gateway sends, the profile has it
     QPointer<UserCard> self(this);
@@ -210,6 +212,32 @@ UserCard::UserCard(const Store *store, Client *client, Snowflake userId, Snowfla
         }
         self->adjustSize();
     });
+}
+
+void UserCard::addApps(Client *client, Snowflake channelId)
+{
+    // apps' user commands, used here on this person
+    const Channel *c = cardStore->channel(channelId);
+    if (!c)
+        return;
+    const Snowflake scope = c->guildId ? c->guildId : channelId;
+    if (!cardStore->commands.contains(scope))
+        client->fetchCommands(channelId);
+    QList<AppCommand> apps;
+    for (const AppCommand &cmd : cardStore->commands.value(scope))
+        if (cmd.type == 2)
+            apps << cmd;
+    if (apps.isEmpty())
+        return;
+    auto *button = new QPushButton(tr("Apps"), this);
+    auto *menu = new QMenu(button);
+    for (const AppCommand &cmd : std::as_const(apps))
+        menu->addAction(cmd.appName.isEmpty() ? cmd.name : QStringLiteral("%1 (%2)").arg(cmd.name, cmd.appName), this, [this, client, channelId, cmd] {
+            client->runAppCommand(channelId, cmd, user);
+            close();
+        });
+    button->setMenu(menu);
+    buttons->addWidget(button);
 }
 
 void UserCard::popup(const QPoint &globalPos)

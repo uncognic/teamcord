@@ -265,6 +265,7 @@ struct AppCommand {
     QString name;
     QString description;
     QString appName;
+    int type = 1; // 1 typed after a slash, 2 on a user's menu, 3 on a message's
     QJsonObject raw;
 };
 

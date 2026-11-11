@@ -840,6 +840,7 @@ void MainWindow::wirePane(Account *a, ChannelPane *pn)
     connect(pn, &ChannelPane::userCardWanted, this, [this, a, st, cl, pn](Snowflake userId, const QPoint &pos, bool leftOfPos) {
         const Channel *c = st->channel(pn->channelId());
         auto *card = new UserCard(st, cl, userId, c ? c->guildId : 0, this);
+        card->addApps(cl, pn->channelId());
         connect(card, &UserCard::mentionWanted, pn, &ChannelPane::insertMention);
         connect(card, &UserCard::messageWanted, this, [this, a](Snowflake id) { messageUser(a, id); });
         card->adjustSize();

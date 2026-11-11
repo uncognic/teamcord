@@ -103,7 +103,7 @@ void Completer::refresh()
         const QString q = sm.captured(1);
         for (const AppCommand &cmd : store->commands.value(scope)) {
             const int at = cmd.name.indexOf(q, 0, Qt::CaseInsensitive);
-            if (at < 0)
+            if (at < 0 || cmd.type != 1)
                 continue;
             Suggestion s;
             s.label = QLatin1Char('/') + cmd.name;

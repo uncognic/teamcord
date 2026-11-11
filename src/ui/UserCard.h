@@ -4,6 +4,7 @@
 
 #include <QFrame>
 
+class QHBoxLayout;
 class QLabel;
 
 namespace tc {
@@ -20,6 +21,8 @@ public:
 
     // with its top left near pos, kept on screen. deletes itself when closed
     void popup(const QPoint &globalPos);
+    // an Apps button with the user commands bots offer, for use in this channel
+    void addApps(Client *client, Snowflake channelId);
 
 signals:
     void messageWanted(Snowflake userId);
@@ -28,6 +31,9 @@ signals:
 private:
     QLabel *bio;
     QLabel *mutual;
+    QHBoxLayout *buttons = nullptr;
+    const Store *cardStore;
+    Snowflake user;
 };
 
 } // namespace tc

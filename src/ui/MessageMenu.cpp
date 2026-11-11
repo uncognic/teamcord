@@ -141,6 +141,20 @@ void show(Client *client, const Store *store, ChannelPane *pane, Snowflake messa
             QObject::connect(pick, &QuickSwitcher::chosen, client, [=](Snowflake to, bool) { client->forwardMessage(channelId, messageId, to); });
             pick->popup();
         });
+        // apps' message commands
+        const Snowflake scope = guildId ? guildId : channelId;
+        if (!store->commands.contains(scope))
+            client->fetchCommands(channelId);
+        QList<AppCommand> apps;
+        for (const AppCommand &cmd : store->commands.value(scope))
+            if (cmd.type == 3)
+                apps << cmd;
+        if (!apps.isEmpty()) {
+            QMenu *sub = menu.addMenu(tr("&Apps"));
+            for (const AppCommand &cmd : std::as_const(apps))
+                sub->addAction(cmd.appName.isEmpty() ? cmd.name : QStringLiteral("%1 (%2)").arg(cmd.name, cmd.appName),
+                               [=] { client->runAppCommand(channelId, cmd, messageId); });
+        }
 
         if (m.authorId == store->selfId || client->canManageMessages(channelId)) {
             menu.addSeparator();

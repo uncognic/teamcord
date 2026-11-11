@@ -1050,9 +1050,8 @@ void Client::fetchCommands(Snowflake channelId)
         QList<AppCommand> list;
         for (const QJsonValue &v : o.value(str("application_commands")).toArray()) {
             const QJsonObject c = v.toObject();
-            if (c.value(str("type")).toInt(1) != 1)
-                continue; // user and message commands live in menus, not after a slash
             AppCommand cmd;
+            cmd.type = c.value(str("type")).toInt(1);
             cmd.id = json::id(c.value(str("id")));
             cmd.applicationId = json::id(c.value(str("application_id")));
             cmd.name = c.value(str("name")).toString();
@@ -1079,7 +1078,7 @@ QString Client::runCommand(Snowflake channelId, const QString &text)
     const QList<AppCommand> known = store->commands.value(scope);
     const AppCommand *cmd = nullptr;
     for (const AppCommand &a : known)
-        if (a.name.compare(name, Qt::CaseInsensitive) == 0)
+        if (a.type == 1 && a.name.compare(name, Qt::CaseInsensitive) == 0)
             cmd = &a;
     if (!cmd)
         return tr("No command /%1 here.").arg(name);
@@ -1238,6 +1237,32 @@ void Client::submitModal(const QJsonObject &modal, Snowflake channelId, const QL
     rest.post(QStringLiteral("/interactions"), QJsonDocument(body).toJson(QJsonDocument::Compact), [this](const RestReply &r) {
         if (!r.ok())
             emit requestFailed(tr("The form didn't go through: %1").arg(r.error));
+    });
+}
+
+void Client::runAppCommand(Snowflake channelId, const AppCommand &cmd, Snowflake targetId)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c)
+        return;
+    // a user or message command: no options, only what it was used on
+    QJsonObject body { { str("type"), 2 },
+                       { str("application_id"), QString::number(cmd.applicationId) },
+                       { str("channel_id"), QString::number(channelId) },
+                       { str("session_id"), gateway.session() },
+                       { str("nonce"), QString::number(snowflakeNow(nonceSeq++)) },
+                       { str("data"), QJsonObject { { str("version"), cmd.raw.value(str("version")) },
+                                                    { str("id"), QString::number(cmd.id) },
+                                                    { str("name"), cmd.name },
+                                                    { str("type"), cmd.type },
+                                                    { str("target_id"), QString::number(targetId) },
+                                                    { str("application_command"), cmd.raw },
+                                                    { str("options"), QJsonArray() } } } };
+    if (c->guildId)
+        body.insert(str("guild_id"), QString::number(c->guildId));
+    rest.post(QStringLiteral("/interactions"), QJsonDocument(body).toJson(QJsonDocument::Compact), [this](const RestReply &r) {
+        if (!r.ok())
+            emit requestFailed(tr("The app didn't take that: %1").arg(r.error));
     });
 }
 

@@ -170,6 +170,8 @@ public:
     void fetchCommands(Snowflake channelId);
     // "/name sub option:value ...": sent to the bot. what's wrong with it, or empty when it went
     QString runCommand(Snowflake channelId, const QString &text);
+    // an app's command from a user's or message's menu, used on that user or message
+    void runAppCommand(Snowflake channelId, const AppCommand &cmd, Snowflake targetId);
     // a bot's form, filled in: each field's custom id and what was written
     void submitModal(const QJsonObject &modal, Snowflake channelId, const QList<std::pair<QString, QString>> &values);
     // a bot's button clicked, or a select menu's choice (values), on a message
