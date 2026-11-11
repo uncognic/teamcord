@@ -597,6 +597,21 @@ MessageDelegate::Layout MessageDelegate::layoutFor(int row, int width, bool with
         y += h;
     }
 
+    if (m.poll) {
+        // the question, a row per answer, a line saying how many voted and until when
+        y += 4;
+        const int rowH = fm.height() + 10;
+        const int w = qMin(EmbedMax, textW);
+        const int top = y;
+        y += 6 + fm.height() + 6;
+        for (int i = 0; i < m.poll->answers.size(); ++i) {
+            L.pollAnswers << QRect(textX + 8, y, w - 16, rowH);
+            y += rowH + 4;
+        }
+        y += QFontMetrics(theme::smallFont()).height() + 6;
+        L.poll = QRect(textX, top, w, y - top);
+    }
+
     for (const Attachment &a : m.attachments) {
         y += 3;
         if (isImage(a) || isVideo(a)) {
@@ -892,6 +907,15 @@ std::pair<int, double> MessageDelegate::audioAt(int row, int width, const QPoint
     return { -1, -1 };
 }
 
+int MessageDelegate::pollAnswerAt(int row, int width, const QPoint &pos) const
+{
+    const Layout L = layoutFor(row, width, false);
+    for (int i = 0; i < L.pollAnswers.size(); ++i)
+        if (L.pollAnswers.at(i).contains(pos))
+            return i;
+    return -1;
+}
+
 int MessageDelegate::imageAt(int row, int width, const QPoint &pos) const
 {
     const Message &m = model->at(row);
@@ -1148,6 +1172,60 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
     }
 
     const qreal dpr = p->device()->devicePixelRatio();
+    if (m.poll && L.poll.isValid()) {
+        const Poll &poll = *m.poll;
+        const QRect pr = L.poll.translated(o);
+        p->fillRect(pr, c.embedBg);
+        p->setPen(c.border);
+        p->drawRect(pr.adjusted(0, 0, -1, -1));
+        QFont bold = font;
+        bold.setBold(true);
+        p->setFont(bold);
+        p->setPen(c.textBright);
+        p->drawText(QRect(pr.left() + 8, pr.top() + 6, pr.width() - 16, fm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                    fm.elidedText(poll.question, Qt::ElideRight, pr.width() - 16));
+        const int total = poll.total();
+        const bool voted = std::any_of(poll.answers.cbegin(), poll.answers.cend(), [](const Poll::Answer &a) { return a.me; });
+        // results show once we've voted, or once it's over
+        const bool showCounts = voted || !poll.open();
+        for (int i = 0; i < L.pollAnswers.size() && i < poll.answers.size(); ++i) {
+            const Poll::Answer &a = poll.answers.at(i);
+            const QRect ar = L.pollAnswers.at(i).translated(o);
+            p->fillRect(ar, c.chatBg);
+            if (showCounts && total > 0) {
+                QColor fill = a.me ? c.link : c.textMuted;
+                fill.setAlpha(a.me ? 90 : 60);
+                p->fillRect(QRect(ar.left(), ar.top(), ar.width() * a.count / total, ar.height()), fill);
+            }
+            p->setPen(a.me ? c.link : c.border);
+            p->drawRect(ar.adjusted(0, 0, -1, -1));
+            const QString right = showCounts ? QStringLiteral("%1  %2%").arg(a.count).arg(total ? qRound(100.0 * a.count / total) : 0) : QString();
+            const int rightW = QFontMetrics(theme::smallFont()).horizontalAdvance(right) + 8;
+            p->setFont(font);
+            p->setPen(c.text);
+            const QString label = (a.me ? QStringLiteral("\u2713 ") : QString()) + (a.emoji.isEmpty() ? QString() : a.emoji + QLatin1Char(' ')) + a.text;
+            p->drawText(ar.adjusted(8, 0, -rightW, 0), Qt::AlignLeft | Qt::AlignVCenter, fm.elidedText(label, Qt::ElideRight, ar.width() - 16 - rightW));
+            p->setFont(theme::smallFont());
+            p->setPen(c.textDim);
+            p->drawText(ar.adjusted(0, 0, -8, 0), Qt::AlignRight | Qt::AlignVCenter, right);
+        }
+        QString footer = total == 1 ? tr("1 vote") : tr("%1 votes").arg(total);
+        if (!poll.open())
+            footer += tr(", final results");
+        else if (poll.expiry.isValid()) {
+            const qint64 secs = QDateTime::currentDateTimeUtc().secsTo(poll.expiry);
+            const auto left = [](qint64 n, const QString &one, const QString &many) { return n == 1 ? one : many.arg(n); };
+            footer += secs >= 86400 ? left(secs / 86400, tr(", 1 day left"), tr(", %1 days left"))
+                      : secs >= 3600 ? left(secs / 3600, tr(", 1 hour left"), tr(", %1 hours left"))
+                                     : left(qMax<qint64>(1, secs / 60), tr(", 1 minute left"), tr(", %1 minutes left"));
+        }
+        if (poll.open())
+            footer += poll.multi ? tr(". Click answers to pick any number") : tr(". Click an answer to vote");
+        p->setFont(theme::smallFont());
+        p->setPen(c.textMuted);
+        const int fh = QFontMetrics(theme::smallFont()).height();
+        p->drawText(QRect(pr.left() + 8, pr.bottom() - fh - 4, pr.width() - 16, fh), Qt::AlignLeft | Qt::AlignVCenter, footer);
+    }
     for (int i = 0; i < L.attachments.size(); ++i) {
         const Attachment &a = m.attachments.at(i);
         const QRect ar = L.attachments.at(i).translated(o);
@@ -1887,8 +1965,11 @@ void MessageView::mousePressEvent(QMouseEvent *e)
     pressedBlocked = 0;
     pressedImage = { 0, -1 };
     pressedAudio = { 0, -1 };
+    pressedPoll = { 0, -1 };
     if (const QModelIndex index = indexAt(e->position().toPoint()); left && index.isValid()) {
         const QRect r = visualRect(index);
+        if (const int answer = delegate->pollAnswerAt(index.row(), r.width(), e->position().toPoint() - r.topLeft()); answer >= 0)
+            pressedPoll = { model->at(index.row()).id, answer };
         if (const auto [clip, where] = delegate->audioAt(index.row(), r.width(), e->position().toPoint() - r.topLeft()); clip >= 0) {
             // sound plays on the press, like a button
             const Message &m = model->at(index.row());
@@ -1929,6 +2010,17 @@ void MessageView::mouseReleaseEvent(QMouseEvent *e)
     const auto reaction = std::exchange(pressedReaction, { 0, -1 });
     const bool left = e->button() == Qt::LeftButton;
     const auto image = std::exchange(pressedImage, { 0, -1 });
+    const auto pollPress = std::exchange(pressedPoll, { 0, -1 });
+    if (left && pollPress.second >= 0) {
+        const QModelIndex index = indexAt(e->position().toPoint());
+        if (index.isValid() && model->at(index.row()).id == pollPress.first) {
+            const QRect r = visualRect(index);
+            if (delegate->pollAnswerAt(index.row(), r.width(), e->position().toPoint() - r.topLeft()) == pollPress.second) {
+                emit pollAnswerClicked(pollPress.first, pollPress.second);
+                return;
+            }
+        }
+    }
     const auto imageNow = [&] {
         const QModelIndex index = indexAt(e->position().toPoint());
         if (!index.isValid())

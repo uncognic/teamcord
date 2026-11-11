@@ -79,6 +79,8 @@ public:
     int imageAt(int row, int width, const QPoint &pos) const;
     // a sound attachment under pos: its index, and how far along the waveform (-1 on the button)
     std::pair<int, double> audioAt(int row, int width, const QPoint &pos) const;
+    // a poll answer under pos, -1 if none
+    int pollAnswerAt(int row, int width, const QPoint &pos) const;
     // the name of the sticker under pos, or empty
     QString stickerAt(int row, int width, const QPoint &pos) const;
     // the hidden spoiler under pos in the message text, or -1
@@ -136,6 +138,8 @@ private:
         QRect headerRect;
         QRect bodyRect;
         QTextDocument *body = nullptr;
+        QRect poll;                 // the poll's box, its answers each a row in it
+        QList<QRect> pollAnswers;
         QList<QRect> attachments; // an image thumbnail or a file row each
         QList<QRect> stickers;
         QList<EmbedLayout> embeds;
@@ -198,6 +202,8 @@ signals:
     void messageMenuRequested(Snowflake messageId, const QPoint &globalPos);
     // a reaction was clicked, to add ours or take it back
     void reactionClicked(Snowflake messageId, int index);
+    // an answer of a poll clicked: vote for it (or take the vote back)
+    void pollAnswerClicked(Snowflake messageId, int answerIndex);
     // the line of a thread started from a message
     void threadClicked(Snowflake threadId, bool newTab);
     // the jump to present button, after looking at an older stretch
@@ -267,6 +273,7 @@ private:
     Snowflake pressedBlocked = 0;
     std::pair<Snowflake, int> pressedImage { 0, -1 };
     std::pair<Snowflake, int> pressedAudio { 0, -1 };
+    std::pair<Snowflake, int> pressedPoll { 0, -1 };
     SelEnd selAnchor;
     SelEnd selHead;
     SelEnd pressedAt; // where a drag would start

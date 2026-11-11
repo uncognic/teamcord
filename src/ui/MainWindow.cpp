@@ -450,6 +450,22 @@ void MainWindow::wireAccount(Account *a)
         if (pn->channelId() == channelId)
             pn->messageView()->olderLoaded();
     });
+    connect(pn->messageView(), &MessageView::pollAnswerClicked, this, [cl, pn, st](Snowflake messageId, int index) {
+        const Message *m = st->message(pn->channelId(), messageId);
+        if (!m || !m->poll || !m->poll->open() || index >= m->poll->answers.size())
+            return;
+        // one answer: that one, or none if it was already ours. several: that one in or out
+        const Poll::Answer &clicked = m->poll->answers.at(index);
+        QList<int> ids;
+        if (m->poll->multi) {
+            for (const Poll::Answer &a : m->poll->answers)
+                if (a.me != (a.id == clicked.id))
+                    ids << a.id;
+        } else if (!clicked.me) {
+            ids << clicked.id;
+        }
+        cl->votePoll(pn->channelId(), messageId, ids);
+    });
     connect(pn->messageView(), &MessageView::reactionClicked, this, [cl, pn](Snowflake messageId, int index) {
         cl->toggleReaction(pn->channelId(), messageId, index);
     });

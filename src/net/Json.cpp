@@ -344,6 +344,44 @@ Reaction reactionEmoji(const QJsonObject &e)
     return r;
 }
 
+Poll poll(const QJsonObject &o)
+{
+    Poll p;
+    p.question = o.value(QStringLiteral("question")).toObject().value(QStringLiteral("text")).toString();
+    p.expiry = QDateTime::fromString(o.value(QStringLiteral("expiry")).toString(), Qt::ISODateWithMs);
+    p.multi = o.value(QStringLiteral("allow_multiselect")).toBool();
+    for (const QJsonValue &v : o.value(QStringLiteral("answers")).toArray()) {
+        const QJsonObject a = v.toObject();
+        const QJsonObject media = a.value(QStringLiteral("poll_media")).toObject();
+        Poll::Answer ans;
+        ans.id = a.value(QStringLiteral("answer_id")).toInt();
+        ans.text = media.value(QStringLiteral("text")).toString();
+        const QJsonObject emoji = media.value(QStringLiteral("emoji")).toObject();
+        if (!emoji.isEmpty())
+            ans.emoji = emoji.value(QStringLiteral("id")).isNull() || emoji.value(QStringLiteral("id")).toString().isEmpty()
+                            ? emoji.value(QStringLiteral("name")).toString()
+                            : QStringLiteral(":%1:").arg(emoji.value(QStringLiteral("name")).toString());
+        p.answers << ans;
+    }
+    applyPollResults(p, o.value(QStringLiteral("results")).toObject());
+    return p;
+}
+
+void applyPollResults(Poll &p, const QJsonObject &results)
+{
+    if (results.isEmpty())
+        return;
+    p.finalized = results.value(QStringLiteral("is_finalized")).toBool();
+    for (const QJsonValue &v : results.value(QStringLiteral("answer_counts")).toArray()) {
+        const QJsonObject c = v.toObject();
+        for (Poll::Answer &a : p.answers)
+            if (a.id == c.value(QStringLiteral("id")).toInt()) {
+                a.count = c.value(QStringLiteral("count")).toInt();
+                a.me = c.value(QStringLiteral("me_voted")).toBool();
+            }
+    }
+}
+
 Message message(const QJsonObject &o, Snowflake selfId)
 {
     Message m;
@@ -381,6 +419,8 @@ Message message(const QJsonObject &o, Snowflake selfId)
         m.attachments << attachment(v.toObject());
     for (const QJsonValue &v : o.value(QStringLiteral("reactions")).toArray())
         m.reactions << reaction(v.toObject());
+    if (o.value(QStringLiteral("poll")).isObject())
+        m.poll = poll(o.value(QStringLiteral("poll")).toObject());
 
     for (const QJsonValue &v : o.value(QStringLiteral("sticker_items")).toArray()) {
         const QJsonObject so = v.toObject();
@@ -415,6 +455,9 @@ void applyMessageUpdate(Message &m, const QJsonObject &o, Snowflake selfId)
     }
     if (o.contains(QStringLiteral("thread")))
         readThread(m, o);
+    // a poll closing comes as an update with the final results
+    if (o.value(QStringLiteral("poll")).isObject())
+        m.poll = poll(o.value(QStringLiteral("poll")).toObject());
     if (o.contains(QStringLiteral("attachments"))) {
         m.attachments.clear();
         for (const QJsonValue &v : o.value(QStringLiteral("attachments")).toArray())

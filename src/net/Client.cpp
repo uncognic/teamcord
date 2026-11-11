@@ -935,6 +935,19 @@ QString Client::startStream()
     return key;
 }
 
+void Client::votePoll(Snowflake channelId, Snowflake messageId, const QList<int> &answerIds)
+{
+    // the whole of our vote, every time: an empty list takes it back. the gateway brings the counts
+    QList<json::Raw> ids;
+    for (int id : answerIds)
+        ids << json::Raw(QString::number(id));
+    rest.put(QStringLiteral("/channels/%1/polls/%2/answers/@me").arg(channelId).arg(messageId),
+             json::object({ { "answer_ids", json::array(ids) } }).text, [this](const RestReply &r) {
+                 if (!r.ok())
+                     emit requestFailed(tr("Couldn't vote: %1").arg(r.error));
+             });
+}
+
 void Client::stopWatching(const QString &key)
 {
     if (!watching.remove(key))
@@ -2334,6 +2347,21 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         handleMessageCreate(d);
     } else if (type == QLatin1String("MESSAGE_UPDATE")) {
         handleMessageUpdate(d);
+    } else if (type == QLatin1String("MESSAGE_POLL_VOTE_ADD") || type == QLatin1String("MESSAGE_POLL_VOTE_REMOVE")) {
+        const Snowflake channelId = json::id(d.value(str("channel_id")));
+        const Snowflake messageId = json::id(d.value(str("message_id")));
+        Message *m = store->messageMut(channelId, messageId);
+        if (m && m->poll) {
+            const bool add = type.endsWith(QLatin1String("ADD"));
+            const bool mine = json::id(d.value(str("user_id"))) == store->selfId;
+            for (Poll::Answer &a : m->poll->answers)
+                if (a.id == d.value(str("answer_id")).toInt()) {
+                    a.count = qMax(0, a.count + (add ? 1 : -1));
+                    if (mine)
+                        a.me = add;
+                }
+            emit messageChanged(channelId, messageId);
+        }
     } else if (type.startsWith(QLatin1String("MESSAGE_REACTION_"))) {
         handleReaction(type, d);
     } else if (type == QLatin1String("MESSAGE_DELETE")) {

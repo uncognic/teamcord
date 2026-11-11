@@ -103,7 +103,7 @@ void MessageLogDialog::add(const messagelog::Entry &e, bool atTop)
     item->setText(3, e.author);
     QString text = markdown::plainText(e.content, {});
     if (!e.attachments.isEmpty())
-        text += (text.isEmpty() ? QString() : QStringLiteral("  ")) + tr("[%n file(s)]", nullptr, int(e.attachments.size()));
+        text += (text.isEmpty() ? QString() : QStringLiteral("  ")) + (e.attachments.size() == 1 ? tr("[1 file]") : tr("[%1 files]").arg(e.attachments.size()));
     if (!e.deleted)
         text = tr("was: %1   now: %2").arg(markdown::plainText(e.before, {}), text);
     item->setText(4, text);
@@ -132,7 +132,7 @@ void MessageLogDialog::filter()
         item->setHidden(!match);
         shown += match;
     }
-    count->setText(q.isEmpty() ? tr("%n entries", nullptr, shown) : tr("%n of %1", nullptr, shown).arg(list->topLevelItemCount()));
+    count->setText(q.isEmpty() ? (shown == 1 ? tr("1 entry") : tr("%1 entries").arg(shown)) : tr("%n of %1", nullptr, shown).arg(list->topLevelItemCount()));
 }
 
 } // namespace tc

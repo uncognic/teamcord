@@ -137,6 +137,8 @@ public:
     // someone's go live in the call we're in: watch it (its key back, empty when we're in no
     // call), and stop
     QString watchStream(Snowflake ownerId);
+    // our vote in a poll, all of it (empty takes it back)
+    void votePoll(Snowflake channelId, Snowflake messageId, const QList<int> &answerIds);
     // stopping watching, or (our own key) ending our stream
     void stopWatching(const QString &key);
     // go live in the call we're in: its key, empty when we're in none. streamServerReady follows

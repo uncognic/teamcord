@@ -2,6 +2,8 @@
 
 #include <QColor>
 #include <QDateTime>
+
+#include <optional>
 #include <QList>
 #include <QString>
 #include <QtGlobal>
@@ -224,6 +226,30 @@ struct Sticker {
     int format = 1; // 1 png, 2 apng, 3 lottie, 4 gif
 };
 
+// a poll in a message: the question, the answers with their votes so far
+struct Poll {
+    struct Answer {
+        int id = 0;
+        QString text;
+        QString emoji; // unicode, or :name: for a custom one
+        int count = 0;
+        bool me = false; // we voted for it
+    };
+    QString question;
+    QList<Answer> answers;
+    QDateTime expiry;
+    bool multi = false;     // more than one answer allowed
+    bool finalized = false; // closed, the counts are final
+    int total() const
+    {
+        int n = 0;
+        for (const Answer &a : answers)
+            n += a.count;
+        return n;
+    }
+    bool open() const { return !finalized && (!expiry.isValid() || expiry > QDateTime::currentDateTimeUtc()); }
+};
+
 struct Message {
     Snowflake id = 0;
     Snowflake channelId = 0;
@@ -254,6 +280,7 @@ struct Message {
     Snowflake threadId = 0;
     QString threadName;
     int threadCount = 0; // messages in it, when discord said
+    std::optional<Poll> poll;
 };
 
 } // namespace tc
