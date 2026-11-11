@@ -132,6 +132,8 @@ public:
     // an incoming call we don't want: it stops ringing for us
     void declineCall(Snowflake channelId);
     void joinVoice(Snowflake channelId);
+    // why we can't join this voice channel (no permission, full), empty when we can
+    QString cantJoinVoice(Snowflake channelId) const;
     void leaveVoice();
     void setVoiceMuted(bool mute, bool deaf);
     Snowflake voiceChannel() const { return voiceChannelId; }

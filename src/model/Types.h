@@ -61,6 +61,7 @@ struct Channel {
     bool muted = false;
     bool hidden = false;     // no view permission
     int slowmode = 0;
+    int userLimit = 0; // voice: how many fit, 0 for any number
     QList<Snowflake> recipients; // dms
     QList<Snowflake> voiceUsers; // users sitting in a voice channel
     QList<Overwrite> overwrites;

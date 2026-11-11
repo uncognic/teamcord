@@ -91,6 +91,7 @@ private:
         class VoiceConnection *voice = nullptr; // the call this account is in
         QSet<Snowflake> callPeople;  // who else is in it, to hear them come and go
         bool connectedOnce = false;  // the joined sound went, the left one goes too
+        int joinAttempt = 0;         // so an old join's time limit leaves a newer one alone
     };
 
     Account *makeAccount(const QString &key);
@@ -113,6 +114,8 @@ private:
     void showIncomingCall(Account *a, Snowflake channelId, bool ringing);
     // the ring plays while any incoming call is showing
     void updateRinging();
+    // still not connected after a while: out again, with a message
+    void giveUpJoining(Account *a, Snowflake channelId);
     // who's in our call besides us, and a sound when that changes (if announce)
     QSet<Snowflake> callPeopleNow(const Account *a) const;
     void noteCallPeople(Account *a);

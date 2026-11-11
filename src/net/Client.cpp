@@ -26,6 +26,8 @@ constexpr quint64 PermAdministrator = 1ull << 3;
 constexpr quint64 PermViewChannel = 1ull << 10;
 constexpr quint64 PermManageMessages = 1ull << 13;
 constexpr quint64 PermManageThreads = 1ull << 34;
+constexpr quint64 PermConnect = 1ull << 20;
+constexpr quint64 PermMoveMembers = 1ull << 24;
 constexpr quint64 AllPermissions = ~0ull;
 
 // messages per history request, the most the api gives
@@ -999,6 +1001,23 @@ bool Client::canManageThreads(Snowflake channelId) const
         return false;
     const auto g = store->guilds.constFind(c->guildId);
     return g != store->guilds.constEnd() && (permissions(*g, *c) & PermManageThreads);
+}
+
+QString Client::cantJoinVoice(Snowflake channelId) const
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || !c->guildId)
+        return {}; // dm calls: anyone in the dm
+    const auto g = store->guilds.constFind(c->guildId);
+    if (g == store->guilds.constEnd())
+        return {};
+    const quint64 perms = permissions(*g, *c);
+    if (!(perms & PermConnect))
+        return tr("You don't have permission to join %1.").arg(c->name);
+    // full, unless we may move people (then discord lets us in anyway)
+    if (c->userLimit && c->voiceUsers.size() >= c->userLimit && !c->voiceUsers.contains(store->selfId) && !(perms & PermMoveMembers))
+        return tr("%1 is full (%2 of %2).").arg(c->name).arg(c->userLimit);
+    return {};
 }
 
 bool Client::canManageMessages(Snowflake channelId) const

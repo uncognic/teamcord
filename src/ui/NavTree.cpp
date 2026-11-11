@@ -807,6 +807,17 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
         p->drawPixmap(x, cy - 6, icons::pixmap(channelIcon(sub), 12, selected ? c.highlightText : muted ? c.textMuted : c.textDim));
         x += 16;
         badgeW = paintBadge(p, r, mentions, true);
+        // a voice channel with room for only so many: how full it is
+        if (kind == NavTree::VoiceChannel)
+            if (const Channel *vc = store->channel(id); vc && vc->userLimit > 0) {
+                const QString fill = QStringLiteral("%1/%2").arg(vc->voiceUsers.size()).arg(vc->userLimit);
+                QFont small = theme::smallFont();
+                p->setFont(small);
+                const int w = QFontMetrics(small).horizontalAdvance(fill) + 6;
+                p->setPen(selected ? c.highlightText : vc->voiceUsers.size() >= vc->userLimit ? c.dnd : c.textDim);
+                p->drawText(QRect(r.right() - badgeW - w, r.top(), w, r.height()), Qt::AlignRight | Qt::AlignVCenter, fill);
+                badgeW += w;
+            }
         p->setFont(isUnread || joined ? bold : font);
         p->setPen(textColor(col));
         p->drawText(QRect(x, r.top(), r.right() - x - badgeW, r.height()), Qt::AlignLeft | Qt::AlignVCenter,

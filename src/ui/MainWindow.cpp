@@ -641,6 +641,7 @@ void MainWindow::wireAccount(Account *a)
         a->client->setVoiceMuted(muteAct->isChecked(), deafenAct->isChecked());
         a->client->startCall(channelId);
         a->callPeople = callPeopleNow(a);
+        giveUpJoining(a, channelId);
         nav->setInVoice(indexOf(a), channelId);
         updateVoiceStatus();
 #else
@@ -730,6 +731,19 @@ void MainWindow::showIncomingCall(Account *a, Snowflake channelId, bool ringing)
     updateRinging();
 }
 
+void MainWindow::giveUpJoining(Account *a, Snowflake channelId)
+{
+    // discord says nothing when it won't have us (a permission we didn't know about, a region
+    // down): rather than "joining..." for ever
+    const int attempt = ++a->joinAttempt;
+    QTimer::singleShot(15000, this, [this, a, channelId, attempt] {
+        if (indexOf(a) < 0 || a->joinAttempt != attempt || a->client->voiceChannel() != channelId || a->voice)
+            return;
+        a->client->leaveVoice();
+        statusBar()->showMessage(tr("Couldn't join the call: Discord didn't answer."), 15000);
+    });
+}
+
 void MainWindow::updateRinging()
 {
     bool any = false;
@@ -793,9 +807,15 @@ void MainWindow::joinVoice(Account *a, Snowflake channelId)
     }
     if (a->client->voiceChannel() == channelId)
         return;
+    const QString cant = a->client->cantJoinVoice(channelId);
+    if (!cant.isEmpty()) {
+        statusBar()->showMessage(cant, 8000);
+        return;
+    }
     a->client->setVoiceMuted(muteAct->isChecked(), deafenAct->isChecked());
     a->client->joinVoice(channelId);
     a->callPeople = callPeopleNow(a);
+    giveUpJoining(a, channelId);
     nav->setInVoice(indexOf(a), channelId);
     updateVoiceStatus();
 #else
