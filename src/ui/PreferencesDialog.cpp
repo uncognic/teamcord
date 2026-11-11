@@ -10,6 +10,7 @@
 #include <QDialogButtonBox>
 #include <QFontComboBox>
 #include <QFormLayout>
+#include <QKeySequenceEdit>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -114,6 +115,19 @@ void PreferencesDialog::check(Page &page, QGroupBox *group, Prefs::Key key, cons
     static_cast<QFormLayout *>(group->layout())->addRow(box);
     read.insert(key, [box] { return QVariant(box->isChecked()); });
     write.insert(key, [box](const QVariant &v) { box->setChecked(v.toBool()); });
+    page.keys << key;
+}
+
+void PreferencesDialog::hotkey(Page &page, QGroupBox *group, Prefs::Key key, const QString &label, const QString &tip)
+{
+    auto *edit = new QKeySequenceEdit(QKeySequence(Prefs::instance().value(key).toString(), QKeySequence::PortableText), group);
+    edit->setMaximumSequenceLength(1);
+    edit->setClearButtonEnabled(true);
+    edit->setMinimumWidth(150);
+    edit->setToolTip(tip);
+    static_cast<QFormLayout *>(group->layout())->addRow(label, edit);
+    read.insert(key, [edit] { return QVariant(edit->keySequence().toString(QKeySequence::PortableText)); });
+    write.insert(key, [edit](const QVariant &v) { edit->setKeySequence(QKeySequence(v.toString(), QKeySequence::PortableText)); });
     page.keys << key;
 }
 
@@ -431,11 +445,16 @@ void PreferencesDialog::buildPages()
     voice.keys << Prefs::PushToTalkKey << Prefs::PushToTalkNative;
     spin(voice, activity, Prefs::PushToTalkRelease, tr("Keep talking after letting go for"), 0, 2000, tr(" ms"));
     note(activity, tr("Push to talk works while other programs are in front, on Windows. Changes apply right away."));
-    QGroupBox *noises = addGroup(voice, 0, tr("Sounds"));
+    QGroupBox *noises = addGroup(voice, 1, tr("Sounds"));
     check(voice, noises, Prefs::CallSounds, tr("Play sounds for joining, leaving and muting"),
           tr("Also when someone joins or leaves the call you're in"));
     check(voice, noises, Prefs::RingForCalls, tr("Ring for incoming calls"));
     spin(voice, noises, Prefs::SoundVolume, tr("Volume"), 0, 100, tr(" %"));
+    QGroupBox *keys = addGroup(voice, 1, tr("Shortcuts"));
+    const QString anywhere = tr("Works while other programs are in front, on Windows");
+    hotkey(voice, keys, Prefs::MuteHotkey, tr("Mute or unmute"), anywhere);
+    hotkey(voice, keys, Prefs::DeafenHotkey, tr("Deafen or undeafen"), anywhere);
+    note(keys, tr("Click a box and press the keys. Pick ones games don't use, like Ctrl+Shift+M."));
 #else
     QGroupBox *none = addGroup(voice, 0, tr("Voice"));
     note(none, tr("This build of Teamcord has no voice support. Build it with TEAMCORD_VOICE on to join calls."));

@@ -39,6 +39,8 @@ private:
     void line(Page &page, QGroupBox *group, Prefs::Key key, const QString &label, const QString &placeholder = {},
               const QString &tip = {});
     void fontFamily(Page &page, QGroupBox *group, Prefs::Key key, const QString &label);
+    // a key combination, as a QKeySequence's portable text
+    void hotkey(Page &page, QGroupBox *group, Prefs::Key key, const QString &label, const QString &tip = {});
     // a note under a group, for things that take effect later
     void note(QGroupBox *group, const QString &text);
 

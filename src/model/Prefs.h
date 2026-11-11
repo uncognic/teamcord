@@ -92,6 +92,8 @@ public:
         CallSounds,         // joining, leaving, people coming and going, muting: a little sound
         RingForCalls,       // incoming calls ring until answered
         SoundVolume,        // percent, for both
+        MuteHotkey,         // key sequences, portable text, empty for none. global on windows
+        DeafenHotkey,
 
         KeyCount
     };

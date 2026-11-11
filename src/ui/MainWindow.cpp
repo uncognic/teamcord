@@ -7,6 +7,7 @@
 #include "ui/Avatars.h"
 #include "ui/CallBar.h"
 #include "ui/ChannelPane.h"
+#include "ui/GlobalHotkeys.h"
 #include "ui/Icons.h"
 #include "ui/LoginDialog.h"
 #include "ui/MessageMenu.h"
@@ -1433,6 +1434,20 @@ void MainWindow::setupToolBar()
     }
 #endif
     paintButtons();
+#ifdef TEAMCORD_VOICE
+    // the same two from anywhere, a game in front included
+    auto *hotkeys = new GlobalHotkeys(this);
+    connect(hotkeys, &GlobalHotkeys::activated, this, [mute, deafen](int id) { (id == 1 ? mute : deafen)->trigger(); });
+    const auto setHotkeys = [hotkeys] {
+        hotkeys->set(1, QKeySequence(Prefs::instance().value(Prefs::MuteHotkey).toString(), QKeySequence::PortableText));
+        hotkeys->set(2, QKeySequence(Prefs::instance().value(Prefs::DeafenHotkey).toString(), QKeySequence::PortableText));
+    };
+    setHotkeys();
+    connect(&Prefs::instance(), &Prefs::changed, hotkeys, [setHotkeys](Prefs::Key k) {
+        if (k == Prefs::MuteHotkey || k == Prefs::DeafenHotkey)
+            setHotkeys();
+    });
+#endif
     hangupAct = tb->addAction(icons::get(QStringLiteral("hangup"), theme::colors().dnd), tr("Disconnect from voice"));
     hangupAct->setVisible(false);
     connect(hangupAct, &QAction::triggered, this, [this] {
