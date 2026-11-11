@@ -249,6 +249,15 @@ struct ScheduledEvent {
     bool interested = false; // we are
 };
 
+// a soundboard sound: discord's own (guild 0) or a server's
+struct SoundboardSound {
+    Snowflake id = 0;
+    Snowflake guildId = 0;
+    QString name;
+    QString emoji;
+    double volume = 1.0;
+};
+
 // a bot's slash command, as discord describes it (the whole object goes back when it's used)
 struct AppCommand {
     Snowflake id = 0;

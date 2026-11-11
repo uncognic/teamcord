@@ -629,6 +629,13 @@ void MainWindow::wireAccount(Account *a)
     });
 #endif
     connect(cl, &Client::messageCreated, this, [st](const Message &m) { chatlog::append(st, m); });
+#ifdef TEAMCORD_VOICE
+    connect(cl, &Client::soundboardPlayed, this, [this](Snowflake, Snowflake soundId, double volume) {
+        if (pref(Prefs::SoundboardSounds) && !deafenAct->isChecked())
+            sounds::playUrl(QStringLiteral("https://cdn.discordapp.com/soundboard-sounds/%1").arg(soundId),
+                            volume * prefInt(Prefs::SoundVolume) / 100.0 * 2);
+    });
+#endif
     connect(cl, &Client::voiceTakenOver, this,
             [this] { statusBar()->showMessage(tr("The call moved to your other device."), 15000); });
     connect(cl, &Client::voiceEnded, this, [this, a] {
@@ -1071,6 +1078,46 @@ void MainWindow::openStreamPreview(Account *a)
 #endif
 }
 
+void MainWindow::showSoundboard()
+{
+#ifdef TEAMCORD_VOICE
+    Account *a = inCall();
+    if (!a)
+        return;
+    const Channel *vc = a->store->channel(a->client->voiceChannel());
+    const Snowflake guildId = vc ? vc->guildId : 0;
+    a->client->fetchSoundboard(guildId);
+    QMenu menu(this);
+    const auto addSounds = [&](QMenu *into, const QList<SoundboardSound> &sounds) {
+        for (const SoundboardSound &s : sounds) {
+            QAction *act = into->addAction((s.emoji.isEmpty() ? QString() : s.emoji + QStringLiteral("  ")) + s.name);
+            connect(act, &QAction::triggered, this, [a, s] { a->client->playSoundboard(s); });
+        }
+    };
+    // this server's first, then everyone's
+    const QList<SoundboardSound> own = guildId ? a->store->soundboard.value(guildId) : QList<SoundboardSound>();
+    const QList<SoundboardSound> defaults = a->store->soundboard.value(0);
+    if (!own.isEmpty()) {
+        menu.addSection(a->store->guilds.value(guildId).name);
+        addSounds(&menu, own);
+    }
+    if (!defaults.isEmpty()) {
+        menu.addSection(tr("Default"));
+        addSounds(&menu, defaults);
+    }
+    // other servers' sounds, for those with Nitro
+    for (auto it = a->store->soundboard.cbegin(); it != a->store->soundboard.cend(); ++it)
+        if (it.key() && it.key() != guildId && !it->isEmpty())
+            addSounds(menu.addMenu(a->store->guilds.value(it.key()).name), *it);
+    if (menu.isEmpty()) {
+        statusBar()->showMessage(tr("Fetching the sounds, try again in a moment."), 4000);
+        return;
+    }
+    QWidget *button = toolBar ? toolBar->widgetForAction(soundboardAct) : nullptr;
+    menu.exec(button ? button->mapToGlobal(QPoint(0, button->height())) : QCursor::pos());
+#endif
+}
+
 void MainWindow::openCallVideo()
 {
 #ifdef TEAMCORD_VOICE
@@ -1355,6 +1402,7 @@ void MainWindow::updateVoiceStatus()
         shareAct->setIcon(a && a->sharing ? icons::get(QStringLiteral("screen"), theme::colors().dnd) : icons::get(QStringLiteral("screen")));
         shareAct->setToolTip(a && a->sharing ? tr("Stop sharing your screen") : tr("Share your screen"));
         cameraAct->setVisible(a != nullptr);
+        soundboardAct->setVisible(a != nullptr);
         cameraAct->setChecked(a && a->camera);
         cameraAct->setIcon(a && a->camera ? icons::get(QStringLiteral("camera"), theme::colors().online) : icons::get(QStringLiteral("camera")));
         cameraAct->setToolTip(a && a->camera ? tr("Turn your camera off") : tr("Turn your camera on"));
@@ -2029,6 +2077,9 @@ void MainWindow::setupToolBar()
             setHotkeys();
     });
 #endif
+    soundboardAct = tb->addAction(icons::get(QStringLiteral("soundboard")), tr("Soundboard"));
+    soundboardAct->setVisible(false);
+    connect(soundboardAct, &QAction::triggered, this, &MainWindow::showSoundboard);
     cameraAct = tb->addAction(icons::get(QStringLiteral("camera")), tr("Turn your camera on"));
     cameraAct->setCheckable(true);
     cameraAct->setVisible(false);

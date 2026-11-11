@@ -969,6 +969,57 @@ void Client::forwardMessage(Snowflake fromChannel, Snowflake messageId, Snowflak
               });
 }
 
+void Client::fetchSoundboard(Snowflake guildId)
+{
+    const quint64 mine = attempt;
+    const auto read = [](const QJsonObject &o) {
+        SoundboardSound s;
+        s.id = json::id(o.value(str("sound_id")));
+        s.guildId = json::id(o.value(str("guild_id")));
+        s.name = o.value(str("name")).toString();
+        s.emoji = o.value(str("emoji_name")).toString();
+        s.volume = o.value(str("volume")).toDouble(1.0);
+        return s;
+    };
+    if (!store->soundboard.contains(0)) {
+        store->soundboard.insert(0, {});
+        rest.get(QStringLiteral("/soundboard-default-sounds"), [this, mine, read](const RestReply &r) {
+            if (attempt != mine || !r.ok())
+                return;
+            QList<SoundboardSound> list;
+            for (const QJsonValue &v : r.json.array())
+                list << read(v.toObject());
+            store->soundboard.insert(0, list);
+            emit soundboardLoaded(0);
+        });
+    }
+    if (guildId && !store->soundboard.contains(guildId)) {
+        store->soundboard.insert(guildId, {});
+        rest.get(QStringLiteral("/guilds/%1/soundboard-sounds").arg(guildId), [this, mine, read, guildId](const RestReply &r) {
+            if (attempt != mine || !r.ok())
+                return;
+            QList<SoundboardSound> list;
+            for (const QJsonValue &v : r.json.object().value(str("items")).toArray())
+                list << read(v.toObject());
+            store->soundboard.insert(guildId, list);
+            emit soundboardLoaded(guildId);
+        });
+    }
+}
+
+void Client::playSoundboard(const SoundboardSound &sound)
+{
+    if (!voiceChannelId)
+        return;
+    QList<json::Field> body { { "sound_id", QString::number(sound.id) } };
+    if (sound.guildId && sound.guildId != voiceGuildId)
+        body << json::Field { "source_guild_id", QString::number(sound.guildId) };
+    rest.post(QStringLiteral("/channels/%1/send-soundboard-sound").arg(voiceChannelId), json::object(body).text, [this](const RestReply &r) {
+        if (!r.ok())
+            emit requestFailed(tr("Couldn't play that: %1").arg(r.error));
+    });
+}
+
 void Client::fetchCommands(Snowflake channelId)
 {
     const Channel *c = store->channel(channelId);
@@ -2732,6 +2783,12 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         handleMessageCreate(d);
     } else if (type == QLatin1String("MESSAGE_UPDATE")) {
         handleMessageUpdate(d);
+    } else if (type == QLatin1String("VOICE_CHANNEL_EFFECT_SEND")) {
+        // someone in our call played a sound: every client plays it itself
+        const Snowflake channel = json::id(d.value(str("channel_id")));
+        const Snowflake sound = json::id(d.value(str("sound_id")));
+        if (sound && channel == voiceChannelId)
+            emit soundboardPlayed(json::id(d.value(str("user_id"))), sound, d.value(str("sound_volume")).toDouble(1.0));
     } else if (type == QLatin1String("INTERACTION_FAILURE")) {
         emit requestFailed(tr("The bot didn't respond."));
     } else if (type == QLatin1String("MESSAGE_POLL_VOTE_ADD") || type == QLatin1String("MESSAGE_POLL_VOTE_REMOVE")) {

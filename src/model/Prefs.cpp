@@ -102,6 +102,7 @@ QVariant Prefs::defaultValue(Key k)
     case NoiseSuppression: return true;
     case CallSounds: return true;
     case RingForCalls: return true;
+    case SoundboardSounds: return true;
     case SoundVolume: return 50;
     case VoiceCamera: return QString();
     case AutoOpenVideo: return true;

@@ -24,6 +24,7 @@ void Store::clear()
     voiceStates.clear();
     events.clear();
     commands.clear();
+    soundboard.clear();
     relationships.clear();
     calls.clear();
     callMembers.clear();

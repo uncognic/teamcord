@@ -8,6 +8,8 @@
 #include <QFile>
 #include <QHash>
 #include <QMediaDevices>
+#include <QAudioOutput>
+#include <QMediaPlayer>
 #include <QSoundEffect>
 #include <QStandardPaths>
 #include <QUrl>
@@ -153,6 +155,28 @@ void notification(const QString &file)
         e->setSource(QUrl::fromLocalFile(file));
     }
     start(e, 1);
+}
+
+void playUrl(const QString &url, double volume)
+{
+    // a player each, gone when it's done: several can play over each other
+    auto *player = new QMediaPlayer(qApp);
+    auto *out = new QAudioOutput(player);
+    const QString want = Prefs::instance().value(Prefs::VoiceOutputDevice).toString();
+    QAudioDevice device = QMediaDevices::defaultAudioOutput();
+    for (const QAudioDevice &d : QMediaDevices::audioOutputs())
+        if (!want.isEmpty() && QString::fromUtf8(d.id()) == want)
+            device = d;
+    out->setDevice(device);
+    out->setVolume(float(std::clamp(volume, 0.0, 1.0)));
+    player->setAudioOutput(out);
+    QObject::connect(player, &QMediaPlayer::mediaStatusChanged, player, [player](QMediaPlayer::MediaStatus s) {
+        if (s == QMediaPlayer::EndOfMedia || s == QMediaPlayer::InvalidMedia)
+            player->deleteLater();
+    });
+    QObject::connect(player, &QMediaPlayer::errorOccurred, player, [player] { player->deleteLater(); });
+    player->setSource(QUrl(url));
+    player->play();
 }
 
 void startRinging()

@@ -36,6 +36,7 @@ const QHash<QString, QString> &shapes()
         { "thread", "<path d='M2.5 2v8.5h4M2.5 5.5h4'/><path d='M7.5 3.5h7M7.5 7.5h7M7.5 11.5h5'/>" },
         { "chat", "<path d='M2 2.5h12v8.5H7l-3 3v-3H2z'/>" },
         { "camera", "<path d='M1.5 4.5h9v7h-9z'/><path d='m10.5 7 4-2.5v7l-4-2.5'/>" },
+        { "soundboard", "<path d='M2.5 2.5h11v11h-11z'/><circle cx='5.5' cy='5.5' r='1'/><circle cx='10.5' cy='5.5' r='1'/><circle cx='5.5' cy='10.5' r='1'/><circle cx='10.5' cy='10.5' r='1'/>" },
         { "stage", "<circle cx='8' cy='8' r='1.5'/><path d='M5.2 5.2a4 4 0 0 0 0 5.6M10.8 5.2a4 4 0 0 1 0 5.6M3 3a7 7 0 0 0 0 10M13 3a7 7 0 0 1 0 10'/>" },
         { "screen", "<path d='M1.5 2.5h13v8.5h-13z'/><path d='M5.5 14h5M8 11v3'/>" },
         { "folder", "<path d='M1.5 3h5l1.5 1.5h6.5v8.5h-13z'/>" },

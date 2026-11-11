@@ -160,6 +160,10 @@ public:
     QString watchStream(Snowflake ownerId);
     // a copy of a message, marked forwarded, into another channel
     void forwardMessage(Snowflake fromChannel, Snowflake messageId, Snowflake toChannel);
+    // discord's own soundboard sounds and a server's (soundboardLoaded as each arrives)
+    void fetchSoundboard(Snowflake guildId);
+    // for everyone in our call to hear
+    void playSoundboard(const SoundboardSound &sound);
     // the slash commands usable in a channel (commandsLoaded when they're in the store)
     void fetchCommands(Snowflake channelId);
     // "/name sub option:value ...": sent to the bot. what's wrong with it, or empty when it went
@@ -230,6 +234,9 @@ signals:
     void customStatusChanged();
     // slash commands for a server (or dm channel) arrived
     void commandsLoaded(Snowflake scope);
+    void soundboardLoaded(Snowflake guildId);
+    // a soundboard sound played in our call, to play here
+    void soundboardPlayed(Snowflake userId, Snowflake soundId, double volume);
     // a server's scheduled events changed
     void eventsChanged(Snowflake guildId);
     // a stream we asked to watch: where to connect, or that it's over (discord's reason:

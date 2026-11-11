@@ -148,6 +148,8 @@ private:
     // someone's camera picture, into the call video window (opening it the first time, if wanted)
     void showCallVideo(Account *a, Snowflake userId, const QVideoFrame &frame);
     void openCallVideo();
+    // the sounds there are, in a menu under the button, for the call we're in
+    void showSoundboard();
     // our own stream as it goes out
     void openStreamPreview(Account *a);
     // who's in our call besides us, and a sound when that changes (if announce)
@@ -225,6 +227,7 @@ private:
     QAction *hangupAct = nullptr;
     QAction *shareAct = nullptr;
     QAction *cameraAct = nullptr;
+    QAction *soundboardAct = nullptr;
     QPointer<class CallVideoWindow> callVideo;
     QByteArray paneSplit; // the chat and member list widths, the same for every account's pane
 };

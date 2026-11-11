@@ -98,6 +98,7 @@ public:
         NoiseSuppression,   // the microphone through rnnoise: keyboards, fans and the like taken out
         CallSounds,         // joining, leaving, people coming and going, muting: a little sound
         RingForCalls,       // incoming calls ring until answered
+        SoundboardSounds,   // play the soundboard sounds people play in the call
         SoundVolume,        // percent, for both
         VoiceCamera,        // a camera's id, empty for the system's default
         AutoOpenVideo,      // the call video window opens when someone turns their camera on

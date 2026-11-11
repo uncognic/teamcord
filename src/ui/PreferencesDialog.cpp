@@ -483,6 +483,7 @@ void PreferencesDialog::buildPages()
     check(voice, noises, Prefs::CallSounds, tr("Play sounds for joining, leaving and muting"),
           tr("Also when someone joins or leaves the call you're in"));
     check(voice, noises, Prefs::RingForCalls, tr("Ring for incoming calls"));
+    check(voice, noises, Prefs::SoundboardSounds, tr("Play soundboard sounds"), tr("The ones people in the call play"));
     spin(voice, noises, Prefs::SoundVolume, tr("Volume"), 0, 100, tr(" %"));
     QGroupBox *keys = addGroup(voice, 1, tr("Shortcuts"));
     const QString anywhere = tr("Works while other programs are in front, on Windows");
