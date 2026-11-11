@@ -80,7 +80,26 @@ public:
     };
     void searchMessages(Snowflake channelId, const QString &query, int offset, std::function<void(const SearchResult &)> done);
     // someone's bio from their profile (the server one if they set one there), empty if none
-    void fetchProfile(Snowflake userId, Snowflake guildId, std::function<void(const QString &bio)> done);
+    // what a profile adds to what the gateway sends: about me, pronouns, what we have in common
+    struct Profile {
+        QString bio;
+        QString pronouns;
+        QList<Snowflake> mutualGuilds;
+        QList<Snowflake> mutualFriends;
+    };
+    void fetchProfile(Snowflake userId, Snowflake guildId, std::function<void(const Profile &)> done);
+    // ours: display name (empty for none), pronouns, about me, and a new picture if given (png)
+    void updateProfile(const QString &globalName, const QString &pronouns, const QString &bio, const QByteArray &avatarPng,
+                       std::function<void(const QString &error)> done);
+    // the custom status under our name: text, an emoji, when it clears itself (ms since the epoch, 0 never)
+    struct CustomStatus {
+        QString text;
+        QString emoji;
+        qint64 expiresMs = 0;
+        bool isEmpty() const { return text.isEmpty() && emoji.isEmpty(); }
+    };
+    CustomStatus customStatus() const { return myCustom; }
+    void setCustomStatus(const CustomStatus &custom);
     // the dm with someone, made if there isn't one yet. done gets its id, 0 if it failed
     void openDm(Snowflake userId, std::function<void(Snowflake)> done);
     // messages that mentioned us lately, anywhere
@@ -193,6 +212,8 @@ signals:
     void voiceEnded();
     // ended because we joined a call on another device
     void voiceTakenOver();
+    // ours, set here or on another device
+    void customStatusChanged();
     // a stream we asked to watch: where to connect, or that it's over (discord's reason:
     // stream_ended, stream_full, unauthorized, user_requested...)
     void streamServerReady(const tc::VoiceServer &server);
@@ -238,6 +259,11 @@ private:
     void handleOwnVoiceState(const QJsonObject &d);
     static VoiceState readVoiceState(const QJsonObject &vs);
     void voiceMaybeReady();
+    CustomStatus myCustom;
+    QTimer customExpiry;
+    QByteArray statusSettings() const;
+    void writeStatusSettings();
+    void applyCustomStatus();
     QHash<QString, VoiceServer> watching; // streams, by key: what's known of their server so far
     void streamMaybeReady(const QString &key);
     void handleCall(const QString &type, const QJsonObject &d);

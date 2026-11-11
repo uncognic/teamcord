@@ -27,6 +27,7 @@ signals:
 
 private:
     QLabel *bio;
+    QLabel *mutual;
 };
 
 } // namespace tc

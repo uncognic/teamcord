@@ -49,5 +49,7 @@ private:
 
 // one length-delimited field (a string, bytes or a nested message), for building small messages
 QByteArray lengthDelimited(int field, QByteArrayView payload);
+// a fixed64 field
+QByteArray fixed64(int field, quint64 value);
 
 } // namespace tc::pb

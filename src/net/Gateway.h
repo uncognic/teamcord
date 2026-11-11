@@ -34,6 +34,12 @@ public:
 
     // this session's status. afk with since (msecs) when it went idle on its own
     void updatePresence(const QString &status, bool afk = false, qint64 since = 0);
+    // our custom status, sent with the next presence update
+    void setCustomStatus(const QString &text, const QString &emoji)
+    {
+        customText = text;
+        customEmoji = emoji;
+    }
     // answers come back as GUILD_MEMBERS_CHUNK dispatches
     void requestMembers(Snowflake guildId, const QList<Snowflake> &userIds);
     // join a voice channel (or a dm call, guild 0), change mute and deafen, or leave with channel 0.
@@ -82,6 +88,8 @@ private:
     QTimer reconnectTimer;
     QElapsedTimer heartbeatClock;
     QString token;
+    QString customText;
+    QString customEmoji;
     QString sessionId;
     QString resumeUrl;
     qint64 seq = -1;

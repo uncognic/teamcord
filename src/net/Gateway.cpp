@@ -63,11 +63,20 @@ QString fatalReason(int code)
     }
 }
 
-json::Raw presence(const QString &status, bool afk = false, qint64 since = 0)
+json::Raw presence(const QString &status, bool afk = false, qint64 since = 0, const QString &customText = {},
+                   const QString &customEmoji = {})
 {
+    QList<json::Raw> activities;
+    // a custom status is an activity of type 4, what others see under our name
+    if (!customText.isEmpty() || !customEmoji.isEmpty()) {
+        QList<json::Field> a { { "name", "Custom Status" }, { "type", 4 }, { "state", customText } };
+        if (!customEmoji.isEmpty())
+            a << json::Field { "emoji", json::object({ { "name", customEmoji } }) };
+        activities << json::object(a);
+    }
     return json::object({ { "status", status },
                           { "since", since },
-                          { "activities", json::array({}) },
+                          { "activities", json::array(activities) },
                           { "afk", afk } });
 }
 
@@ -339,7 +348,7 @@ void Gateway::resume()
 
 void Gateway::updatePresence(const QString &status, bool afk, qint64 since)
 {
-    sendOp(PresenceUpdate, presence(status, afk, since).text);
+    sendOp(PresenceUpdate, presence(status, afk, since, customText, customEmoji).text);
 }
 
 void Gateway::subscribeChannel(Snowflake guildId, Snowflake channelId, const QList<std::pair<int, int>> &ranges)

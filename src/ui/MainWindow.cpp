@@ -8,6 +8,7 @@
 #include "ui/CallBar.h"
 #include "ui/ChannelPane.h"
 #include "ui/GlobalHotkeys.h"
+#include "ui/ProfileDialogs.h"
 #include "ui/Icons.h"
 #include "ui/LoginDialog.h"
 #include "ui/MessageMenu.h"
@@ -1632,6 +1633,15 @@ void MainWindow::setupMenus()
     loginAct = file->addAction(icons::get(QStringLiteral("accounts")), tr("&Add Account..."), this, &MainWindow::addAccount);
     logoutAct = file->addAction(tr("Log &Out"), this, [this] { logout(current); });
     logoutAct->setEnabled(false);
+    file->addSeparator();
+    file->addAction(tr("Set Custom &Status..."), this, [this] {
+        if (current && current->store->selfId)
+            profiledialogs::customStatus(current->client, this);
+    });
+    file->addAction(tr("Edit &Profile..."), this, [this] {
+        if (current && current->store->selfId)
+            profiledialogs::editProfile(current->client, current->store, this);
+    });
     file->addSeparator();
     // through close(), so the layout gets saved the same way as with the window button
     // explicit: the platform's standard keys for these are empty on windows

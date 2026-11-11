@@ -160,6 +160,8 @@ Client::Client(Store *store, Http *http, QObject *parent)
 {
     connect(&gateway, &Gateway::dispatch, this, &Client::onDispatch);
     connect(&gateway, &Gateway::stateChanged, this, &Client::stateChanged);
+    customExpiry.setSingleShot(true);
+    connect(&customExpiry, &QTimer::timeout, this, [this] { setCustomStatus({}); });
     connect(&gateway, &Gateway::latency, this, &Client::latencyChanged);
     connect(&gateway, &Gateway::fatal, this, [this](int, const QString &reason) { emit loginFailed(reason); });
     typingTimer.setInterval(1000);
@@ -1863,9 +1865,9 @@ void Client::runSearch(const QString &path, std::function<void(const SearchResul
     });
 }
 
-void Client::fetchProfile(Snowflake userId, Snowflake guildId, std::function<void(const QString &)> done)
+void Client::fetchProfile(Snowflake userId, Snowflake guildId, std::function<void(const Profile &)> done)
 {
-    QString path = QStringLiteral("/users/%1/profile?with_mutual_guilds=false&with_mutual_friends=false").arg(userId);
+    QString path = QStringLiteral("/users/%1/profile?with_mutual_guilds=true&with_mutual_friends=true").arg(userId);
     if (guildId)
         path += QStringLiteral("&guild_id=%1").arg(guildId);
     const quint64 mine = attempt;
@@ -1878,7 +1880,43 @@ void Client::fetchProfile(Snowflake userId, Snowflake guildId, std::function<voi
             bio = o.value(str("user_profile")).toObject().value(str("bio")).toString();
         if (bio.isEmpty())
             bio = o.value(str("user")).toObject().value(str("bio")).toString();
-        done(bio.trimmed());
+        Profile p;
+        p.bio = bio.trimmed();
+        p.pronouns = o.value(str("guild_member_profile")).toObject().value(str("pronouns")).toString();
+        if (p.pronouns.isEmpty())
+            p.pronouns = o.value(str("user_profile")).toObject().value(str("pronouns")).toString();
+        for (const QJsonValue &v : o.value(str("mutual_guilds")).toArray())
+            p.mutualGuilds << json::id(v.toObject().value(str("id")));
+        for (const QJsonValue &v : o.value(str("mutual_friends")).toArray()) {
+            storeUser(v.toObject());
+            p.mutualFriends << json::id(v.toObject().value(str("id")));
+        }
+        done(p);
+    });
+}
+
+void Client::updateProfile(const QString &globalName, const QString &pronouns, const QString &bio, const QByteArray &avatarPng,
+                           std::function<void(const QString &error)> done)
+{
+    // the name and picture are the account's, the rest is its profile
+    QList<json::Field> account { { "global_name", globalName.trimmed().isEmpty() ? json::Raw(nullptr) : json::Raw(globalName.trimmed()) } };
+    if (!avatarPng.isEmpty())
+        account << json::Field { "avatar", QStringLiteral("data:image/png;base64,") + QString::fromLatin1(avatarPng.toBase64()) };
+    const quint64 mine = attempt;
+    rest.patch(QStringLiteral("/users/@me"), json::object(account).text, [this, mine, pronouns, bio, done](const RestReply &r) {
+        if (attempt != mine)
+            return;
+        if (!r.ok()) {
+            done(r.error);
+            return;
+        }
+        storeUser(r.json.object());
+        emit presenceChanged(store->selfId);
+        rest.patch(QStringLiteral("/users/@me/profile"), json::object({ { "pronouns", pronouns }, { "bio", bio } }).text,
+                   [this, mine, done](const RestReply &r2) {
+                       if (attempt == mine)
+                           done(r2.ok() ? QString() : r2.error);
+                   });
     });
 }
 
@@ -1951,9 +1989,57 @@ void Client::setStatus(const QString &status)
     sendPresence();
     emit statusChanged(status);
 
-    // every session and device follows the settings: StatusSettings { status: StringValue { value } }
-    const QByteArray proto = pb::lengthDelimited(
-        SettingsStatus, pb::lengthDelimited(1, pb::lengthDelimited(1, status.toUtf8())));
+    writeStatusSettings();
+}
+
+QByteArray Client::statusSettings() const
+{
+    // StatusSettings { 1 status: StringValue, 2 custom_status: CustomStatus }, both every time so
+    // changing one keeps the other
+    QByteArray inner = pb::lengthDelimited(1, pb::lengthDelimited(1, myStatus.toUtf8()));
+    if (!myCustom.isEmpty()) {
+        // CustomStatus { 1 text, 3 emoji_name, 4 expires_at_ms (fixed64) }
+        QByteArray cs;
+        if (!myCustom.text.isEmpty())
+            cs += pb::lengthDelimited(1, myCustom.text.toUtf8());
+        if (!myCustom.emoji.isEmpty())
+            cs += pb::lengthDelimited(3, myCustom.emoji.toUtf8());
+        if (myCustom.expiresMs > 0)
+            cs += pb::fixed64(4, quint64(myCustom.expiresMs));
+        inner += pb::lengthDelimited(2, cs);
+    }
+    return pb::lengthDelimited(SettingsStatus, inner);
+}
+
+void Client::setCustomStatus(const CustomStatus &custom)
+{
+    myCustom = custom;
+    applyCustomStatus();
+    sendPresence();
+    writeStatusSettings();
+}
+
+void Client::applyCustomStatus()
+{
+    // a timed one clears itself
+    if (myCustom.expiresMs > 0) {
+        const qint64 left = myCustom.expiresMs - QDateTime::currentMSecsSinceEpoch();
+        if (left <= 0)
+            myCustom = {};
+        else
+            customExpiry.start(int(qMin<qint64>(left, std::numeric_limits<int>::max())));
+    } else {
+        customExpiry.stop();
+    }
+    gateway.setCustomStatus(myCustom.text, myCustom.emoji);
+    if (store->selfId)
+        store->users[store->selfId].activity = myCustom.emoji.isEmpty() ? myCustom.text : (myCustom.emoji + QLatin1Char(' ') + myCustom.text).trimmed();
+    emit customStatusChanged();
+}
+
+void Client::writeStatusSettings()
+{
+    const QByteArray proto = statusSettings();
     const quint64 mine = attempt;
     rest.patch(QStringLiteral("/users/@me/settings-proto/%1").arg(SettingsTypePreloaded),
                json::object({ { "settings", QString::fromLatin1(proto.toBase64()) } }).text, [this, mine](const RestReply &r) {
@@ -2557,14 +2643,16 @@ void Client::applySettingsProto(const QString &base64, bool partial)
     const QByteArray data = QByteArray::fromBase64(base64.toLatin1());
     std::optional<QList<GuildFolder>> folders;
     std::optional<QString> status;
+    std::optional<CustomStatus> customRead;
     pb::Reader r(data);
     while (r.next()) {
         if (r.field() == SettingsGuildFolders) {
             folders = parseFolders(r.bytes());
         } else if (r.field() == SettingsStatus) {
-            // StatusSettings: 1 status (a StringValue), 4 when a timed status runs out
+            // StatusSettings: 1 status (a StringValue), 2 the custom status, 4 when a timed status runs out
             QString s;
             quint64 expires = 0;
+            CustomStatus custom;
             pb::Reader st(r.bytes());
             while (st.next()) {
                 if (st.field() == 1) {
@@ -2572,10 +2660,21 @@ void Client::applySettingsProto(const QString &base64, bool partial)
                     while (value.next())
                         if (value.field() == 1)
                             s = value.string();
+                } else if (st.field() == 2) {
+                    pb::Reader cs(st.bytes());
+                    while (cs.next()) {
+                        if (cs.field() == 1)
+                            custom.text = cs.string();
+                        else if (cs.field() == 3)
+                            custom.emoji = cs.string();
+                        else if (cs.field() == 4)
+                            custom.expiresMs = qint64(cs.fixed64());
+                    }
                 } else if (st.field() == 4) {
                     expires = st.fixed64();
                 }
             }
+            customRead = custom;
             if (expires && quint64(QDateTime::currentMSecsSinceEpoch()) > expires)
                 s.clear();
             status = s.isEmpty() ? QStringLiteral("online") : s;
@@ -2583,6 +2682,10 @@ void Client::applySettingsProto(const QString &base64, bool partial)
     }
     if (r.failed())
         return; // can't trust any of it, keep what we have
+    if (customRead) {
+        myCustom = *customRead;
+        applyCustomStatus();
+    }
 
     // a full copy without a status means the default
     if (status || !partial) {

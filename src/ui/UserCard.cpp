@@ -108,6 +108,13 @@ UserCard::UserCard(const Store *store, Client *client, Snowflake userId, Snowfla
     bio->setTextInteractionFlags(Qt::TextSelectableByMouse);
     bio->hide();
     root->addWidget(bio);
+    // what we have in common, once the profile says
+    mutual = new QLabel(this);
+    mutual->setWordWrap(true);
+    mutual->setFont(theme::smallFont());
+    mutual->setStyleSheet(QStringLiteral("color: %1;").arg(c.textDim.name()));
+    mutual->hide();
+    root->addWidget(mutual);
 
     auto *since = new QLabel(tr("On Discord since %1").arg(json::snowflakeTime(userId).toLocalTime().date().toString(QStringLiteral("d MMMM yyyy"))), this);
     since->setFont(theme::smallFont());
@@ -171,11 +178,36 @@ UserCard::UserCard(const Store *store, Client *client, Snowflake userId, Snowfla
 
     // the bio isn't in what the gateway sends, the profile has it
     QPointer<UserCard> self(this);
-    client->fetchProfile(userId, guildId, [self](const QString &about) {
-        if (!self || about.isEmpty())
+    client->fetchProfile(userId, guildId, [self, store, userId, nameLabel = name](const Client::Profile &p) {
+        if (!self)
             return;
-        self->bio->setText(about);
-        self->bio->show();
+        if (!p.pronouns.isEmpty() && nameLabel)
+            nameLabel->setText(nameLabel->text() + QStringLiteral(" <span style=\"font-size:8pt;font-weight:normal\">%1</span>").arg(p.pronouns.toHtmlEscaped()));
+        if (!p.bio.isEmpty()) {
+            self->bio->setText(p.bio);
+            self->bio->show();
+        }
+        QStringList lines;
+        if (userId != store->selfId) {
+            QStringList servers, friends;
+            for (Snowflake g : p.mutualGuilds)
+                if (store->guilds.contains(g))
+                    servers << store->guilds.value(g).name.toHtmlEscaped();
+            for (Snowflake f : p.mutualFriends)
+                friends << store->nameIn(0, f).toHtmlEscaped();
+            const auto list = [](const QStringList &names) {
+                return names.size() > 6 ? names.mid(0, 6).join(QStringLiteral(", ")) + QStringLiteral(" +%1").arg(names.size() - 6)
+                                        : names.join(QStringLiteral(", "));
+            };
+            if (!servers.isEmpty())
+                lines << tr("<b>Mutual servers (%1):</b> %2").arg(servers.size()).arg(list(servers));
+            if (!friends.isEmpty())
+                lines << tr("<b>Mutual friends (%1):</b> %2").arg(friends.size()).arg(list(friends));
+        }
+        if (!lines.isEmpty()) {
+            self->mutual->setText(lines.join(QStringLiteral("<br>")));
+            self->mutual->show();
+        }
         self->adjustSize();
     });
 }

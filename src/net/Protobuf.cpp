@@ -110,4 +110,19 @@ QByteArray lengthDelimited(int field, QByteArrayView payload)
     return out;
 }
 
+QByteArray fixed64(int field, quint64 value)
+{
+    QByteArray out;
+    // the key: field number and wire type 1, as a varint
+    quint64 key = (quint64(field) << 3) | 1;
+    while (key >= 0x80) {
+        out += char((key & 0x7f) | 0x80);
+        key >>= 7;
+    }
+    out += char(key);
+    for (int i = 0; i < 8; ++i)
+        out += char((value >> (8 * i)) & 0xff);
+    return out;
+}
+
 } // namespace tc::pb
