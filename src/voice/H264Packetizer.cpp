@@ -30,8 +30,6 @@ QList<QByteArray> packetizeH264(const QByteArray &annexB, int maxPayload)
 {
     QList<QByteArray> out;
     for (const QByteArray &unit : nalUnits(annexB)) {
-        if ((unit.at(0) & 0x1f) == 9)
-            continue; // access unit delimiter
         if (unit.size() <= maxPayload) {
             out << unit;
             continue;
@@ -46,6 +44,18 @@ QList<QByteArray> packetizeH264(const QByteArray &annexB, int maxPayload)
             out << fu + unit.mid(pos, piece);
         }
     }
+    return out;
+}
+
+QByteArray h264WithoutDelimiters(const QByteArray &annexB)
+{
+    QByteArray out;
+    out.reserve(annexB.size());
+    for (const QByteArray &unit : nalUnits(annexB))
+        if ((unit.at(0) & 0x1f) != 9) {
+            out += QByteArray("\x00\x00\x00\x01", 4);
+            out += unit;
+        }
     return out;
 }
 

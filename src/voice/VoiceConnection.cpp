@@ -966,7 +966,8 @@ void VoiceConnection::sendVideoFrame(const QByteArray &annexB, bool, quint32 tim
         emit keyframeWanted();
         return;
     }
-    const QByteArray frame = dave->encrypt(videoSsrc, annexB, true);
+    // the delimiters come out first: taken out after sealing, the frame wouldn't decrypt
+    const QByteArray frame = dave->encrypt(videoSsrc, h264WithoutDelimiters(annexB), true);
     if (frame.isEmpty()) {
         ++stats.unencryptable;
         needKeyframe = true;
