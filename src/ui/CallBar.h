@@ -29,6 +29,8 @@ public:
 signals:
     void joinWanted(Snowflake channelId);
     void leaveWanted();
+    // someone in the call who's live was clicked
+    void streamWanted(Snowflake userId);
     void userCardWanted(Snowflake userId, const QPoint &globalPos, bool leftOfPos);
 
 protected:

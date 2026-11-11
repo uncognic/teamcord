@@ -106,6 +106,14 @@ NavTree::NavTree(const Store *store, QWidget *parent)
     connect(this, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item) {
         if (item->data(0, KindRole).toInt() == VoiceChannel)
             emit voiceRequested(accountOf(item), item->data(0, IdRole).toULongLong());
+        // someone live: watch them
+        if (item->data(0, KindRole).toInt() == VoiceUser) {
+            const int account = accountOf(item);
+            const Store *st = account >= 0 && account < stores.size() ? stores.at(account) : nullptr;
+            const Snowflake user = item->data(0, IdRole).toULongLong();
+            if (st && user != st->selfId && st->voiceStates.value(user).streaming)
+                emit streamRequested(account, user);
+        }
     });
 }
 

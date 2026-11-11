@@ -68,6 +68,8 @@ signals:
     void friendsActivated(int account);
     // join this voice channel, or leave (channel 0)
     void voiceRequested(int account, Snowflake channelId);
+    // a double click on someone who's live
+    void streamRequested(int account, Snowflake userId);
 
 protected:
     void drawRow(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;

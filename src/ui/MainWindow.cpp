@@ -196,6 +196,10 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
         if (Account *a = accountAt(account))
             joinVoice(a, channelId);
     });
+    connect(nav, &NavTree::streamRequested, this, [this](int account, Snowflake userId) {
+        if (Account *a = accountAt(account))
+            watchStream(a, userId);
+    });
     connect(nav, &NavTree::leaveThreadRequested, this, [this](int account, Snowflake id) {
         if (Account *a = accountAt(account))
             a->client->setThreadJoined(id, false);
@@ -646,6 +650,7 @@ void MainWindow::wireAccount(Account *a)
 #endif
     });
     connect(pn->callStrip(), &CallBar::leaveWanted, this, [this, a] { joinVoice(a, 0); });
+    connect(pn->callStrip(), &CallBar::streamWanted, this, [this, a](Snowflake userId) { watchStream(a, userId); });
     connect(pn, &ChannelPane::callWanted, this, [this, a](Snowflake channelId) {
 #ifdef TEAMCORD_VOICE
         for (const auto &other : accounts)

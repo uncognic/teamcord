@@ -167,6 +167,19 @@ void CallBar::paintEvent(QPaintEvent *e)
             p.drawRect(b.adjusted(-1, -1, 1, 1));
             p.drawPixmap(b, icons::pixmap(badge, 12, forced ? c.dnd : c.textBright));
         }
+        // going live: a tag across the top, click to watch
+        if (!person.ringing && vs.streaming) {
+            QFont tag = font();
+            tag.setBold(true);
+            tag.setPixelSize(8);
+            p.setFont(tag);
+            const QRect t(r.left(), r.top() - 1, r.width(), 10);
+            p.setPen(Qt::NoPen);
+            p.setBrush(c.dnd);
+            p.drawRect(t);
+            p.setPen(Qt::white);
+            p.drawText(t, Qt::AlignCenter, QStringLiteral("LIVE"));
+        }
     }
 }
 
@@ -192,6 +205,8 @@ bool CallBar::event(QEvent *e)
         QString text = store->nameIn(0, person.id);
         if (person.ringing)
             text = tr("%1 (ringing)").arg(text);
+        else if (store->voiceStates.value(person.id).streaming && person.id != store->selfId)
+            text = tr("%1 is live, click to watch").arg(text);
         else if (speaking.contains(person.id))
             text = tr("%1 (talking)").arg(text);
         QToolTip::showText(help->globalPos(), text, this);
@@ -203,6 +218,11 @@ bool CallBar::event(QEvent *e)
 void CallBar::mousePressEvent(QMouseEvent *e)
 {
     const int i = personAt(e->position().toPoint());
+    if (i >= 0 && e->button() == Qt::LeftButton && !people.at(i).ringing && people.at(i).id != store->selfId
+        && store->voiceStates.value(people.at(i).id).streaming) {
+        emit streamWanted(people.at(i).id);
+        return;
+    }
     if (i >= 0 && e->button() == Qt::LeftButton) {
         const QRect r = people.at(i).rect;
         emit userCardWanted(people.at(i).id, mapToGlobal(QPoint(r.left(), r.bottom() + 2)), false);
