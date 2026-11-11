@@ -41,6 +41,7 @@ enum Op {
     StreamCreate = 18,
     StreamDelete = 19,
     StreamWatch = 20,
+    StreamSetPaused = 22,
     GuildSubscriptionsBulk = 37,
 };
 
@@ -391,6 +392,11 @@ void Gateway::createStream(Snowflake guildId, Snowflake channelId)
                                         { "channel_id", json::idString(channelId) },
                                         { "preferred_region", nullptr } })
                              .text);
+}
+
+void Gateway::setStreamPaused(const QString &streamKey, bool paused)
+{
+    sendOp(StreamSetPaused, json::object({ { "stream_key", streamKey }, { "paused", paused } }).text);
 }
 
 void Gateway::deleteStream(const QString &streamKey)

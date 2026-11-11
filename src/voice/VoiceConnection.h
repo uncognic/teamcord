@@ -9,6 +9,7 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QMap>
+#include <QSet>
 #include <QObject>
 #include <QTimer>
 
@@ -236,6 +237,12 @@ private:
         // rtcp from the server while we send: how many, which kinds, and any that didn't decrypt
         int rtcpIn = 0, rtcpUndecryptable = 0;
         QMap<QString, int> rtcpKinds; // "type/fmt" -> count
+        // the last receiver report on our video, bandwidth estimate, and discord's own app packets
+        int reportedLost = -1;          // of 256, since the report before
+        int reportedCumulative = 0;
+        quint32 reportedHighest = 0;    // extended highest sequence number it has had
+        qint64 estimate = -1;           // remb, bits per second
+        QSet<QString> apps;             // name/subtype and the first bytes
         int framesIn = 0, keyframesIn = 0, undecryptable = 0, nacked = 0, rtxIn = 0, keyframesAsked = 0;
         bool any() const
         {

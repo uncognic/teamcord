@@ -970,6 +970,8 @@ QString Client::startStream()
     s.userId = store->selfId;
     watching.insert(key, s);
     gateway.createStream(voiceGuildId, voiceChannelId);
+    // created paused: going straight away, the server forwards the video once it comes
+    gateway.setStreamPaused(key, false);
     return key;
 }
 
@@ -2846,7 +2848,11 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
                 it->rtcServerId = json::id(d.value(str("rtc_server_id")));
                 it->channelId = json::id(d.value(str("rtc_channel_id")));
             }
-            emit streamPaused(key, d.value(str("paused")).toBool());
+            const bool paused = d.value(str("paused")).toBool();
+            // ours, still paused (the unpause can arrive before the stream exists): again
+            if (paused && it->streamOwner == store->selfId)
+                gateway.setStreamPaused(key, false);
+            emit streamPaused(key, paused);
             QList<Snowflake> viewers;
             for (const QJsonValue &v : d.value(str("viewer_ids")).toArray())
                 viewers << json::id(v);

@@ -51,6 +51,8 @@ public:
     // go live in the call we're in: the same events come back, for our own key
     void createStream(Snowflake guildId, Snowflake channelId);
     void deleteStream(const QString &streamKey);
+    // a stream starts out paused: nobody watching gets anything until it's unpaused
+    void setStreamPaused(const QString &streamKey, bool paused);
     // follow a channel's member sidebar (first 100 rows), typing and activities in its guild.
     // replaces what we followed in that guild before. answers come as GUILD_MEMBER_LIST_UPDATE
     // used from the next connection on

@@ -1062,6 +1062,24 @@ void VoiceConnection::receiveRtcp(const QByteArray &p)
         if (at + length > packet.size() || length < 12)
             break;
         const quint32 media = qFromBigEndian<quint32>(h + 8);
+        // sender or receiver report: blocks on what it has had of each source, ours among them
+        if (type == 200 || type == 201) {
+            const qsizetype first = type == 200 ? 28 : 8;
+            for (int b = 0; b < fmt && first + (b + 1) * 24 <= length; ++b) {
+                const quint8 *block = h + first + b * 24;
+                if (qFromBigEndian<quint32>(block) != videoSsrc)
+                    continue;
+                stats.reportedLost = block[4];
+                stats.reportedCumulative = (block[5] << 16) | (block[6] << 8) | block[7];
+                stats.reportedHighest = qFromBigEndian<quint32>(block + 8);
+            }
+        } else if (type == 206 && fmt == 15 && length >= 20 && memcmp(h + 12, "REMB", 4) == 0) {
+            // receiver estimated max bitrate: 6 bit exponent, 18 bit mantissa
+            stats.estimate = qint64((h[17] & 3) << 16 | h[18] << 8 | h[19]) << (h[17] >> 2);
+        } else if (type == 204 && length >= 12) {
+            stats.apps.insert(QStringLiteral("%1/%2 %3").arg(QString::fromLatin1(reinterpret_cast<const char *>(h + 8), 4)).arg(fmt)
+                                  .arg(QString::fromLatin1(QByteArray(reinterpret_cast<const char *>(h + 12), qMin<qsizetype>(length - 12, 12)).toHex())));
+        }
         // what it was, and whether it was about our video
         ++stats.rtcpKinds[QStringLiteral("%1/%2%3").arg(type).arg(fmt).arg(type >= 205 && media != videoSsrc ? QStringLiteral(" for %1").arg(media) : QString())];
         if (type == 206 && (fmt == 1 || fmt == 4) && (media == videoSsrc || fmt == 4)) {
@@ -1135,6 +1153,13 @@ void VoiceConnection::logStats()
               "rtcp in %d (%d undecryptable)%s%s",
               s.framesSent, s.keyframesSent, s.heldForKeyframe, s.unencryptable, s.keyframeAsks, s.resent, s.backlogDrops, e2ee, s.rtcpIn,
               s.rtcpUndecryptable, kinds.isEmpty() ? "" : ": ", qPrintable(kinds.join(QStringLiteral(", "))));
+        if (s.reportedLost >= 0 || s.estimate >= 0 || !s.apps.isEmpty())
+            qInfo("video out, the server's view: %s; estimate %s; app packets: %s",
+                  s.reportedLost < 0 ? "no report on our video"
+                                     : qPrintable(QStringLiteral("had our video up to seq %1 (we're at %2), lost %3/256 lately, %4 in all")
+                                                      .arg(s.reportedHighest & 0xffff).arg(videoSeq).arg(s.reportedLost).arg(s.reportedCumulative)),
+                  s.estimate < 0 ? "none" : qPrintable(QStringLiteral("%1 kbit/s").arg(s.estimate / 1000)),
+                  s.apps.isEmpty() ? "none" : qPrintable(QStringList(s.apps.cbegin(), s.apps.cend()).join(QStringLiteral(", "))));
     }
     if (s.framesIn || s.undecryptable || s.nacked || s.rtxIn || s.keyframesAsked)
         qInfo("video in (5 s): %d frames (%d key), %d not decryptable, %d packets nacked, %d resent to us, %d keyframes asked for, dave %s",
