@@ -357,6 +357,8 @@ void PreferencesDialog::buildPages()
         cameras.append({ d.description(), QString::fromUtf8(d.id()) });
     combo(voice, devices, Prefs::VoiceCamera, tr("Camera"), cameras);
     check(voice, devices, Prefs::AutoOpenVideo, tr("Show video when someone turns their camera on"));
+    check(voice, devices, Prefs::ShareCursor, tr("Show my cursor when I share my screen"),
+          tr("Your mouse pointer, drawn into the screen or window you're streaming. Takes effect straight away"));
     QGroupBox *activity = addGroup(voice, 0, tr("Transmit"));
     combo(voice, activity, Prefs::PushToTalk, tr("Talk"), { { tr("When I'm speaking (voice activity)"), false }, { tr("While I hold a key (push to talk)"), true } });
     check(voice, activity, Prefs::NoiseSuppression, tr("Noise suppression"),

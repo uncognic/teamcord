@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QCapturableWindow>
+#include <QImage>
 #include <QObject>
 #include <QPointer>
 #include <QSize>
@@ -8,6 +9,7 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 
 class QCamera;
 class QCameraDevice;
@@ -50,9 +52,22 @@ signals:
     void frameEncoded(const QByteArray &annexB, bool keyframe, quint32 timestamp90k);
     void failed(const QString &why);
 
+public:
+    // the mouse pointer as it should be drawn on a captured frame of this size: its picture, where
+    // its top left goes and how much bigger (in the frame's pixels). none when it's elsewhere,
+    // hidden, turned off in the preferences, or this is a camera
+    struct Pointer {
+        QImage image;
+        QPointF at;
+        double scale = 1;
+    };
+    std::optional<Pointer> pointerOver(QSize frameSize);
+
 private:
     void start();
     void onFrame(const QVideoFrame &frame);
+    // the pointer moved or changed shape since the last frame went to the encoder
+    bool pointerChanged() const;
 
     Settings chosen;
     QMediaCaptureSession *session;
@@ -60,6 +75,10 @@ private:
     QScreenCapture *screenCapture = nullptr;
     QWindowCapture *windowCapture = nullptr;
     QCamera *camera = nullptr;
+    QPointer<QScreen> capturedScreen;
+    quintptr capturedWindow = 0; // its native handle (an HWND on windows)
+    QPoint lastPointer { -1000000, -1000000 };
+    quintptr lastPointerShape = 0;
     QThread *thread;
     QObject *worker;
     std::shared_ptr<std::atomic<int>> busy;

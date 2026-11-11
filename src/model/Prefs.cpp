@@ -106,6 +106,7 @@ QVariant Prefs::defaultValue(Key k)
     case SoundVolume: return 50;
     case VoiceCamera: return QString();
     case AutoOpenVideo: return true;
+    case ShareCursor: return true;
     case MuteHotkey: return QString();
     case DeafenHotkey: return QString();
     case KeyCount: break;
