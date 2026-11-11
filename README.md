@@ -15,14 +15,17 @@ dense text-first chat. Qt 6 Widgets and C++20, no web views, light on memory.
 - Tray icon, desktop notifications, taskbar flashing
 - A long Preferences dialog (Tools > Preferences) for how all of it looks and behaves
 
-Voice channels and DM calls, end to end encrypted like Discord's own. No video or screen sharing yet.
+Voice channels and DM calls, end to end encrypted like Discord's own: push to talk, per person volume,
+global mute and deafen keys. Watching other people's Go Live streams, and going live with a screen or a
+window (H.264). No camera yet.
 
 Teamcord logs in with your own account. Discord doesn't allow third-party clients, so using one is at your
 own risk.
 
 ## Building
 
-Needs CMake 3.21+, a C++20 compiler and Qt 6.5+ with the Svg, WebSockets and Multimedia modules. QtKeychain and
+Needs CMake 3.21+, a C++20 compiler and Qt 6.5+ with the Svg, WebSockets and Multimedia modules (and
+Multimedia Widgets for streams). QtKeychain and
 curl-impersonate are fetched by CMake. For calls, the first configure also downloads and builds opus and
 libdave (Discord's call encryption, with mlspp, and BoringSSL on Windows or the system's OpenSSL 3 on
 Linux), which takes a while once. `-DTEAMCORD_VOICE=OFF` builds without calls and skips that.
@@ -36,7 +39,9 @@ cmake --build build --config Release
 
 The build runs `windeployqt` afterwards, so `build/Release/teamcord.exe` runs as is.
 
-Linux (x86_64 or arm64), with your distribution's Qt 6 and libsecret development packages:
+Linux (x86_64 or arm64), with your distribution's Qt 6 and libsecret development packages. Streams
+need ffmpeg's libavcodec too (`libavcodec-dev` on Debian and Ubuntu, `ffmpeg-devel` on Fedora); without
+it everything else still builds. Windows uses its own H.264 decoder and encoder.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
