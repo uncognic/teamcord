@@ -20,6 +20,7 @@ const QHash<QString, QString> &shapes()
         { "announce", "<path d='M2.5 6v4h2l6 3.5v-11l-6 3.5z'/><path d='M4.5 10l1 4h2l-1-4M13 6.5v3'/>" },
         { "forum", "<path d='M1.5 2.5h9v6.5h-5l-2.5 2v-2h-1.5z'/><path d='M12.5 5.5h2v6.5H13v2l-2.5-2H6.5v-1'/>" },
         { "mic", "<path d='M6 1.5h4v8H6z'/><path d='M3.5 7.5c0 2.5 2 4.5 4.5 4.5s4.5-2 4.5-4.5M8 12v2.5M5.5 14.5h5'/>" },
+        { "speaker-off", "<path d='M2.5 6h2.5l3.5-3v10l-3.5-3H2.5z'/><path d='M11 6l4 4M15 6l-4 4'/>" },
         { "mic-off", "<path d='M6 1.5h4v8H6z'/><path d='M3.5 7.5c0 2.5 2 4.5 4.5 4.5s4.5-2 4.5-4.5M8 12v2.5M5.5 14.5h5'/><path d='M2 2l12 12' stroke-width='1.6'/>" },
         { "headphones", "<path d='M2.5 11V8.5a5.5 5.5 0 0 1 11 0V11'/><path d='M2 10h3v4.5H2zM11 10h3v4.5h-3z'/>" },
         { "headphones-off", "<path d='M2.5 11V8.5a5.5 5.5 0 0 1 11 0V11'/><path d='M2 10h3v4.5H2zM11 10h3v4.5h-3z'/><path d='M2 2l12 12' stroke-width='1.6'/>" },

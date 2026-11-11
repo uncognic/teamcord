@@ -19,6 +19,7 @@
 #include <QJsonObject>
 #include <QMediaDevices>
 #include <QNetworkRequest>
+#include <QSet>
 #include <QSettings>
 #include <QUdpSocket>
 #include <QtEndian>
@@ -797,7 +798,10 @@ void VoiceConnection::playout()
             if (frames <= 0)
                 continue;
             any = true;
-            const float volume = float(userVolume(ssrcUsers.value(it.key()))) / 32768.0f;
+            // a stream's sound goes by the stream's own volume, a call's by the person's
+            const Snowflake who = ssrcUsers.value(it.key());
+            const double level = watching() ? (streamMuted(who) ? 0.0 : streamVolume(who)) : userVolume(who);
+            const float volume = float(level) / 32768.0f;
             for (int i = 0; i < frames * 2; ++i)
                 mix[i] += pcm[i] * volume;
         }
@@ -1484,6 +1488,68 @@ QHash<Snowflake, double> &volumes()
 }
 
 } // namespace
+
+namespace {
+
+QHash<Snowflake, double> &streamVolumes()
+{
+    static QHash<Snowflake, double> v = [] {
+        QHash<Snowflake, double> out;
+        const QVariantMap saved = QSettings().value(QStringLiteral("voice/streamVolumes")).toMap();
+        for (auto it = saved.cbegin(); it != saved.cend(); ++it)
+            out.insert(it.key().toULongLong(), it.value().toDouble());
+        return out;
+    }();
+    return v;
+}
+
+QSet<Snowflake> &streamsMuted()
+{
+    static QSet<Snowflake> v = [] {
+        QSet<Snowflake> out;
+        for (const QString &id : QSettings().value(QStringLiteral("voice/streamsMuted")).toStringList())
+            out.insert(id.toULongLong());
+        return out;
+    }();
+    return v;
+}
+
+} // namespace
+
+double VoiceConnection::streamVolume(Snowflake userId)
+{
+    return streamVolumes().value(userId, 1.0);
+}
+
+void VoiceConnection::setStreamVolume(Snowflake userId, double volume)
+{
+    volume = std::clamp(volume, 0.0, 2.0);
+    if (qFuzzyCompare(volume, 1.0))
+        streamVolumes().remove(userId);
+    else
+        streamVolumes().insert(userId, volume);
+    QVariantMap saved;
+    for (auto it = streamVolumes().cbegin(); it != streamVolumes().cend(); ++it)
+        saved.insert(QString::number(it.key()), it.value());
+    QSettings().setValue(QStringLiteral("voice/streamVolumes"), saved);
+}
+
+bool VoiceConnection::streamMuted(Snowflake userId)
+{
+    return streamsMuted().contains(userId);
+}
+
+void VoiceConnection::setStreamMuted(Snowflake userId, bool muted)
+{
+    if (muted)
+        streamsMuted().insert(userId);
+    else
+        streamsMuted().remove(userId);
+    QStringList saved;
+    for (Snowflake id : std::as_const(streamsMuted()))
+        saved << QString::number(id);
+    QSettings().setValue(QStringLiteral("voice/streamsMuted"), saved);
+}
 
 double VoiceConnection::userVolume(Snowflake userId)
 {

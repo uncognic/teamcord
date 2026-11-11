@@ -76,6 +76,12 @@ public:
     // someone's volume for us, 0 (muted just for us) to 2, 1 as they come. kept between calls
     static double userVolume(Snowflake userId);
     static void setUserVolume(Snowflake userId, double volume);
+    // the sound of someone's stream, apart from their microphone: 0 to 2, and muted or not
+    // (muting keeps the volume for when it's back on). kept between runs
+    static double streamVolume(Snowflake userId);
+    static void setStreamVolume(Snowflake userId, double volume);
+    static bool streamMuted(Snowflake userId);
+    static void setStreamMuted(Snowflake userId, bool muted);
 
 signals:
     void stateChanged(tc::VoiceConnection::State state);

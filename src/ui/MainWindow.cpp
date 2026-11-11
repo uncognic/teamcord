@@ -306,6 +306,16 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
             if (a->store->voiceStates.value(id).streaming) {
                 QAction *watch = menu->addAction(icons::get(QStringLiteral("screen")), tr("&Watch Stream"));
                 connect(watch, &QAction::triggered, this, [this, a, id] { watchStream(a, id); });
+                // its sound, apart from their microphone
+                QAction *quiet = menu->addAction(tr("M&ute Stream"));
+                quiet->setCheckable(true);
+                quiet->setChecked(VoiceConnection::streamMuted(id));
+                connect(quiet, &QAction::toggled, this, [a, id](bool on) {
+                    VoiceConnection::setStreamMuted(id, on);
+                    for (StreamWindow *w : std::as_const(a->streamWindows))
+                        if (w)
+                            w->refreshSound();
+                });
                 menu->addSeparator();
             }
             // a slider for how loud they are, for us only, and muting them just for us
@@ -1091,7 +1101,8 @@ void MainWindow::watchStream(Account *a, Snowflake ownerId)
         return;
     QPointer<StreamWindow> &w = a->streamWindows[key];
     if (!w) {
-        w = new StreamWindow(key, tr("%1's stream").arg(a->store->nameIn(a->store->channel(where) ? a->store->channel(where)->guildId : 0, ownerId)));
+        w = new StreamWindow(key, tr("%1's stream").arg(a->store->nameIn(a->store->channel(where) ? a->store->channel(where)->guildId : 0, ownerId)),
+                             ownerId);
         connect(w, &StreamWindow::closed, this, [a](const QString &k) { a->client->stopWatching(k); });
     }
     w->show();
