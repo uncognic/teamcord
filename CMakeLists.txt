@@ -60,6 +60,22 @@ if(TEAMCORD_VOICE)
     else()
         target_link_libraries(teamcord PRIVATE bcrypt)
     endif()
+    # watching streams: windows decodes h264 itself (media foundation). elsewhere the system's
+    # ffmpeg if it's there (libavcodec-dev / ffmpeg-devel), without it streams can't be watched
+    if(WIN32)
+        target_link_libraries(teamcord PRIVATE mfplat mfuuid wmcodecdspuuid ole32)
+    else()
+        find_package(PkgConfig)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(AVCODEC IMPORTED_TARGET libavcodec libavutil)
+        endif()
+        if(AVCODEC_FOUND)
+            target_link_libraries(teamcord PRIVATE PkgConfig::AVCODEC)
+            target_compile_definitions(teamcord PRIVATE TEAMCORD_HAVE_AVCODEC=1)
+        else()
+            message(STATUS "libavcodec not found: streams can't be watched in this build")
+        endif()
+    endif()
     # next to the exe, like the curl dll
     foreach(_lib IN LISTS VOICE_RUNTIME)
         add_custom_command(TARGET teamcord POST_BUILD
