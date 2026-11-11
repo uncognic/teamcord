@@ -1,0 +1,66 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config libsecret-1-dev libssl-dev zlib1g-dev \
+            libavcodec-dev libavutil-dev libgl1-mesa-dev libxkbcommon-dev libpulse-dev
+
+      - name: Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.10.0'
+          modules: 'qtwebsockets qtmultimedia'
+          cache: true
+
+      # opus, libdave and the rest take a while to build, and only change with Voice.cmake
+      - name: Call libraries cache
+        uses: actions/cache@v4
+        with:
+          path: build/_deps/dave
+          key: dave-linux-${{ hashFiles('cmake/Voice.cmake') }}
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Visual Studio environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.10.0'
+          arch: 'win64_msvc2022_64'
+          modules: 'qtwebsockets qtmultimedia'
+          cache: true
+
+      - name: Call libraries cache
+        uses: actions/cache@v4
+        with:
+          path: build/_deps/dave
+          key: dave-windows-${{ hashFiles('cmake/Voice.cmake') }}
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
