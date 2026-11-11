@@ -1,5 +1,7 @@
 #include "ui/GuildActions.h"
 
+#include "ui/ServerInfo.h"
+
 #include "model/Store.h"
 #include "net/Client.h"
 
@@ -154,6 +156,10 @@ void addServerItems(QMenu *menu, const Store *store, Client *client, QWidget *pa
                     target = c->id;
         if (target && owner)
             showInvite(store, client, owner, target);
+    });
+    menu->addAction(tr("Server &Info..."), menu, [store, guildId, owner = QPointer<QWidget>(parent)] {
+        if (owner)
+            serverinfo::show(store, guildId, owner);
     });
     const QString name = g->name;
     QAction *leave = menu->addAction(tr("&Leave Server..."), client, [=, owner = QPointer<QWidget>(parent)] {
