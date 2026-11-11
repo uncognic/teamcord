@@ -25,6 +25,7 @@
 #include <QtMath>
 
 #include <opus/opus.h>
+#include <rnnoise.h>
 
 #include <algorithm>
 #include <cmath>
@@ -213,6 +214,8 @@ VoiceConnection::VoiceConnection(const VoiceServer &s, QObject *parent)
 
 VoiceConnection::~VoiceConnection()
 {
+    if (denoiser)
+        rnnoise_destroy(denoiser);
     stopAudio();
     ws.abort();
     if (encoder)
@@ -1128,10 +1131,26 @@ void VoiceConnection::onMicrophone()
     }
 }
 
-void VoiceConnection::sendFrame(const QByteArray &mono)
+void VoiceConnection::sendFrame(const QByteArray &input)
 {
     if (st != State::Connected || !encoder || !udp || !discovered)
         return;
+    // noise out first, so the speaking threshold goes by the voice and not the fan
+    QByteArray mono = input;
+    if (pref(Prefs::NoiseSuppression)) {
+        if (!denoiser)
+            denoiser = rnnoise_create(nullptr);
+        auto *s = reinterpret_cast<qint16 *>(mono.data());
+        const int step = rnnoise_get_frame_size(); // 480, 10 ms
+        float in[480], out[480];
+        for (int at = 0; at + step <= FrameSamples && step <= 480; at += step) {
+            for (int i = 0; i < step; ++i)
+                in[i] = s[at + i];
+            rnnoise_process_frame(denoiser, out, in);
+            for (int i = 0; i < step; ++i)
+                s[at + i] = qint16(std::clamp(out[i], -32768.0f, 32767.0f));
+        }
+    }
     // how loud, in dB below full scale: voice activity is being louder than the threshold, and a
     // little while after so words don't get their ends cut off
     const auto *pcm = reinterpret_cast<const qint16 *>(mono.constData());

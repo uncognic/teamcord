@@ -26,7 +26,7 @@ qt_add_resources(teamcord "ui"
     FILES resources/arrow-down.svg resources/arrow-up.svg resources/check.svg resources/radio.svg
           resources/emoji.txt
           resources/licenses/boringssl.txt resources/licenses/brotli.txt resources/licenses/cares.txt resources/licenses/curl-impersonate.txt resources/licenses/curl.txt resources/licenses/lgpl-3.0.txt resources/licenses/nghttp2.txt resources/licenses/nghttp3.txt resources/licenses/ngtcp2.txt resources/licenses/qtkeychain.txt resources/licenses/unicode.txt resources/licenses/zlib.txt resources/licenses/zstd.txt
-          resources/licenses/opus.txt resources/licenses/libdave.txt resources/licenses/mlspp.txt resources/licenses/nlohmann-json.txt)
+          resources/licenses/opus.txt resources/licenses/libdave.txt resources/licenses/mlspp.txt resources/licenses/nlohmann-json.txt resources/licenses/rnnoise.txt)
 # our own licence, for help > third-party licenses
 qt_add_resources(teamcord "license"
     PREFIX "/license"
@@ -48,7 +48,7 @@ endif()
 if(TEAMCORD_VOICE)
     include(cmake/Voice.cmake)
     find_package(Qt6 REQUIRED COMPONENTS Multimedia MultimediaWidgets)
-    target_link_libraries(teamcord PRIVATE Qt6::Multimedia Qt6::MultimediaWidgets dave::dave opus::opus)
+    target_link_libraries(teamcord PRIVATE Qt6::Multimedia Qt6::MultimediaWidgets dave::dave opus::opus rnnoise::rnnoise)
     target_compile_definitions(teamcord PRIVATE TEAMCORD_VOICE=1)
     # dave.h would mark its functions as exported, they're imported from the dll here
     if(WIN32)

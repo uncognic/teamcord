@@ -50,6 +50,8 @@ const Part parts[] = {
     { "libdave", "Discord's end to end encryption for calls. Copyright (c) 2024 Discord. MIT License.", ":/ui/licenses/libdave.txt" },
     { "MLS++", "The group key exchange under libdave. BSD 2-Clause License.", ":/ui/licenses/mlspp.txt" },
     { "JSON for Modern C++", "Used by MLS++. MIT License.", ":/ui/licenses/nlohmann-json.txt" },
+    { "RNNoise", "Noise suppression for the microphone. Copyright Jean-Marc Valin, Xiph.Org Foundation and others. BSD 3-Clause License.",
+      ":/ui/licenses/rnnoise.txt" },
     { "Unicode emoji data", "The emoji picker's list, made from the Unicode Consortium's emoji-test.txt. Unicode License v3.",
       ":/ui/licenses/unicode.txt" },
 };

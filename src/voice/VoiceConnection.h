@@ -25,6 +25,7 @@ class QAudioSink;
 class QIODevice;
 struct OpusEncoder;
 struct OpusDecoder;
+struct DenoiseState;
 
 namespace tc {
 
@@ -206,6 +207,7 @@ private:
     QTimer senderReportTimer;
     bool cameraOn = false;
     QByteArray soundBuffer;
+    DenoiseState *denoiser = nullptr;
     bool soundSetUp = false;
     int soundQuiet = 0;
     // their next 20 ms (or more) of 48 kHz stereo, 0 when they've stopped

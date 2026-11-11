@@ -333,6 +333,8 @@ void PreferencesDialog::buildPages()
     check(voice, devices, Prefs::AutoOpenVideo, tr("Show video when someone turns their camera on"));
     QGroupBox *activity = addGroup(voice, 0, tr("Transmit"));
     combo(voice, activity, Prefs::PushToTalk, tr("Talk"), { { tr("When I'm speaking (voice activity)"), false }, { tr("While I hold a key (push to talk)"), true } });
+    check(voice, activity, Prefs::NoiseSuppression, tr("Noise suppression"),
+          tr("Takes keyboards, fans and other background noise out of your microphone, before anything else"));
     spin(voice, activity, Prefs::VoiceThreshold, tr("Speaking when louder than"), -90, 0, tr(" dB"));
     note(activity, tr("Lower picks up quieter speech, and more background noise. -50 suits most microphones."));
 

@@ -28,7 +28,7 @@ Needs CMake 3.21+, a C++20 compiler and Qt 6.5+ with the Svg, WebSockets and Mul
 Multimedia Widgets for streams). QtKeychain and
 curl-impersonate are fetched by CMake. For calls, the first configure also downloads and builds opus and
 libdave (Discord's call encryption, with mlspp, and BoringSSL on Windows or the system's OpenSSL 3 on
-Linux), which takes a while once. `-DTEAMCORD_VOICE=OFF` builds without calls and skips that.
+Linux) and fetches RNNoise for noise suppression, which takes a while once. `-DTEAMCORD_VOICE=OFF` builds without calls and skips that.
 
 Windows (Visual Studio 2026, Qt msvc kit):
 

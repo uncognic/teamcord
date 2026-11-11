@@ -153,3 +153,29 @@ endfunction()
 set(VOICE_RUNTIME)
 _voice_import(dave::dave dave)
 _voice_import(opus::opus opus)
+
+# rnnoise: noise suppression for the microphone (xiph's, a small recurrent network). plain C with
+# its model in the release, compiled in here rather than built on its own
+_dave_fetch(rnnoise "https://github.com/xiph/rnnoise/releases/download/v0.2/rnnoise-0.2.tar.gz"
+    90fce4b00b9ff24c08dbfe31b82ffd43bae383d85c5535676d28b0a2b11c0d37 _rnnoise_src)
+enable_language(C)
+add_library(rnnoise STATIC
+    "${_rnnoise_src}/src/denoise.c" "${_rnnoise_src}/src/rnn.c" "${_rnnoise_src}/src/pitch.c"
+    "${_rnnoise_src}/src/kiss_fft.c" "${_rnnoise_src}/src/celt_lpc.c" "${_rnnoise_src}/src/nnet.c"
+    "${_rnnoise_src}/src/nnet_default.c" "${_rnnoise_src}/src/parse_lpcnet_weights.c"
+    "${_rnnoise_src}/src/rnnoise_data.c" "${_rnnoise_src}/src/rnnoise_tables.c")
+# its plain C path (what msvc takes) includes opus's os_support.h, which the release doesn't have:
+# all it wants from it is OPUS_CLEAR
+file(WRITE "${_dave_root}/rnnoise-shim/os_support.h"
+    "#pragma once\n#include <string.h>\n#define OPUS_CLEAR(dst, n) (memset((dst), 0, (n) * sizeof(*(dst))))\n")
+target_include_directories(rnnoise PUBLIC "${_rnnoise_src}/include" PRIVATE "${_rnnoise_src}/src" "${_dave_root}/rnnoise-shim")
+# linked in, nothing to export or import
+target_compile_definitions(rnnoise PUBLIC "RNNOISE_EXPORT=" PRIVATE _USE_MATH_DEFINES)
+set_target_properties(rnnoise PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(rnnoise PRIVATE /W0)
+else()
+    target_compile_options(rnnoise PRIVATE -w)
+    target_link_libraries(rnnoise PRIVATE m)
+endif()
+add_library(rnnoise::rnnoise ALIAS rnnoise)

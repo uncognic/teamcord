@@ -93,6 +93,7 @@ QVariant Prefs::defaultValue(Key k)
     case PushToTalkKey: return 0;
     case PushToTalkNative: return 0;
     case PushToTalkRelease: return 200;
+    case NoiseSuppression: return true;
     case CallSounds: return true;
     case RingForCalls: return true;
     case SoundVolume: return 50;
