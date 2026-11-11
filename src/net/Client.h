@@ -44,6 +44,8 @@ public:
     void openChannel(Snowflake channelId);
     // also on screen (a split): loaded and read, the active channel stays as it was
     void viewChannel(Snowflake channelId);
+    // a split closed: no longer on screen
+    void unviewChannel(Snowflake channelId);
     // read up to the newest message, here and on discord
     void markRead(Snowflake channelId, bool byHand = true);
     // this message and the ones after it are unread again, here and on discord. while we look at
@@ -296,6 +298,7 @@ private:
     void writeStatusSettings();
     void applyCustomStatus();
     QHash<QString, VoiceServer> watching; // streams, by key: what's known of their server so far
+    QSet<Snowflake> alsoShown;            // channels in splits, read as they come like the active one
     void streamMaybeReady(const QString &key);
     void applyStageInstance(const QJsonObject &s, bool gone);
     void sortEvents(Snowflake guildId);

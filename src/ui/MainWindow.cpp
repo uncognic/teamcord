@@ -974,6 +974,7 @@ void MainWindow::closeSplit(Account *a, ChannelPane *split)
 {
     a->splits.removeAll(split);
     a->splits.removeAll(nullptr);
+    a->client->unviewChannel(split->channelId());
     split->hide();
     split->deleteLater();
 }

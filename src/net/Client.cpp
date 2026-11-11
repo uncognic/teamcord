@@ -239,10 +239,16 @@ void Client::openChannel(Snowflake channelId)
 void Client::viewChannel(Snowflake channelId)
 {
     // shown beside the active one: its history, read, without taking over as the active channel
+    alsoShown.insert(channelId);
     if (store->channel(channelId) && !store->historyLoaded.contains(channelId))
         fetchHistory(channelId);
     if (windowActive && pref(Prefs::MarkReadOnView))
         markRead(channelId, false);
+}
+
+void Client::unviewChannel(Snowflake channelId)
+{
+    alsoShown.remove(channelId);
 }
 
 void Client::setWindowActive(bool a)
@@ -250,6 +256,9 @@ void Client::setWindowActive(bool a)
     windowActive = a;
     if (a && active && pref(Prefs::MarkReadOnView))
         markRead(active, false);
+    if (a && pref(Prefs::MarkReadOnView))
+        for (Snowflake id : std::as_const(alsoShown))
+            markRead(id, false);
 }
 
 void Client::markRead(Snowflake channelId, bool byHand)
@@ -1498,7 +1507,8 @@ void Client::handleMessageCreate(const QJsonObject &d)
     c->lastMessageId = qMax(c->lastMessageId, m.id);
     // with marking read on view off, what comes in on screen stays unread until esc
     // and looking at an older stretch, new ones aren't on screen either
-    const bool watching = channelId == active && windowActive && pref(Prefs::MarkReadOnView) && !store->detached.contains(channelId)
+    const bool watching = (channelId == active || alsoShown.contains(channelId)) && windowActive && pref(Prefs::MarkReadOnView)
+                          && !store->detached.contains(channelId)
                           && !heldUnread.contains(channelId);
     if (m.authorId == store->selfId) {
         // discord counts our own messages as read
