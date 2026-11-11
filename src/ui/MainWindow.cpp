@@ -28,6 +28,7 @@
 #include "ui/Theme.h"
 
 #ifdef TEAMCORD_VOICE
+#include "voice/Sounds.h"
 #include "voice/VoiceConnection.h"
 #endif
 
@@ -473,7 +474,11 @@ void MainWindow::wireAccount(Account *a)
         nav->updatePresence(indexOf(a), userId);
         pn->refreshMembers();
     });
-    connect(cl, &Client::voiceChanged, this, [this, a](Snowflake id) { nav->updateVoice(indexOf(a), id); });
+    connect(cl, &Client::voiceChanged, this, [this, a](Snowflake id) {
+        nav->updateVoice(indexOf(a), id);
+        if (id && id == a->client->voiceChannel())
+            noteCallPeople(a);
+    });
     connect(cl, &Client::loginFailed, this, [this, a](const QString &reason) {
         if (a->tokenSaved) {
             tokens::clear(a->key);
@@ -596,6 +601,12 @@ void MainWindow::wireAccount(Account *a)
         a->voice->setMuted(muteAct->isChecked());
         a->voice->setDeafened(deafenAct->isChecked());
         connect(a->voice, &VoiceConnection::stateChanged, this, &MainWindow::updateVoiceStatus);
+        connect(a->voice, &VoiceConnection::stateChanged, this, [a](VoiceConnection::State s) {
+            if (s == VoiceConnection::State::Connected && !a->connectedOnce) {
+                a->connectedOnce = true;
+                sounds::play(sounds::Cue::Joined);
+            }
+        });
         // given up on: out of the channel too, rather than sitting in it for everyone to see while
         // hearing nothing. moved or kicked is the gateway's to say
         QPointer<VoiceConnection> vc = a->voice;
@@ -628,6 +639,7 @@ void MainWindow::wireAccount(Account *a)
                 other->client->leaveVoice();
         a->client->setVoiceMuted(muteAct->isChecked(), deafenAct->isChecked());
         a->client->startCall(channelId);
+        a->callPeople = callPeopleNow(a);
         nav->setInVoice(indexOf(a), channelId);
         updateVoiceStatus();
 #else
@@ -640,6 +652,8 @@ void MainWindow::wireAccount(Account *a)
         showIncomingCall(a, channelId, ringingUs);
         if (a->pane->channelId() == channelId)
             a->pane->refreshHeader();
+        if (channelId && channelId == a->client->voiceChannel())
+            noteCallPeople(a);
     });
     connect(cl, &Client::voiceTakenOver, this,
             [this] { statusBar()->showMessage(tr("The call moved to your other device."), 15000); });
@@ -647,7 +661,11 @@ void MainWindow::wireAccount(Account *a)
 #ifdef TEAMCORD_VOICE
         delete a->voice;
         a->voice = nullptr;
+        if (a->connectedOnce)
+            sounds::play(sounds::Cue::Left);
 #endif
+        a->connectedOnce = false;
+        a->callPeople.clear();
         nav->setInVoice(indexOf(a), 0);
         updateVoiceStatus();
     });
@@ -664,6 +682,7 @@ void MainWindow::showIncomingCall(Account *a, Snowflake channelId, bool ringing)
         if (box)
             box->close();
         incomingCalls.remove(key);
+        updateRinging();
         return;
     }
     if (box)
@@ -705,7 +724,51 @@ void MainWindow::showIncomingCall(Account *a, Snowflake channelId, bool ringing)
     dialog->show();
     dialog->raise();
     QApplication::alert(this);
-    QApplication::beep();
+    // answered, declined, or given up on: the ring stops with the last one
+    connect(dialog, &QObject::destroyed, this, [this] { QTimer::singleShot(0, this, &MainWindow::updateRinging); });
+    updateRinging();
+}
+
+void MainWindow::updateRinging()
+{
+    bool any = false;
+    for (const QPointer<QDialog> &d : std::as_const(incomingCalls))
+        any = any || !d.isNull();
+#ifdef TEAMCORD_VOICE
+    if (any)
+        sounds::startRinging();
+    else
+        sounds::stopRinging();
+#else
+    if (any)
+        QApplication::beep();
+#endif
+}
+
+QSet<Snowflake> MainWindow::callPeopleNow(const Account *a) const
+{
+    const Channel *c = a->store->channel(a->client->voiceChannel());
+    if (!c)
+        return {};
+    const QList<Snowflake> in = c->isDm() ? a->store->callMembers.value(c->id) : c->voiceUsers;
+    QSet<Snowflake> out(in.cbegin(), in.cend());
+    out.remove(a->store->selfId);
+    return out;
+}
+
+void MainWindow::noteCallPeople(Account *a)
+{
+    const QSet<Snowflake> now = callPeopleNow(a);
+    // only once we're properly in: everyone already there isn't news
+#ifdef TEAMCORD_VOICE
+    if (a->connectedOnce) {
+        if (!(now - a->callPeople).isEmpty())
+            sounds::play(sounds::Cue::SomeoneJoined);
+        else if (!(a->callPeople - now).isEmpty())
+            sounds::play(sounds::Cue::SomeoneLeft);
+    }
+#endif
+    a->callPeople = now;
 }
 
 MainWindow::Account *MainWindow::inCall() const
@@ -731,6 +794,7 @@ void MainWindow::joinVoice(Account *a, Snowflake channelId)
         return;
     a->client->setVoiceMuted(muteAct->isChecked(), deafenAct->isChecked());
     a->client->joinVoice(channelId);
+    a->callPeople = callPeopleNow(a);
     nav->setInVoice(indexOf(a), channelId);
     updateVoiceStatus();
 #else
@@ -1356,8 +1420,12 @@ void MainWindow::setupToolBar()
         if (!mute->isChecked() && deafen->isChecked())
             deafen->setChecked(false);
         apply();
+        sounds::play(mute->isChecked() ? sounds::Cue::Muted : sounds::Cue::Unmuted);
     });
-    connect(deafen, &QAction::triggered, this, apply);
+    connect(deafen, &QAction::triggered, this, [apply, deafen] {
+        apply();
+        sounds::play(deafen->isChecked() ? sounds::Cue::Deafened : sounds::Cue::Undeafened);
+    });
 #else
     for (QAction *a : { mute, deafen }) {
         a->setEnabled(false);

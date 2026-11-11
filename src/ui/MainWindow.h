@@ -89,6 +89,8 @@ private:
         bool listed = false;     // in the saved list of accounts
         bool tabsRestored = false;
         class VoiceConnection *voice = nullptr; // the call this account is in
+        QSet<Snowflake> callPeople;  // who else is in it, to hear them come and go
+        bool connectedOnce = false;  // the joined sound went, the left one goes too
     };
 
     Account *makeAccount(const QString &key);
@@ -109,6 +111,11 @@ private:
     Account *inCall() const;
     // someone's calling: a small window with join and decline, gone when it stops ringing
     void showIncomingCall(Account *a, Snowflake channelId, bool ringing);
+    // the ring plays while any incoming call is showing
+    void updateRinging();
+    // who's in our call besides us, and a sound when that changes (if announce)
+    QSet<Snowflake> callPeopleNow(const Account *a) const;
+    void noteCallPeople(Account *a);
     QHash<std::pair<Account *, Snowflake>, QPointer<QDialog>> incomingCalls;
 
     void openChannel(Account *a, Snowflake channelId, bool newTab);

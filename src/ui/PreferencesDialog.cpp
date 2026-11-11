@@ -431,6 +431,11 @@ void PreferencesDialog::buildPages()
     voice.keys << Prefs::PushToTalkKey << Prefs::PushToTalkNative;
     spin(voice, activity, Prefs::PushToTalkRelease, tr("Keep talking after letting go for"), 0, 2000, tr(" ms"));
     note(activity, tr("Push to talk works while other programs are in front, on Windows. Changes apply right away."));
+    QGroupBox *noises = addGroup(voice, 0, tr("Sounds"));
+    check(voice, noises, Prefs::CallSounds, tr("Play sounds for joining, leaving and muting"),
+          tr("Also when someone joins or leaves the call you're in"));
+    check(voice, noises, Prefs::RingForCalls, tr("Ring for incoming calls"));
+    spin(voice, noises, Prefs::SoundVolume, tr("Volume"), 0, 100, tr(" %"));
 #else
     QGroupBox *none = addGroup(voice, 0, tr("Voice"));
     note(none, tr("This build of Teamcord has no voice support. Build it with TEAMCORD_VOICE on to join calls."));

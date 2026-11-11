@@ -89,6 +89,9 @@ public:
         PushToTalkKey,      // the qt key, for showing it and for other systems
         PushToTalkNative,   // its windows virtual key code, read even while another app has focus
         PushToTalkRelease,  // ms the microphone stays open after letting go
+        CallSounds,         // joining, leaving, people coming and going, muting: a little sound
+        RingForCalls,       // incoming calls ring until answered
+        SoundVolume,        // percent, for both
 
         KeyCount
     };
