@@ -40,6 +40,8 @@ public:
     int ping() const { return lastPing; }
     // the call is end to end encrypted
     bool encrypted() const;
+    // the voice server ended it on purpose (we were moved or disconnected): the gateway says what's next
+    bool endedByDiscord() const { return lastCloseCode == 4014; }
     Snowflake channelId() const { return server.channelId; }
 
     void setMuted(bool muted);
@@ -85,6 +87,8 @@ private:
     int seqAck = -1;
     int lastPing = -1;
     int reconnects = 0;
+    int lastCloseCode = 0;
+    bool resuming = false;
     State st = State::Connecting;
     QString reason;
 

@@ -34,6 +34,10 @@ public:
     void login(const QString &token);
     // disconnects and forgets the session here. the token itself stays valid on discord's side
     void logout();
+    // the app's quitting: out of any call and offline right away, not when discord notices we're
+    // gone. finished() says when it's safe to exit
+    void shutdown();
+    bool finished() const { return gateway.closed(); }
     Gateway::State state() const { return gateway.state(); }
 
     // the channel on screen. fetches its recent history the first time, marks it read

@@ -49,7 +49,9 @@ enum Op {
     SessionDescription = 4,
     Speaking = 5,
     HeartbeatAck = 6,
+    Resume = 7,
     Hello = 8,
+    Resumed = 9,
     ClientsConnect = 11,
     ClientDisconnect = 13,
     DavePrepareTransition = 21,
@@ -175,8 +177,17 @@ VoiceConnection::VoiceConnection(const VoiceServer &s, QObject *parent)
     dave = std::make_unique<Dave>(server.userId, server.channelId);
     connect(&ws, &QWebSocket::connected, this, [this] {
         // the server id is the guild, or for a dm call the channel
+        const QString serverId = QString::number(server.guildId ? server.guildId : server.channelId);
+        if (resuming) {
+            // the same session picks up where it was: same udp, same keys, same encryption group
+            send(Resume, QJsonObject { { QStringLiteral("server_id"), serverId },
+                                       { QStringLiteral("session_id"), server.sessionId },
+                                       { QStringLiteral("token"), server.token },
+                                       { QStringLiteral("seq_ack"), seqAck } });
+            return;
+        }
         QJsonObject d {
-            { QStringLiteral("server_id"), QString::number(server.guildId ? server.guildId : server.channelId) },
+            { QStringLiteral("server_id"), serverId },
             { QStringLiteral("user_id"), QString::number(server.userId) },
             { QStringLiteral("session_id"), server.sessionId },
             { QStringLiteral("token"), server.token },
@@ -260,7 +271,9 @@ void VoiceConnection::connectSocket()
     QUrl url(host.startsWith(QLatin1String("ws://")) ? host + QStringLiteral("/?v=8") : QStringLiteral("wss://%1/?v=8").arg(host));
     QNetworkRequest req(url);
     req.setHeader(QNetworkRequest::UserAgentHeader, Identity::instance().userAgent());
-    seqAck = -1;
+    // a resume says how far it got, a new session starts from nothing
+    if (!resuming)
+        seqAck = -1;
     ws.open(req);
 }
 
@@ -296,6 +309,12 @@ void VoiceConnection::onText(const QString &text)
         heartbeat();
         break;
     }
+    case Resumed:
+        qInfo("voice: resumed");
+        resuming = false;
+        reconnects = 0;
+        setState(State::Connected);
+        break;
     case HeartbeatAck:
         lastPing = int(clock.elapsed() - qint64(d.value(QStringLiteral("t")).toDouble()));
         break;
@@ -450,18 +469,34 @@ void VoiceConnection::onClosed()
     if (st == State::Failed)
         return;
     const int code = ws.closeCode();
+    lastCloseCode = code;
     qInfo("voice: socket closed, code %d, \"%s\"", code, qPrintable(ws.closeReason()));
-    // 4014: disconnected on purpose (kicked, moved, channel gone), 4004/4006: the session is no good,
-    // 4017: discord wants end to end encryption we couldn't do. the rest is worth another try
-    if (code == 4014 || code == 4004 || code == 4006 || code == 4011 || code == 4016 || code == 4017 || reconnects >= 5) {
+    // 4014: disconnected on purpose (kicked, moved, channel gone), 4004/4006/4009: the session is no
+    // good any more, 4017: discord wants end to end encryption we couldn't do, 4021/4022: rate
+    // limited, the call ended. the rest (a server restarting, the network dropping) is worth a resume
+    static const QList<int> final { 4004, 4006, 4009, 4011, 4014, 4016, 4017, 4021, 4022 };
+    if (final.contains(code) || reconnects >= 5) {
         stopAudio();
-        setState(State::Failed, code == 4017 ? tr("end to end encryption failed") : QString());
+        QString why;
+        if (code == 4017)
+            why = tr("end to end encryption failed");
+        else if (code == 4006 || code == 4009)
+            why = tr("the session ended");
+        else if (code == 4022)
+            why = tr("the call ended");
+        else if (reconnects >= 5)
+            why = tr("couldn't reconnect");
+        setState(State::Failed, why);
         return;
     }
     ++reconnects;
-    stopAudio();
     setState(State::Reconnecting);
-    dave = std::make_unique<Dave>(server.userId, server.channelId);
+    // only a session that got going can be resumed, one that didn't starts over
+    resuming = discovered && cipher->ready();
+    if (!resuming) {
+        stopAudio();
+        dave = std::make_unique<Dave>(server.userId, server.channelId);
+    }
     reconnectTimer.start(1000 * reconnects);
 }
 

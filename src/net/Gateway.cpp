@@ -123,6 +123,8 @@ void Gateway::stop()
     heartbeatTimer.stop();
     reconnectTimer.stop();
     ws.close(QWebSocketProtocol::CloseCodeNormal);
+    // out now, in case there's no event loop left to send it later (the app quitting)
+    ws.flush();
     setState(State::Offline);
 }
 

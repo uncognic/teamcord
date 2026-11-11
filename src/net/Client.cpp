@@ -199,6 +199,8 @@ void Client::login(const QString &token)
 void Client::logout()
 {
     ++attempt;
+    // a call doesn't outlive the account being here
+    leaveVoice();
     gateway.stop();
     rest.setToken({});
     store->clear();
@@ -870,6 +872,12 @@ void Client::joinVoice(Snowflake channelId)
     voiceSessionId.clear();
     voiceServer = {};
     gateway.updateVoiceState(voiceGuildId, channelId, voiceMute, voiceDeaf);
+}
+
+void Client::shutdown()
+{
+    leaveVoice();
+    gateway.stop();
 }
 
 void Client::leaveVoice()
@@ -2237,6 +2245,12 @@ void Client::storeMember(Snowflake guildId, const QJsonObject &m)
 void Client::handleReady(const QJsonObject &d)
 {
     store->clear();
+    // a new session (the old one couldn't be resumed): discord dropped our call with it, back in
+    if (voiceChannelId) {
+        voiceSessionId.clear();
+        voiceServer = {};
+        gateway.updateVoiceState(voiceGuildId, voiceChannelId, voiceMute, voiceDeaf);
+    }
     // pages still in flight belong to the store that was just cleared
     ++session;
     loading.clear();

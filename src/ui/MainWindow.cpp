@@ -54,6 +54,7 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTabBar>
+#include <QElapsedTimer>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -138,6 +139,12 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
     setCentralWidget(split);
 
     tray = new Tray(this);
+    // quitting some other way (windows logging off): no time to wait, but the leave goes out at least
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+        if (!quitting)
+            for (const auto &a : accounts)
+                a->client->shutdown();
+    });
     connect(tray, &Tray::notificationClicked, this, [this](Client *c, Snowflake channelId) {
         if (Account *a = accountOf(c))
             openChannel(a, channelId, false);
@@ -588,6 +595,18 @@ void MainWindow::wireAccount(Account *a)
         a->voice->setMuted(muteAct->isChecked());
         a->voice->setDeafened(deafenAct->isChecked());
         connect(a->voice, &VoiceConnection::stateChanged, this, &MainWindow::updateVoiceStatus);
+        // given up on: out of the channel too, rather than sitting in it for everyone to see while
+        // hearing nothing. moved or kicked is the gateway's to say
+        QPointer<VoiceConnection> vc = a->voice;
+        connect(a->voice, &VoiceConnection::stateChanged, this, [this, a, vc](VoiceConnection::State s) {
+            if (s != VoiceConnection::State::Failed || vc->endedByDiscord())
+                return;
+            statusBar()->showMessage(vc->statusText(), 15000);
+            QTimer::singleShot(0, a->client, [a, vc] {
+                if (vc && a->voice == vc)
+                    a->client->leaveVoice();
+            });
+        });
         connect(a->voice, &VoiceConnection::speakingChanged, this,
                 [this, a](Snowflake user, bool on) { nav->setSpeaking(indexOf(a), user, on); });
         nav->setInVoice(indexOf(a), server.channelId);
@@ -1059,13 +1078,19 @@ void MainWindow::saveLayout() const
 
 void MainWindow::closeEvent(QCloseEvent *e)
 {
+    if (quitting) {
+        QMainWindow::closeEvent(e);
+        return;
+    }
     saveLayout();
-    if (!quitting && tray && tray->closesToTray()) {
+    if (tray && tray->closesToTray()) {
         hide();
         e->ignore();
         return;
     }
-    QMainWindow::closeEvent(e);
+    // the way out goes through quit(), which leaves calls first
+    e->ignore();
+    quit();
 }
 
 void MainWindow::changeEvent(QEvent *e)
@@ -1081,9 +1106,27 @@ void MainWindow::changeEvent(QEvent *e)
 
 void MainWindow::quit()
 {
+    if (quitting)
+        return;
     quitting = true;
-    close();
-    QApplication::quit();
+    saveLayout();
+    hide();
+    // out of the call and offline now: without this discord keeps us in the voice channel, and
+    // online, until it notices the connection's gone, which can take a minute or more
+    for (const auto &a : accounts)
+        a->client->shutdown();
+    // the goodbyes need the event loop to get out. not forever if the network's gone
+    auto *wait = new QTimer(this);
+    QElapsedTimer waited;
+    waited.start();
+    connect(wait, &QTimer::timeout, this, [this, waited] {
+        bool done = true;
+        for (const auto &a : accounts)
+            done = done && a->client->finished();
+        if (done || waited.elapsed() > 1500)
+            QApplication::quit();
+    });
+    wait->start(25);
 }
 
 void MainWindow::setupMenus()
