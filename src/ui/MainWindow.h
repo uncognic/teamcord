@@ -150,6 +150,8 @@ private:
     void openCallVideo();
     // the sounds there are, in a menu under the button, for the call we're in
     void showSoundboard();
+    // a bot's form: its text fields in a dialog, sent back on submit
+    void showModal(Client *client, Snowflake channelId, const QJsonObject &modal);
     // our own stream as it goes out
     void openStreamPreview(Account *a);
     // who's in our call besides us, and a sound when that changes (if announce)

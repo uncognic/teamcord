@@ -1214,6 +1214,33 @@ QString Client::runCommand(Snowflake channelId, const QString &text)
     return {};
 }
 
+void Client::submitModal(const QJsonObject &modal, Snowflake channelId, const QList<std::pair<QString, QString>> &values)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c)
+        return;
+    // each field back in a row of its own, as the form had them
+    QJsonArray rows;
+    for (const auto &[id, value] : values)
+        rows << QJsonObject { { str("type"), 1 },
+                              { str("components"), QJsonArray { QJsonObject { { str("type"), 4 }, { str("custom_id"), id }, { str("value"), value } } } } };
+    const QString appId = modal.value(str("application")).toObject().value(str("id")).toString();
+    QJsonObject body { { str("type"), 5 },
+                       { str("application_id"), appId },
+                       { str("channel_id"), QString::number(channelId) },
+                       { str("session_id"), gateway.session() },
+                       { str("nonce"), QString::number(snowflakeNow(nonceSeq++)) },
+                       { str("data"), QJsonObject { { str("id"), modal.value(str("id")) },
+                                                    { str("custom_id"), modal.value(str("custom_id")) },
+                                                    { str("components"), rows } } } };
+    if (c->guildId)
+        body.insert(str("guild_id"), QString::number(c->guildId));
+    rest.post(QStringLiteral("/interactions"), QJsonDocument(body).toJson(QJsonDocument::Compact), [this](const RestReply &r) {
+        if (!r.ok())
+            emit requestFailed(tr("The form didn't go through: %1").arg(r.error));
+    });
+}
+
 void Client::useComponent(Snowflake channelId, Snowflake messageId, int row, int index, const QStringList &values)
 {
     const Message *m = store->message(channelId, messageId);
@@ -2799,6 +2826,9 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         const Snowflake sound = json::id(d.value(str("sound_id")));
         if (sound && channel == voiceChannelId)
             emit soundboardPlayed(json::id(d.value(str("user_id"))), sound, d.value(str("sound_volume")).toDouble(1.0));
+    } else if (type == QLatin1String("INTERACTION_MODAL_CREATE")) {
+        // a bot answered with a form to fill in
+        emit modalWanted(d);
     } else if (type == QLatin1String("INTERACTION_FAILURE")) {
         emit requestFailed(tr("The bot didn't respond."));
     } else if (type == QLatin1String("MESSAGE_POLL_VOTE_ADD") || type == QLatin1String("MESSAGE_POLL_VOTE_REMOVE")) {

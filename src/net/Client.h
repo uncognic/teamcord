@@ -170,6 +170,8 @@ public:
     void fetchCommands(Snowflake channelId);
     // "/name sub option:value ...": sent to the bot. what's wrong with it, or empty when it went
     QString runCommand(Snowflake channelId, const QString &text);
+    // a bot's form, filled in: each field's custom id and what was written
+    void submitModal(const QJsonObject &modal, Snowflake channelId, const QList<std::pair<QString, QString>> &values);
     // a bot's button clicked, or a select menu's choice (values), on a message
     void useComponent(Snowflake channelId, Snowflake messageId, int row, int index, const QStringList &values = {});
     // our vote in a poll, all of it (empty takes it back)
@@ -240,6 +242,8 @@ signals:
     void customStatusChanged();
     // slash commands for a server (or dm channel) arrived
     void commandsLoaded(Snowflake scope);
+    // a bot wants a form filled in (the modal as discord sent it)
+    void modalWanted(const QJsonObject &modal);
     void soundboardLoaded(Snowflake guildId);
     // a soundboard sound played in our call, to play here
     void soundboardPlayed(Snowflake userId, Snowflake soundId, double volume);

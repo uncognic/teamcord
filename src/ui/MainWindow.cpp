@@ -70,6 +70,7 @@
 #include <QStatusBar>
 #include <QTabBar>
 #include <QDesktopServices>
+#include <QJsonArray>
 #include <QElapsedTimer>
 #include <QTimer>
 #include <QToolBar>
@@ -731,6 +732,9 @@ void MainWindow::wirePane(Account *a, ChannelPane *pn)
         cl->votePoll(pn->channelId(), messageId, ids);
     });
     connect(pn, &ChannelPane::commandsWanted, cl, &Client::fetchCommands);
+    // only the main pane opens a bot's form, once, for the channel on screen
+    if (pn == a->pane)
+        connect(cl, &Client::modalWanted, this, [this, cl, pn](const QJsonObject &modal) { showModal(cl, pn->channelId(), modal); });
     connect(cl, &Client::commandsLoaded, pn, [pn] { pn->refreshCompletions(); });
     connect(pn, &ChannelPane::commandRequested, this, [this, cl](Snowflake channelId, const QString &text) {
         const QString problem = cl->runCommand(channelId, text);
@@ -1113,6 +1117,77 @@ void MainWindow::openStreamPreview(Account *a)
 #else
     Q_UNUSED(a);
 #endif
+}
+
+void MainWindow::showModal(Client *client, Snowflake channelId, const QJsonObject &modal)
+{
+    auto *d = new QDialog(this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setWindowTitle(modal.value(QStringLiteral("title")).toString());
+    auto *form = new QFormLayout(d);
+    // text inputs (type 4), in their rows or inside labels (the newer kind)
+    struct Field {
+        QString id;
+        bool required;
+        QLineEdit *line = nullptr;
+        QPlainTextEdit *box = nullptr;
+        QString text() const { return line ? line->text() : box->toPlainText(); }
+    };
+    auto fields = std::make_shared<QList<Field>>();
+    const std::function<void(const QJsonArray &, const QString &)> walk = [&](const QJsonArray &list, const QString &outerLabel) {
+        for (const QJsonValue &v : list) {
+            const QJsonObject o = v.toObject();
+            const int type = o.value(QStringLiteral("type")).toInt();
+            if (type == 1)
+                walk(o.value(QStringLiteral("components")).toArray(), outerLabel);
+            else if (type == 18) // a label around one input
+                walk(QJsonArray { o.value(QStringLiteral("component")).toObject() }, o.value(QStringLiteral("label")).toString());
+            else if (type == 10)
+                form->addRow(new QLabel(o.value(QStringLiteral("content")).toString(), d));
+            else if (type == 4) {
+                Field f;
+                f.id = o.value(QStringLiteral("custom_id")).toString();
+                f.required = o.value(QStringLiteral("required")).toBool(true);
+                const QString label = outerLabel.isEmpty() ? o.value(QStringLiteral("label")).toString() : outerLabel;
+                const int maxLen = o.value(QStringLiteral("max_length")).toInt(4000);
+                QWidget *w;
+                if (o.value(QStringLiteral("style")).toInt(1) == 2) {
+                    f.box = new QPlainTextEdit(o.value(QStringLiteral("value")).toString(), d);
+                    f.box->setPlaceholderText(o.value(QStringLiteral("placeholder")).toString());
+                    f.box->setMinimumSize(360, 90);
+                    w = f.box;
+                } else {
+                    f.line = new QLineEdit(o.value(QStringLiteral("value")).toString(), d);
+                    f.line->setPlaceholderText(o.value(QStringLiteral("placeholder")).toString());
+                    f.line->setMaxLength(maxLen);
+                    f.line->setMinimumWidth(360);
+                    w = f.line;
+                }
+                form->addRow(f.required ? label + QStringLiteral(" *") : label, w);
+                *fields << f;
+            }
+        }
+    };
+    walk(modal.value(QStringLiteral("components")).toArray(), QString());
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, d);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Submit"));
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, d, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, d, [d, client, channelId, modal, fields] {
+        QList<std::pair<QString, QString>> values;
+        for (const Field &f : std::as_const(*fields)) {
+            if (f.required && f.text().trimmed().isEmpty()) {
+                QMessageBox::warning(d, d->windowTitle(), tr("Fill in everything marked *."));
+                return;
+            }
+            values.append({ f.id, f.text() });
+        }
+        client->submitModal(modal, channelId, values);
+        d->accept();
+    });
+    d->show();
+    d->raise();
+    d->activateWindow();
 }
 
 void MainWindow::showSoundboard()
