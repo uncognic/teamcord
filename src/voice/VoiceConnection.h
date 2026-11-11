@@ -2,8 +2,10 @@
 
 #include "model/Types.h"
 
+#include <QAudioFormat>
 #include <QElapsedTimer>
 #include <QHash>
+#include <QMap>
 #include <QObject>
 #include <QTimer>
 #include <QWebSocket>
@@ -21,7 +23,6 @@ namespace tc {
 
 class Dave;
 class TransportCipher;
-class VoiceMixer;
 
 // one call: the voice server's websocket, the udp stream of encrypted audio both ways, opus,
 // discord's end to end encryption on top, and the microphone and speakers
@@ -77,6 +78,8 @@ private:
     void sendFrame(const QByteArray &pcm48kMono);
     void setSpeaking(bool on);
     void receivePacket(const QByteArray &packet);
+    // keeps the speakers fed: what's due from each jitter buffer, mixed
+    void playout();
     void setState(State s, const QString &why = {});
     void markSpeaking(Snowflake userId);
 
@@ -112,6 +115,27 @@ private:
 
     OpusEncoder *encoder = nullptr;
     QHash<quint32, OpusDecoder *> decoders;
+    // per ssrc: packets by (unwrapped) sequence number, waiting their turn. a little is kept back
+    // before playing so packets arriving late or out of order still make it
+    struct Jitter {
+        QMap<qint64, QByteArray> packets;
+        qint64 highest = -1;
+        quint16 highestRaw = 0;
+        qint64 next = 0;
+        qint64 lastReal = -1; // the last one that was really there
+        bool playing = false;
+        bool begun = false; // next means something once it has played
+        // packets to have before starting: 80 ms, what the speakers are kept ahead by plus 30 ms
+        // for packets running late. more when they do
+        int target = 4;
+        qint64 waitingSince = 0;
+        int concealed = 0; // made up frames in a row
+        qint64 lastLate = 0;
+    };
+    QHash<quint32, Jitter> jitter;
+    // their next 20 ms (or more) of 48 kHz stereo, 0 when they've stopped
+    int nextFrame(quint32 ssrc, Jitter &j, qint16 *pcm);
+    QTimer playoutTimer;
     QHash<quint32, Snowflake> ssrcUsers;
     QHash<Snowflake, qint64> lastHeard; // ms, for the speaking lights
 
@@ -121,7 +145,9 @@ private:
     QByteArray frameBuffer;  // 48 kHz mono int16, cut into 20 ms frames
     double micRatePos = 0;   // resampling position into the device's samples
     QAudioSink *speakers = nullptr;
-    VoiceMixer *mixer = nullptr;
+    QIODevice *speakerIo = nullptr; // written to as frames come due
+    QAudioFormat outFormat;
+    double outPos = 0;              // resampling position into the next 48 kHz block
     bool muted = false;
     bool deafened = false;
     bool talking = false;

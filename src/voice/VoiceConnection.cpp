@@ -111,64 +111,6 @@ QAudioDevice pickDevice(const QList<QAudioDevice> &all, const QAudioDevice &fall
 
 } // namespace
 
-// what everyone says, mixed, for the speakers: per ssrc queues of 48 kHz stereo floats, pulled by
-// the audio sink and turned into whatever format it runs at
-class VoiceMixer : public QIODevice
-{
-public:
-    VoiceMixer(const QAudioFormat &format, QObject *parent) : QIODevice(parent), out(format) { open(QIODevice::ReadOnly); }
-
-    // decoded 48 kHz stereo int16
-    void push(quint32 ssrc, const qint16 *pcm, int frames, float volume)
-    {
-        QList<float> &q = queues[ssrc];
-        for (int i = 0; i < frames * 2; ++i)
-            q << pcm[i] / 32768.0f * volume;
-        // more than a third of a second behind: catch up rather than lag further
-        if (q.size() > Rate * 2 / 3)
-            q.remove(0, q.size() - Rate * 2 / 10);
-    }
-    void forget(quint32 ssrc) { queues.remove(ssrc); }
-    bool deaf = false;
-
-protected:
-    qint64 readData(char *data, qint64 maxlen) override
-    {
-        const int bytesPerSample = out.bytesPerSample();
-        const int channels = out.channelCount();
-        const qint64 frames = maxlen / (qint64(bytesPerSample) * channels);
-        const double step = double(Rate) / out.sampleRate();
-        for (qint64 i = 0; i < frames; ++i) {
-            // the 48 kHz frame this output frame falls on, each queue moves along by step
-            float left = 0, right = 0;
-            pos += step;
-            const int advance = int(pos);
-            pos -= advance;
-            for (auto it = queues.begin(); it != queues.end(); ++it) {
-                QList<float> &q = it.value();
-                if (q.size() >= 2) {
-                    left += q.at(0);
-                    right += q.at(1);
-                }
-                q.remove(0, std::min<qsizetype>(q.size(), qsizetype(advance) * 2));
-            }
-            if (deaf)
-                left = right = 0;
-            char *frame = data + i * bytesPerSample * channels;
-            for (int c = 0; c < channels; ++c)
-                putSample(frame + c * bytesPerSample, out.sampleFormat(), channels == 1 ? (left + right) / 2 : c % 2 ? right : left);
-        }
-        return frames * bytesPerSample * channels;
-    }
-    qint64 writeData(const char *, qint64) override { return -1; }
-    qint64 bytesAvailable() const override { return 1 << 20; }
-
-private:
-    QAudioFormat out;
-    QHash<quint32, QList<float>> queues;
-    double pos = 0;
-};
-
 VoiceConnection::VoiceConnection(const VoiceServer &s, QObject *parent)
     : QObject(parent), server(s)
 {
@@ -216,6 +158,10 @@ VoiceConnection::VoiceConnection(const VoiceServer &s, QObject *parent)
         }
     });
     silenceTimer.start();
+    playoutTimer.setTimerType(Qt::PreciseTimer);
+    playoutTimer.setInterval(5);
+    connect(&playoutTimer, &QTimer::timeout, this, &VoiceConnection::playout);
+    playoutTimer.start();
     qApp->installEventFilter(this);
     // a headset plugged in or out, the default changed in windows, another one picked in the
     // preferences: the call moves over. windows says so a few times in a row, so once it settles
@@ -398,8 +344,7 @@ void VoiceConnection::onText(const QString &text)
             }
             if (OpusDecoder *dec = decoders.take(it.key()))
                 opus_decoder_destroy(dec);
-            if (mixer)
-                mixer->forget(it.key());
+            jitter.remove(it.key());
             it = ssrcUsers.erase(it);
         }
         break;
@@ -587,23 +532,158 @@ void VoiceConnection::receivePacket(const QByteArray &p)
     const QByteArray frame = dave->decrypt(user, plain);
     if (frame.isEmpty())
         return;
-    OpusDecoder *&dec = decoders[theirs];
+    // the silent frames discord sends after someone stops
+    if (frame.size() > 3)
+        markSpeaking(user);
+    if (!speakerIo)
+        return; // nothing to play it on
+
+    // into their jitter buffer by sequence number, played out at the speakers' pace
+    Jitter &j = jitter[theirs];
+    const quint16 seq = qFromBigEndian<quint16>(p.constData() + 2);
+    const qint64 at = j.highest < 0 ? qint64(seq) : j.highest + qint16(quint16(seq - j.highestRaw));
+    if (at > j.highest) {
+        j.highest = at;
+        j.highestRaw = seq;
+    }
+    if (j.begun && at < j.next) {
+        // too late, already covered for (or the spurt it belonged to is over): wait a little
+        // longer from now on
+        j.target = qMin(j.target + 1, 10);
+        j.lastLate = clock.elapsed();
+        return;
+    }
+    if (!j.playing && j.packets.isEmpty())
+        j.waitingSince = clock.elapsed();
+    j.packets.insert(at, frame);
+    // someone flooding us, or a clock gone wrong: start over
+    if (j.packets.size() > 50) {
+        j.packets.clear();
+        j.playing = false;
+    }
+}
+
+int VoiceConnection::nextFrame(quint32 ssrc, Jitter &j, qint16 *pcm)
+{
+    OpusDecoder *&dec = decoders[ssrc];
     if (!dec) {
         int err = 0;
         dec = opus_decoder_create(Rate, 2, &err);
         if (!dec)
-            return;
+            return 0;
     }
-    qint16 pcm[FrameSamples * 2 * 6]; // up to 120 ms
-    const int frames = opus_decode(dec, reinterpret_cast<const unsigned char *>(frame.constData()), opus_int32(frame.size()), pcm,
-                                   FrameSamples * 6, 0);
-    if (frames <= 0)
+    for (;;) {
+        int frames = 0;
+        const auto found = j.packets.constFind(j.next);
+        if (found != j.packets.constEnd()) {
+            frames = opus_decode(dec, reinterpret_cast<const unsigned char *>(found->constData()), opus_int32(found->size()), pcm,
+                                 FrameSamples * 6, 0);
+            j.packets.erase(found);
+            j.concealed = 0;
+            j.lastReal = j.next;
+        } else if (j.packets.isEmpty()) {
+            // nothing more: they stopped talking, or the network's slow. cover a little, then stop.
+            // their next words carry on from the last real packet, not from what was made up
+            if (++j.concealed > 3) {
+                j.playing = false;
+                j.next = j.lastReal + 1;
+                return 0;
+            }
+            frames = opus_decode(dec, nullptr, 0, pcm, FrameSamples, 0);
+        } else if (j.packets.firstKey() - j.next > 5) {
+            // a big hole (they paused, the network hiccuped): carry on from what's there
+            j.next = j.packets.firstKey();
+            j.lastReal = j.next - 1;
+            continue;
+        } else {
+            // lost: the next packet's forward error correction has it, or opus makes something up
+            const auto after = j.packets.constFind(j.next + 1);
+            if (after != j.packets.constEnd())
+                frames = opus_decode(dec, reinterpret_cast<const unsigned char *>(after->constData()), opus_int32(after->size()), pcm,
+                                     FrameSamples, 1);
+            else
+                frames = opus_decode(dec, nullptr, 0, pcm, FrameSamples, 0);
+        }
+        ++j.next;
+        // anything older than where we are is no use now
+        while (!j.packets.isEmpty() && j.packets.firstKey() < j.next)
+            j.packets.erase(j.packets.begin());
+        return std::max(frames, 0);
+    }
+}
+
+void VoiceConnection::playout()
+{
+    if (!speakers || !speakerIo) {
+        jitter.clear();
         return;
-    // the silent frames discord sends after someone stops
-    if (frame.size() > 3)
-        markSpeaking(user);
-    if (mixer)
-        mixer->push(theirs, pcm, frames, float(userVolume(user)));
+    }
+    const qint64 now = clock.elapsed();
+    for (auto it = jitter.begin(); it != jitter.end(); ++it) {
+        Jitter &j = it.value();
+        // a while without a late packet: a shorter wait again
+        if (j.target > 4 && now - j.lastLate > 30000) {
+            j.target -= 1;
+            j.lastLate = now;
+        }
+        // enough to start on, or a few that have waited as long as that would take (a short "ok")
+        if (!j.playing && !j.packets.isEmpty() && (j.packets.size() >= j.target || now - j.waitingSince >= j.target * 20)) {
+            j.playing = true;
+            j.begun = true;
+            j.next = j.packets.firstKey();
+            j.lastReal = j.next - 1;
+            j.concealed = 0;
+        }
+    }
+
+    // keep the device about this far ahead and no further: each frame is decided on (played,
+    // rebuilt from the next one's error correction, or made up) as late as that allows, which
+    // gives a late packet the most time to turn up. the waiting itself happens in the jitter buffers
+    constexpr int LeadMs = 50;
+    const int bytesPerFrame = outFormat.bytesPerFrame();
+    const double step = double(Rate) / outFormat.sampleRate();
+    for (int guard = 0; guard < 10; ++guard) {
+        const qint64 queuedUs = outFormat.durationForBytes(qint32(speakers->bufferSize() - speakers->bytesFree()));
+        if (queuedUs >= LeadMs * 1000)
+            break;
+        // one 20 ms block, everyone who's talking mixed in
+        float mix[FrameSamples * 2] = {};
+        bool any = false;
+        for (auto it = jitter.begin(); it != jitter.end(); ++it) {
+            Jitter &j = it.value();
+            if (!j.playing)
+                continue;
+            qint16 pcm[FrameSamples * 2 * 6]; // up to 120 ms
+            const int frames = std::min(nextFrame(it.key(), j, pcm), FrameSamples);
+            if (frames <= 0)
+                continue;
+            any = true;
+            const float volume = float(userVolume(ssrcUsers.value(it.key()))) / 32768.0f;
+            for (int i = 0; i < frames * 2; ++i)
+                mix[i] += pcm[i] * volume;
+        }
+        if (!any)
+            break; // nobody: let the device run dry, it picks up again when someone talks
+        // into the device's rate and format
+        const int channels = outFormat.channelCount();
+        const int bytesPerSample = outFormat.bytesPerSample();
+        QByteArray block;
+        block.reserve(qsizetype(FrameSamples / step + 2) * bytesPerFrame);
+        while (outPos < FrameSamples) {
+            const int at = int(outPos);
+            const float left = mix[at * 2], right = mix[at * 2 + 1];
+            const qsizetype o = block.size();
+            block.resize(o + bytesPerFrame);
+            for (int c = 0; c < channels; ++c)
+                putSample(block.data() + o + c * bytesPerSample, outFormat.sampleFormat(),
+                          channels == 1 ? (left + right) / 2 : c % 2 ? right : left);
+            outPos += step;
+        }
+        outPos -= FrameSamples;
+        if (speakers->bytesFree() < block.size())
+            break;
+        speakerIo->write(block);
+    }
 }
 
 void VoiceConnection::markSpeaking(Snowflake userId)
@@ -644,12 +724,13 @@ void VoiceConnection::startAudio()
     const QAudioDevice outDev = pickDevice(QMediaDevices::audioOutputs(), QMediaDevices::defaultAudioOutput(), wantOut);
 
     if (wantOut != QLatin1String("off")) {
-        const QAudioFormat outFormat = formatFor(outDev, 2);
+        outFormat = formatFor(outDev, 2);
         speakers = new QAudioSink(outDev, outFormat, this);
-        speakers->setBufferSize(outFormat.bytesForDuration(80000)); // 80 ms, low delay without crackling
-        mixer = new VoiceMixer(outFormat, this);
-        mixer->deaf = deafened;
-        speakers->start(mixer);
+        // room for a bit more than playout() keeps in it
+        speakers->setBufferSize(outFormat.bytesForDuration(150000));
+        // pushed to: what's written is played next. pulling makes some devices take 85 ms at a time
+        speakerIo = speakers->start();
+        outPos = 0;
     }
 
     // "off": listening only
@@ -679,8 +760,8 @@ void VoiceConnection::stopAudio()
         delete speakers;
         speakers = nullptr;
     }
-    delete mixer;
-    mixer = nullptr;
+    speakerIo = nullptr;
+    jitter.clear();
     micBuffer.clear();
     frameBuffer.clear();
 }
@@ -835,8 +916,8 @@ void VoiceConnection::setMuted(bool m)
 void VoiceConnection::setDeafened(bool d)
 {
     deafened = d;
-    if (mixer)
-        mixer->deaf = d;
+    if (d)
+        jitter.clear();
     setMuted(d || muted);
 }
 
