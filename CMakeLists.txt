@@ -63,7 +63,7 @@ if(TEAMCORD_VOICE)
     # watching streams: windows decodes h264 itself (media foundation). elsewhere the system's
     # ffmpeg if it's there (libavcodec-dev / ffmpeg-devel), without it streams can't be watched
     if(WIN32)
-        target_link_libraries(teamcord PRIVATE mfplat mfuuid wmcodecdspuuid ole32)
+        target_link_libraries(teamcord PRIVATE mfplat mfuuid wmcodecdspuuid ole32 mmdevapi)
     else()
         find_package(PkgConfig)
         if(PkgConfig_FOUND)

@@ -5,6 +5,7 @@
 #include <QCapturableWindow>
 #include <QDialog>
 
+class QCheckBox;
 class QComboBox;
 class QListWidget;
 class QScreen;
@@ -22,10 +23,13 @@ public:
     QScreen *screen() const;
     QCapturableWindow window() const;
     VideoSource::Settings settings() const;
+    // what the computer plays goes with it
+    bool withSound() const;
 
 private:
     QListWidget *sources;
     QComboBox *quality;
+    QCheckBox *sound;
     QList<QCapturableWindow> windows;
 };
 

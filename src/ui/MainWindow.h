@@ -99,6 +99,7 @@ private:
         Snowflake watchOnceIn = 0; // someone to watch as soon as we're in their call
         class VideoSource *sharing = nullptr; // our own go live
         class VideoSource *camera = nullptr;  // our camera in the call
+        class SystemAudio *sharingSound = nullptr;
         QString sharingKey;
     };
 

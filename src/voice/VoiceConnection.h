@@ -62,6 +62,8 @@ public:
     void sendVideoFrame(const QByteArray &annexB, bool keyframe, quint32 timestamp90k);
     // our camera in a call: on says what we'll send (setOutgoingVideo first), off says it stopped
     void setCamera(bool on);
+    // our stream's sound: what the computer plays, 48 kHz stereo int16
+    void sendSound(const QByteArray &stereo48k);
     bool sendingVideo() const { return streaming() || cameraOn; }
     // what the stream's in, when discord has said (h264 is all that shows)
     QString streamCodec() const { return videoCodec; }
@@ -103,6 +105,7 @@ private:
     void followDevices();
     void onMicrophone();
     void sendFrame(const QByteArray &pcm48kMono);
+    void sendAudioPacket(const QByteArray &opus);
     void setSpeaking(bool on);
     void receivePacket(const QByteArray &packet);
     void receiveVideo(const QByteArray &packet, const QByteArray &payload);
@@ -202,6 +205,9 @@ private:
     std::array<SentPacket, SentKept> sentVideo;
     QTimer senderReportTimer;
     bool cameraOn = false;
+    QByteArray soundBuffer;
+    bool soundSetUp = false;
+    int soundQuiet = 0;
     // their next 20 ms (or more) of 48 kHz stereo, 0 when they've stopped
     int nextFrame(quint32 ssrc, Jitter &j, qint16 *pcm);
     QTimer playoutTimer;

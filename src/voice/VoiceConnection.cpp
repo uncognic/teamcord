@@ -1177,7 +1177,52 @@ void VoiceConnection::sendFrame(const QByteArray &mono)
     } else {
         return;
     }
+    sendAudioPacket(opus);
+}
 
+void VoiceConnection::sendSound(const QByteArray &stereo48k)
+{
+    if (!streaming() || st != State::Connected || !encoder || !udp || !discovered)
+        return;
+    if (!soundSetUp) {
+        // music and games, not a voice: the full band, a bit more of it
+        opus_encoder_ctl(encoder, OPUS_SET_APPLICATION(OPUS_APPLICATION_AUDIO));
+        opus_encoder_ctl(encoder, OPUS_SET_BITRATE(128000));
+        soundSetUp = true;
+    }
+    soundBuffer += stereo48k;
+    constexpr qsizetype FrameBytes = FrameSamples * 2 * 2;
+    while (soundBuffer.size() >= FrameBytes) {
+        const auto *pcm = reinterpret_cast<const qint16 *>(soundBuffer.constData());
+        double sum = 0;
+        for (int i = 0; i < FrameSamples * 2; ++i)
+            sum += double(pcm[i]) * pcm[i];
+        // nothing playing: nothing sent, after the five silent frames discord wants
+        const bool audible = std::sqrt(sum / (FrameSamples * 2)) / 32768.0 > 0.0002;
+        QByteArray opus;
+        if (audible) {
+            soundQuiet = 0;
+            if (!talking)
+                setSpeaking(true);
+            opus.resize(MaxPacket);
+            const int n = opus_encode(encoder, pcm, FrameSamples, reinterpret_cast<unsigned char *>(opus.data()), MaxPacket);
+            opus.truncate(std::max(n, 0));
+        } else if (talking && ++soundQuiet <= 5) {
+            opus = QByteArray("\xF8\xFF\xFE", 3);
+            if (soundQuiet == 5)
+                setSpeaking(false);
+        }
+        soundBuffer.remove(0, FrameBytes);
+        if (!opus.isEmpty())
+            sendAudioPacket(opus);
+    }
+    // behind by more than a fifth of a second: catch up
+    if (soundBuffer.size() > FrameBytes * 10)
+        soundBuffer.clear();
+}
+
+void VoiceConnection::sendAudioPacket(const QByteArray &opus)
+{
     const QByteArray frame = dave->encrypt(ssrc, opus);
     if (frame.isEmpty())
         return;

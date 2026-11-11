@@ -33,6 +33,7 @@
 #include "voice/SharePicker.h"
 #include "voice/CallVideoWindow.h"
 #include "voice/Sounds.h"
+#include "voice/SystemAudio.h"
 #include "voice/StreamWindow.h"
 #include "voice/VideoDecoder.h"
 #include <QCameraDevice>
@@ -703,6 +704,8 @@ void MainWindow::wireAccount(Account *a)
             const VideoSource::Settings s = a->sharing->settings();
             vc->setOutgoingVideo(s.size, s.fps, s.kbps);
             connect(a->sharing, &VideoSource::frameEncoded, vc, &VoiceConnection::sendVideoFrame);
+            if (a->sharingSound)
+                connect(a->sharingSound, &SystemAudio::pcm, vc, &VoiceConnection::sendSound);
             connect(vc, &VoiceConnection::keyframeWanted, a->sharing, &VideoSource::requestKeyframe);
             connect(vc, &VoiceConnection::stateChanged, this, [this, vc](VoiceConnection::State s) {
                 if (s == VoiceConnection::State::Failed)
@@ -1003,6 +1006,14 @@ void MainWindow::toggleScreenShare()
     }
     a->sharing = picker.screen() ? new VideoSource(picker.screen(), picker.settings(), this)
                                  : new VideoSource(picker.window(), picker.settings(), this);
+    if (picker.withSound()) {
+        a->sharingSound = new SystemAudio(this);
+        if (!a->sharingSound->ok()) {
+            statusBar()->showMessage(tr("Going live without sound: %1").arg(a->sharingSound->error()), 15000);
+            delete a->sharingSound;
+            a->sharingSound = nullptr;
+        }
+    }
     connect(a->sharing, &VideoSource::failed, this, [this, a](const QString &why) {
         statusBar()->showMessage(tr("Couldn't capture: %1").arg(why), 15000);
         // not from inside the capture's own signal: ending the stream deletes it
@@ -1022,6 +1033,8 @@ void MainWindow::endStream(Account *a, const QString &key, const QString &why)
     if (key == a->sharingKey) {
         delete a->sharing;
         a->sharing = nullptr;
+        delete a->sharingSound;
+        a->sharingSound = nullptr;
         a->sharingKey.clear();
         if (!why.isEmpty())
             statusBar()->showMessage(tr("Your stream ended: %1").arg(why), 15000);

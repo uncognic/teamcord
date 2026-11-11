@@ -2,6 +2,7 @@
 
 #include "ui/Icons.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -72,6 +73,9 @@ SharePicker::SharePicker(QWidget *parent)
         quality->addItem(tr(q.name));
     quality->setCurrentIndex(std::clamp(QSettings().value(QStringLiteral("voice/shareQuality"), 0).toInt(), 0, int(std::size(qualities)) - 1));
     form->addRow(tr("Quality"), quality);
+    sound = new QCheckBox(tr("Include sound (everything playing except Teamcord)"), this);
+    sound->setChecked(QSettings().value(QStringLiteral("voice/shareSound"), true).toBool());
+    form->addRow(sound);
     layout->addLayout(form);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
@@ -80,6 +84,7 @@ SharePicker::SharePicker(QWidget *parent)
     go->setDefault(true);
     connect(buttons, &QDialogButtonBox::accepted, this, [this] {
         QSettings().setValue(QStringLiteral("voice/shareQuality"), quality->currentIndex());
+        QSettings().setValue(QStringLiteral("voice/shareSound"), sound->isChecked());
         accept();
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -100,6 +105,11 @@ QCapturableWindow SharePicker::window() const
     const QListWidgetItem *item = sources->currentItem();
     const int i = item ? item->data(WindowRole).toInt() : -1;
     return i >= 0 && i < windows.size() ? windows[i] : QCapturableWindow();
+}
+
+bool SharePicker::withSound() const
+{
+    return sound->isChecked();
 }
 
 VideoSource::Settings SharePicker::settings() const
