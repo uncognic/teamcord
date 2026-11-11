@@ -940,12 +940,12 @@ void MainWindow::wirePane(Account *a, ChannelPane *pn)
     });
 }
 
-void MainWindow::openSplit(Account *a, Snowflake channelId)
+void MainWindow::openSplit(Account *a, Snowflake channelId, bool bringForward)
 {
     const Channel *c = a->store->channel(channelId);
     if (!c || c->kind == ChannelKind::Category)
         return;
-    if (current != a)
+    if (bringForward && current != a)
         setCurrent(a);
     // already beside: there it is
     for (const QPointer<ChannelPane> &s : std::as_const(a->splits))
@@ -1792,6 +1792,13 @@ void MainWindow::saveLayout() const
         if (const Account *a = tabAccount(i))
             open << a->key + QLatin1Char(':') + QString::number(tabChannel(i));
     s.setValue(QStringLiteral("session/tabs"), open);
+    // the splits beside them, the same way
+    QStringList split;
+    for (const auto &acc : accounts)
+        for (const QPointer<ChannelPane> &p : acc->splits)
+            if (p && p->channelId())
+                split << acc->key + QLatin1Char(':') + QString::number(p->channelId());
+    s.setValue(QStringLiteral("session/splits"), split);
     if (current)
         s.setValue(QStringLiteral("session/current"), current->key + QLatin1Char(':') + QString::number(pane->channelId()));
 }
@@ -2500,6 +2507,9 @@ void MainWindow::restoreTabs(Account *a)
     }
     if (const int i = tabFor(a, mine(front)); i >= 0 && i != tabs->currentIndex())
         tabs->setCurrentIndex(i);
+    for (const QString &entry : s.value(QStringLiteral("session/splits")).toStringList())
+        if (const Channel *c = a->store->channel(mine(entry)); c && c->kind != ChannelKind::Voice && c->kind != ChannelKind::Category)
+            openSplit(a, c->id, false);
 }
 
 void MainWindow::applyWindowPrefs()

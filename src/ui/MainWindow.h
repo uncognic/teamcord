@@ -113,7 +113,7 @@ private:
     // a pane's signals to its account: the main pane's, and each split's
     void wirePane(Account *a, ChannelPane *pn);
     // another channel beside the one in the tab (ripcord's split view), and closing one
-    void openSplit(Account *a, Snowflake channelId);
+    void openSplit(Account *a, Snowflake channelId, bool bringForward = true);
     void closeSplit(Account *a, ChannelPane *split);
     // the account on screen: store, client and pane point at it
     void setCurrent(Account *a);
