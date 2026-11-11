@@ -194,6 +194,8 @@ signals:
     void streamServerReady(const tc::VoiceServer &server);
     void streamEnded(const QString &key, const QString &reason);
     void streamPaused(const QString &key, bool paused);
+    // who's watching a stream (ours, mostly), as discord last said
+    void streamViewers(const QString &key, const QList<Snowflake> &viewers);
     // a dm's call started, changed who it rings, or ended. ringingUs when it's calling us
     void callChanged(Snowflake channelId, bool ringingUs);
     // someone else's message was deleted or edited and went into the message log

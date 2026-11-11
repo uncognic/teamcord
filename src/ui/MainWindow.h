@@ -100,6 +100,8 @@ private:
         class VideoSource *sharing = nullptr; // our own go live
         class VideoSource *camera = nullptr;  // our camera in the call
         class SystemAudio *sharingSound = nullptr;
+        QList<Snowflake> sharingViewers;
+        QPointer<class StreamWindow> sharingPreview; // what we're sending, for ourselves
         QString sharingKey;
     };
 
@@ -139,6 +141,8 @@ private:
     // someone's camera picture, into the call video window (opening it the first time, if wanted)
     void showCallVideo(Account *a, Snowflake userId, const QVideoFrame &frame);
     void openCallVideo();
+    // our own stream as it goes out
+    void openStreamPreview(Account *a);
     // who's in our call besides us, and a sound when that changes (if announce)
     QSet<Snowflake> callPeopleNow(const Account *a) const;
     void noteCallPeople(Account *a);

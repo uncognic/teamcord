@@ -2296,6 +2296,10 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
                 it->channelId = json::id(d.value(str("rtc_channel_id")));
             }
             emit streamPaused(key, d.value(str("paused")).toBool());
+            QList<Snowflake> viewers;
+            for (const QJsonValue &v : d.value(str("viewer_ids")).toArray())
+                viewers << json::id(v);
+            emit streamViewers(key, viewers);
             streamMaybeReady(key);
         }
     } else if (type == QLatin1String("STREAM_SERVER_UPDATE")) {

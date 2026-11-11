@@ -741,6 +741,17 @@ void MainWindow::wireAccount(Account *a)
             why = tr("The stream ended.");
         endStream(a, key, why);
     });
+    connect(cl, &Client::streamViewers, this, [this, a](const QString &key, const QList<Snowflake> &viewers) {
+        if (key != a->sharingKey)
+            return;
+        // someone new: a sound like someone joining, and the count in the status bar
+        for (Snowflake v : viewers)
+            if (!a->sharingViewers.contains(v) && v != a->store->selfId)
+                sounds::play(sounds::Cue::SomeoneJoined);
+        a->sharingViewers = viewers;
+        a->sharingViewers.removeAll(a->store->selfId);
+        updateVoiceStatus();
+    });
     connect(cl, &Client::streamPaused, this, [a](const QString &key, bool paused) {
         if (StreamWindow *w = a->streamWindows.value(key))
             w->setStatus(paused ? tr("Paused") : QString());
@@ -883,6 +894,28 @@ void MainWindow::watchStream(Account *a, Snowflake ownerId)
 #endif
 }
 
+void MainWindow::openStreamPreview(Account *a)
+{
+#ifdef TEAMCORD_VOICE
+    if (!a->sharing)
+        return;
+    if (!a->sharingPreview) {
+        // closing it doesn't end the stream, only the preview
+        a->sharingPreview = new StreamWindow(QString(), tr("Your stream (preview)"));
+        a->sharingPreview->resize(480, 290);
+        a->sharingPreview->setStatus(tr("What everyone watching sees"));
+        connect(a->sharing->preview(), &QVideoSink::videoFrameChanged, a->sharingPreview, [w = a->sharingPreview](const QVideoFrame &f) {
+            if (w && f.isValid())
+                w->showFrame(f);
+        });
+    }
+    a->sharingPreview->show();
+    a->sharingPreview->raise();
+#else
+    Q_UNUSED(a);
+#endif
+}
+
 void MainWindow::openCallVideo()
 {
 #ifdef TEAMCORD_VOICE
@@ -1014,6 +1047,8 @@ void MainWindow::toggleScreenShare()
             a->sharingSound = nullptr;
         }
     }
+    a->sharingViewers.clear();
+    openStreamPreview(a);
     connect(a->sharing, &VideoSource::failed, this, [this, a](const QString &why) {
         statusBar()->showMessage(tr("Couldn't capture: %1").arg(why), 15000);
         // not from inside the capture's own signal: ending the stream deletes it
@@ -1035,6 +1070,9 @@ void MainWindow::endStream(Account *a, const QString &key, const QString &why)
         a->sharing = nullptr;
         delete a->sharingSound;
         a->sharingSound = nullptr;
+        if (a->sharingPreview)
+            a->sharingPreview->close();
+        a->sharingViewers.clear();
         a->sharingKey.clear();
         if (!why.isEmpty())
             statusBar()->showMessage(tr("Your stream ended: %1").arg(why), 15000);
@@ -1184,6 +1222,17 @@ void MainWindow::updateVoiceStatus()
             if (a->voice->ping() >= 0)
                 text += tr(", %1 ms").arg(a->voice->ping());
         }
+    }
+    // live: how many are watching, and who
+    if (a->sharing) {
+        text += tr(", live (%n watching)", nullptr, int(a->sharingViewers.size()));
+        QStringList names;
+        const Channel *vc = a->store->channel(a->client->voiceChannel());
+        for (Snowflake v : std::as_const(a->sharingViewers))
+            names << a->store->nameIn(vc ? vc->guildId : 0, v);
+        voiceLabel->setToolTip(names.isEmpty() ? tr("Nobody's watching yet") : tr("Watching: %1").arg(names.join(QStringLiteral(", "))));
+    } else {
+        voiceLabel->setToolTip(QString());
     }
 #endif
     voiceLabel->setText(text);
