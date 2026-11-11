@@ -132,6 +132,9 @@ struct Reaction {
     bool animated = false;
     int count = 0;    // everyone's, super reactions included
     bool me = false;  // we added a normal one
+    int burst = 0;    // how many of count are super reactions
+    bool meBurst = false;
+    QColor burstColor; // what discord draws them with
     bool sameEmoji(const Reaction &o) const { return emojiId || o.emojiId ? emojiId == o.emojiId : name == o.name; }
 };
 
@@ -281,6 +284,7 @@ struct Message {
     QString threadName;
     int threadCount = 0; // messages in it, when discord said
     std::optional<Poll> poll;
+    bool forwarded = false; // content and attachments are another message's, sent on
 };
 
 } // namespace tc

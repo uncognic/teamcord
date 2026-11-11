@@ -1412,9 +1412,16 @@ void MessageDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, con
     for (int i = 0; i < L.reactions.size(); ++i) {
         const Reaction &rc = m.reactions.at(i);
         const QRect rr = L.reactions.at(i).translated(o);
-        p->fillRect(rr, rc.me ? c.mentionBg : c.embedBg);
+        p->fillRect(rr, rc.me || rc.meBurst ? c.mentionBg : c.embedBg);
         p->setPen(rc.me ? c.link : c.sectionBg);
         p->drawRect(rr.adjusted(0, 0, -1, -1));
+        // super reactions: their colour around it, and a spark in the corner
+        if (rc.burst > 0) {
+            const QColor glow = rc.burstColor.isValid() ? rc.burstColor : QColor(0xf0, 0xb2, 0x32);
+            p->setPen(QPen(glow, 1));
+            p->drawRect(rr.adjusted(1, 1, -2, -2));
+            p->fillRect(QRect(rr.right() - 4, rr.top() + 1, 3, 3), glow);
+        }
         p->setPen(c.text);
         const QString count = QLatin1Char(' ') + QString::number(rc.count);
         if (!emojiImage(rc)) {
@@ -1785,6 +1792,8 @@ void MessageView::mouseMoveEvent(QMouseEvent *e)
     if (m && reaction < m->reactions.size()) {
         const Reaction &r = m->reactions.at(reaction);
         tip = r.me ? tr("%1, click to remove yours").arg(r.emoji) : tr("%1, click to add yours").arg(r.emoji);
+        if (r.burst > 0)
+            tip += r.burst == 1 ? tr(" (1 super reaction)") : tr(" (%1 super reactions)").arg(r.burst);
     }
     const Snowflake author = authorAt(pos);
     const Snowflake reply = replyAt(pos);

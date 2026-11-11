@@ -1,5 +1,7 @@
 #include "ui/MessageMenu.h"
 
+#include "ui/QuickSwitcher.h"
+
 #include "model/Prefs.h"
 #include "model/Store.h"
 #include "net/Client.h"
@@ -131,6 +133,14 @@ void show(Client *client, const Store *store, ChannelPane *pane, Snowflake messa
             copy(QStringLiteral("https://discord.com/channels/%1/%2/%3").arg(where).arg(channelId).arg(messageId));
         });
         menu.addAction(tr("Copy Message ID"), [=] { copy(QString::number(messageId)); });
+        menu.addAction(tr("&Forward..."), [=] {
+            // where to: the quick switcher, picking instead of opening
+            if (!owner)
+                return;
+            auto *pick = new QuickSwitcher(store, {}, owner->window());
+            QObject::connect(pick, &QuickSwitcher::chosen, client, [=](Snowflake to, bool) { client->forwardMessage(channelId, messageId, to); });
+            pick->popup();
+        });
 
         if (m.authorId == store->selfId || client->canManageMessages(channelId)) {
             menu.addSeparator();

@@ -89,6 +89,11 @@ Reaction reaction(const QJsonObject &o)
     Reaction r = reactionEmoji(o.value(QStringLiteral("emoji")).toObject());
     r.count = o.value(QStringLiteral("count")).toInt();
     r.me = o.value(QStringLiteral("me")).toBool();
+    r.burst = o.value(QStringLiteral("count_details")).toObject().value(QStringLiteral("burst")).toInt();
+    r.meBurst = o.value(QStringLiteral("me_burst")).toBool();
+    const QJsonArray colors = o.value(QStringLiteral("burst_colors")).toArray();
+    if (!colors.isEmpty())
+        r.burstColor = QColor(colors.first().toString());
     return r;
 }
 
@@ -410,12 +415,24 @@ Message message(const QJsonObject &o, Snowflake selfId)
     }
     readThread(m, o);
 
-    for (const QJsonValue &v : o.value(QStringLiteral("embeds")).toArray()) {
+    // a forward (reference type 1): the message it carries is a snapshot, shown quoted
+    QJsonObject body = o;
+    const QJsonArray snapshots = o.value(QStringLiteral("message_snapshots")).toArray();
+    if (ref.value(QStringLiteral("type")).toInt() == 1 && !snapshots.isEmpty()) {
+        body = snapshots.first().toObject().value(QStringLiteral("message")).toObject();
+        QString quoted;
+        for (const QString &line : body.value(QStringLiteral("content")).toString().split(QLatin1Char('\n')))
+            quoted += QStringLiteral("> ") + line + QLatin1Char('\n');
+        m.content = (m.content.isEmpty() ? QString() : m.content + QLatin1Char('\n')) + QStringLiteral("-# \u21aa *Forwarded*\n") + quoted.trimmed();
+        m.forwarded = true;
+    }
+
+    for (const QJsonValue &v : body.value(QStringLiteral("embeds")).toArray()) {
         Embed e = embed(v.toObject());
         if (!e.title.isEmpty() || e.hasText() || e.mediaOnly())
             m.embeds << e;
     }
-    for (const QJsonValue &v : o.value(QStringLiteral("attachments")).toArray())
+    for (const QJsonValue &v : body.value(QStringLiteral("attachments")).toArray())
         m.attachments << attachment(v.toObject());
     for (const QJsonValue &v : o.value(QStringLiteral("reactions")).toArray())
         m.reactions << reaction(v.toObject());

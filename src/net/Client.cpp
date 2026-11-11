@@ -712,6 +712,11 @@ bool Client::applyReaction(Message &m, const Reaction &emoji, int delta, bool mi
                 return false;
             r.me = delta > 0;
         }
+        if (burst) {
+            r.burst = qMax(0, r.burst + delta);
+            if (mine)
+                r.meBurst = delta > 0;
+        }
         r.count += delta;
         if (r.count <= 0)
             m.reactions.removeAt(i);
@@ -722,6 +727,8 @@ bool Client::applyReaction(Message &m, const Reaction &emoji, int delta, bool mi
     Reaction r = emoji;
     r.count = 1;
     r.me = mine && !burst;
+    r.burst = burst ? 1 : 0;
+    r.meBurst = mine && burst;
     m.reactions << r;
     return true;
 }
@@ -933,6 +940,22 @@ QString Client::startStream()
     watching.insert(key, s);
     gateway.createStream(voiceGuildId, voiceChannelId);
     return key;
+}
+
+void Client::forwardMessage(Snowflake fromChannel, Snowflake messageId, Snowflake toChannel)
+{
+    const Channel *from = store->channel(fromChannel);
+    if (!from || !store->channel(toChannel))
+        return;
+    QList<json::Field> ref { { "type", 1 }, { "channel_id", QString::number(fromChannel) }, { "message_id", QString::number(messageId) } };
+    if (from->guildId)
+        ref << json::Field { "guild_id", QString::number(from->guildId) };
+    const QString nonce = QString::number(snowflakeNow(nonceSeq++));
+    rest.post(QStringLiteral("/channels/%1/messages").arg(toChannel),
+              json::object({ { "message_reference", json::object(ref) }, { "nonce", nonce }, { "flags", 0 } }).text, [this](const RestReply &r) {
+                  if (!r.ok())
+                      emit requestFailed(tr("Couldn't forward: %1").arg(r.error));
+              });
 }
 
 void Client::votePoll(Snowflake channelId, Snowflake messageId, const QList<int> &answerIds)
