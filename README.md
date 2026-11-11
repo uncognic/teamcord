@@ -17,6 +17,8 @@ dense text-first chat. Qt 6 Widgets and C++20, no web views, light on memory.
 - Search with filters (from:, mentions:, in:, has:, before:, after:, during:, pinned:, sort:), pinned
   messages, recent mentions, jumping to any message
 - Member lists, user cards with mutual servers and friends, custom status, profile editing, idle detection
+- Bots: buttons and select menus, forms, slash commands (with subcommands and typed options), and the
+  Apps commands on messages and users
 - Server info (roles and their permissions, channel overrides, emoji), scheduled events, stage channels
 - Muting, notification levels, highlight words, notification sounds per server or channel, invites
 - Tray icon, desktop notifications, taskbar flashing, dark and light themes, colour files
@@ -24,7 +26,8 @@ dense text-first chat. Qt 6 Widgets and C++20, no web views, light on memory.
 - Crash reports: a minidump (Windows) or backtrace (Linux), offered at the next start
 
 Voice channels and DM calls, end to end encrypted like Discord's own: push to talk, noise suppression
-(RNNoise), per person volume, global mute and deafen keys, call sounds. Cameras in calls, watching other
+(RNNoise), per person volume, global mute and deafen keys, call sounds, the soundboard, and server mute,
+deafen, move and disconnect for moderators. Cameras in calls, watching other
 people's Go Live streams, and going live with a screen or a window and its sound (H.264).
 
 Teamcord logs in with your own account. Discord doesn't allow third-party clients, so using one is at your
