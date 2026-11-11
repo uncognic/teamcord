@@ -636,6 +636,8 @@ void MainWindow::wireAccount(Account *a)
         if (a->pane->channelId() == channelId)
             a->pane->refreshHeader();
     });
+    connect(cl, &Client::voiceTakenOver, this,
+            [this] { statusBar()->showMessage(tr("The call moved to your other device."), 15000); });
     connect(cl, &Client::voiceEnded, this, [this, a] {
 #ifdef TEAMCORD_VOICE
         delete a->voice;

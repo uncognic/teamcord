@@ -175,6 +175,8 @@ signals:
     void voiceServerReady(const tc::VoiceServer &server);
     // we're out of the call: we left, were disconnected, or the channel went
     void voiceEnded();
+    // ended because we joined a call on another device
+    void voiceTakenOver();
     // a dm's call started, changed who it rings, or ended. ringingUs when it's calling us
     void callChanged(Snowflake channelId, bool ringingUs);
     // someone else's message was deleted or edited and went into the message log

@@ -904,6 +904,21 @@ void Client::setVoiceMuted(bool mute, bool deaf)
 void Client::handleOwnVoiceState(const QJsonObject &d)
 {
     const Snowflake channelId = json::id(d.value(str("channel_id")));
+    // each of our devices has its own session. the voice state is one per account though: a call
+    // joined on the phone takes it from here, the phone hanging up says nothing about ours
+    const QString sessionId = d.value(str("session_id")).toString();
+    const bool ours = voiceSessionId.isEmpty() || sessionId.isEmpty() || sessionId == voiceSessionId || sessionId == gateway.session();
+    if (!ours) {
+        if (channelId && voiceChannelId) {
+            voiceChannelId = 0;
+            voiceGuildId = 0;
+            voiceSessionId.clear();
+            voiceServer = {};
+            emit voiceEnded();
+            emit voiceTakenOver();
+        }
+        return;
+    }
     if (!channelId) {
         // disconnected by a moderator, the channel deleted, or our own leave coming back
         if (voiceChannelId) {
@@ -919,7 +934,7 @@ void Client::handleOwnVoiceState(const QJsonObject &d)
         return; // another device of ours is in a call, not this one
     // moved to another channel by a moderator
     voiceChannelId = channelId;
-    voiceSessionId = d.value(str("session_id")).toString();
+    voiceSessionId = sessionId;
     voiceMute = d.value(str("self_mute")).toBool();
     voiceDeaf = d.value(str("self_deaf")).toBool();
     voiceMaybeReady();
