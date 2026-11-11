@@ -1047,8 +1047,11 @@ void VoiceConnection::receiveRtcp(const QByteArray &p)
     QByteArray nonceBytes(12, '\0');
     memcpy(nonceBytes.data(), p.constData() + p.size() - 4, 4);
     QByteArray body;
-    if (!cipher->decrypt(nonceBytes, p.left(8), p.constData() + 8, p.size() - 8 - 4, body))
+    ++stats.rtcpIn;
+    if (!cipher->decrypt(nonceBytes, p.left(8), p.constData() + 8, p.size() - 8 - 4, body)) {
+        ++stats.rtcpUndecryptable;
         return;
+    }
     const QByteArray packet = p.left(8) + body;
     // possibly several, back to back
     for (qsizetype at = 0; at + 8 <= packet.size();) {
@@ -1059,6 +1062,8 @@ void VoiceConnection::receiveRtcp(const QByteArray &p)
         if (at + length > packet.size() || length < 12)
             break;
         const quint32 media = qFromBigEndian<quint32>(h + 8);
+        // what it was, and whether it was about our video
+        ++stats.rtcpKinds[QStringLiteral("%1/%2%3").arg(type).arg(fmt).arg(type >= 205 && media != videoSsrc ? QStringLiteral(" for %1").arg(media) : QString())];
         if (type == 206 && (fmt == 1 || fmt == 4) && (media == videoSsrc || fmt == 4)) {
             // a viewer can't go on without a fresh picture
             ++stats.keyframeAsks;
@@ -1122,9 +1127,15 @@ void VoiceConnection::logStats()
     const VideoStats s = std::exchange(stats, {});
     // dave: "e2ee" when our frames are sealed, "clear" while passed through as they are
     const char *e2ee = dave->version() == 0 ? "off" : dave->encrypting() ? "e2ee" : "clear";
-    if (s.framesSent || s.heldForKeyframe || s.unencryptable || s.keyframeAsks || s.resent)
-        qInfo("video out (5 s): %d frames (%d key), %d held for a keyframe, %d not encryptable, %d keyframe asks, %d resent, %d backlog drops, dave %s",
-              s.framesSent, s.keyframesSent, s.heldForKeyframe, s.unencryptable, s.keyframeAsks, s.resent, s.backlogDrops, e2ee);
+    if (s.framesSent || s.heldForKeyframe || s.unencryptable || s.keyframeAsks || s.resent) {
+        QStringList kinds;
+        for (auto it = s.rtcpKinds.cbegin(); it != s.rtcpKinds.cend(); ++it)
+            kinds << QStringLiteral("%1 x%2").arg(it.key()).arg(it.value());
+        qInfo("video out (5 s): %d frames (%d key), %d held for a keyframe, %d not encryptable, %d keyframe asks, %d resent, %d backlog drops, dave %s; "
+              "rtcp in %d (%d undecryptable)%s%s",
+              s.framesSent, s.keyframesSent, s.heldForKeyframe, s.unencryptable, s.keyframeAsks, s.resent, s.backlogDrops, e2ee, s.rtcpIn,
+              s.rtcpUndecryptable, kinds.isEmpty() ? "" : ": ", qPrintable(kinds.join(QStringLiteral(", "))));
+    }
     if (s.framesIn || s.undecryptable || s.nacked || s.rtxIn || s.keyframesAsked)
         qInfo("video in (5 s): %d frames (%d key), %d not decryptable, %d packets nacked, %d resent to us, %d keyframes asked for, dave %s",
               s.framesIn, s.keyframesIn, s.undecryptable, s.nacked, s.rtxIn, s.keyframesAsked, e2ee);

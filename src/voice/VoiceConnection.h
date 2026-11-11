@@ -233,6 +233,9 @@ private:
     // what happened to video, logged every few seconds while anything does
     struct VideoStats {
         int framesSent = 0, keyframesSent = 0, heldForKeyframe = 0, unencryptable = 0, keyframeAsks = 0, resent = 0, backlogDrops = 0;
+        // rtcp from the server while we send: how many, which kinds, and any that didn't decrypt
+        int rtcpIn = 0, rtcpUndecryptable = 0;
+        QMap<QString, int> rtcpKinds; // "type/fmt" -> count
         int framesIn = 0, keyframesIn = 0, undecryptable = 0, nacked = 0, rtxIn = 0, keyframesAsked = 0;
         bool any() const
         {
