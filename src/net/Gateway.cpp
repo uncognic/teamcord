@@ -38,6 +38,7 @@ enum Op {
     InvalidSession = 9,
     Hello = 10,
     HeartbeatAck = 11,
+    StreamCreate = 18,
     StreamDelete = 19,
     StreamWatch = 20,
     GuildSubscriptionsBulk = 37,
@@ -371,6 +372,16 @@ void Gateway::updateVoiceState(Snowflake guildId, Snowflake channelId, bool mute
 void Gateway::watchStream(const QString &streamKey)
 {
     sendOp(StreamWatch, json::object({ { "stream_key", streamKey } }).text);
+}
+
+void Gateway::createStream(Snowflake guildId, Snowflake channelId)
+{
+    const auto idOrNull = [](Snowflake id) { return id ? json::Raw(json::idString(id)) : json::Raw(QJsonValue(QJsonValue::Null)); };
+    sendOp(StreamCreate, json::object({ { "type", guildId ? "guild" : "call" },
+                                        { "guild_id", idOrNull(guildId) },
+                                        { "channel_id", json::idString(channelId) },
+                                        { "preferred_region", nullptr } })
+                             .text);
 }
 
 void Gateway::deleteStream(const QString &streamKey)

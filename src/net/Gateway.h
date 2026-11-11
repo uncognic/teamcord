@@ -42,6 +42,8 @@ public:
     // someone's go live stream in the call we're in: STREAM_CREATE and STREAM_SERVER_UPDATE
     // follow, or STREAM_DELETE. deleting one that isn't ours stops watching it
     void watchStream(const QString &streamKey);
+    // go live in the call we're in: the same events come back, for our own key
+    void createStream(Snowflake guildId, Snowflake channelId);
     void deleteStream(const QString &streamKey);
     // follow a channel's member sidebar (first 100 rows), typing and activities in its guild.
     // replaces what we followed in that guild before. answers come as GUILD_MEMBER_LIST_UPDATE

@@ -186,15 +186,17 @@ DAVEDecryptorHandle Dave::decryptorFor(Snowflake userId)
     return d;
 }
 
-QByteArray Dave::encrypt(quint32 ssrc, const QByteArray &opus)
+QByteArray Dave::encrypt(quint32 ssrc, const QByteArray &frame, bool video)
 {
     if (protocolVersion == 0)
-        return opus;
-    daveEncryptorAssignSsrcToCodec(encryptor, ssrc, DAVE_CODEC_OPUS);
-    QByteArray out(qsizetype(daveEncryptorGetMaxCiphertextByteSize(encryptor, DAVE_MEDIA_TYPE_AUDIO, size_t(opus.size()))), Qt::Uninitialized);
+        return frame;
+    // video keeps its nal headers readable (libdave knows which bytes), so it can still be packetized
+    const DAVEMediaType type = video ? DAVE_MEDIA_TYPE_VIDEO : DAVE_MEDIA_TYPE_AUDIO;
+    daveEncryptorAssignSsrcToCodec(encryptor, ssrc, video ? DAVE_CODEC_H264 : DAVE_CODEC_OPUS);
+    QByteArray out(qsizetype(daveEncryptorGetMaxCiphertextByteSize(encryptor, type, size_t(frame.size()))), Qt::Uninitialized);
     size_t written = 0;
-    const DAVEEncryptorResultCode r = daveEncryptorEncrypt(encryptor, DAVE_MEDIA_TYPE_AUDIO, ssrc, reinterpret_cast<const uint8_t *>(opus.constData()),
-                                                          size_t(opus.size()), reinterpret_cast<uint8_t *>(out.data()), size_t(out.size()), &written);
+    const DAVEEncryptorResultCode r = daveEncryptorEncrypt(encryptor, type, ssrc, reinterpret_cast<const uint8_t *>(frame.constData()),
+                                                          size_t(frame.size()), reinterpret_cast<uint8_t *>(out.data()), size_t(out.size()), &written);
     if (r != DAVE_ENCRYPTOR_RESULT_CODE_SUCCESS)
         return {};
     out.truncate(qsizetype(written));

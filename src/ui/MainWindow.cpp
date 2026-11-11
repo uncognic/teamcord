@@ -29,9 +29,12 @@
 #include "ui/Theme.h"
 
 #ifdef TEAMCORD_VOICE
+#include "voice/ScreenShare.h"
+#include "voice/SharePicker.h"
 #include "voice/Sounds.h"
 #include "voice/StreamWindow.h"
 #include "voice/VideoDecoder.h"
+#include "voice/VideoEncoder.h"
 #include "voice/VoiceConnection.h"
 #endif
 
@@ -682,6 +685,17 @@ void MainWindow::wireAccount(Account *a)
         vc->setDeafened(deafenAct->isChecked());
         a->streams.insert(server.streamKey, vc);
         const QString key = server.streamKey;
+        if (key == a->sharingKey && a->sharing) {
+            const ScreenShare::Settings s = a->sharing->settings();
+            vc->setOutgoingVideo(s.size, s.fps, s.kbps);
+            connect(a->sharing, &ScreenShare::frameEncoded, vc, &VoiceConnection::sendVideoFrame);
+            connect(vc, &VoiceConnection::keyframeWanted, a->sharing, &ScreenShare::requestKeyframe);
+            connect(vc, &VoiceConnection::stateChanged, this, [this, vc](VoiceConnection::State s) {
+                if (s == VoiceConnection::State::Failed)
+                    statusBar()->showMessage(tr("Your stream stopped: %1").arg(vc->statusText()), 15000);
+            });
+            return;
+        }
         connect(vc, &VoiceConnection::videoFrame, this, [a, key](Snowflake, const QVideoFrame &frame) {
             if (StreamWindow *w = a->streamWindows.value(key))
                 w->showFrame(frame);
@@ -848,10 +862,60 @@ void MainWindow::watchStream(Account *a, Snowflake ownerId)
 #endif
 }
 
+void MainWindow::toggleScreenShare()
+{
+#ifdef TEAMCORD_VOICE
+    Account *a = inCall();
+    if (!a) {
+        updateVoiceStatus();
+        return;
+    }
+    if (a->sharing) {
+        a->client->stopWatching(a->sharingKey);
+        updateVoiceStatus();
+        return;
+    }
+    if (!VideoEncoder::available()) {
+        statusBar()->showMessage(tr("This build can't share (it was built without ffmpeg's libavcodec)."), 10000);
+        updateVoiceStatus();
+        return;
+    }
+    SharePicker picker(this);
+    if (picker.exec() != QDialog::Accepted || (!picker.screen() && !picker.window().isValid())) {
+        updateVoiceStatus();
+        return;
+    }
+    a->sharingKey = a->client->startStream();
+    if (a->sharingKey.isEmpty()) {
+        updateVoiceStatus();
+        return;
+    }
+    a->sharing = picker.screen() ? new ScreenShare(picker.screen(), picker.settings(), this)
+                                 : new ScreenShare(picker.window(), picker.settings(), this);
+    connect(a->sharing, &ScreenShare::failed, this, [this, a](const QString &why) {
+        statusBar()->showMessage(tr("Couldn't capture: %1").arg(why), 15000);
+        // not from inside the capture's own signal: ending the stream deletes it
+        QTimer::singleShot(0, this, [a] {
+            if (a->sharing)
+                a->client->stopWatching(a->sharingKey);
+        });
+    });
+    updateVoiceStatus();
+#endif
+}
+
 void MainWindow::endStream(Account *a, const QString &key, const QString &why)
 {
 #ifdef TEAMCORD_VOICE
     delete a->streams.take(key);
+    if (key == a->sharingKey) {
+        delete a->sharing;
+        a->sharing = nullptr;
+        a->sharingKey.clear();
+        if (!why.isEmpty())
+            statusBar()->showMessage(tr("Your stream ended: %1").arg(why), 15000);
+        updateVoiceStatus();
+    }
     // the window stays to say why, unless it was closed
     if (StreamWindow *w = a->streamWindows.value(key)) {
         if (why.isEmpty())
@@ -967,6 +1031,14 @@ void MainWindow::updateVoiceStatus()
         return;
     Account *a = inCall();
     hangupAct->setVisible(a != nullptr);
+    if (shareAct) {
+#ifdef TEAMCORD_VOICE
+        shareAct->setVisible(a != nullptr);
+        shareAct->setChecked(a && a->sharing);
+        shareAct->setIcon(a && a->sharing ? icons::get(QStringLiteral("screen"), theme::colors().dnd) : icons::get(QStringLiteral("screen")));
+        shareAct->setToolTip(a && a->sharing ? tr("Stop sharing your screen") : tr("Share your screen"));
+#endif
+    }
     for (const auto &each : accounts)
         each->pane->callStrip()->setOurCall(each->client->voiceChannel());
     if (!a) {
@@ -1606,6 +1678,10 @@ void MainWindow::setupToolBar()
             setHotkeys();
     });
 #endif
+    shareAct = tb->addAction(icons::get(QStringLiteral("screen")), tr("Share your screen"));
+    shareAct->setCheckable(true);
+    shareAct->setVisible(false);
+    connect(shareAct, &QAction::triggered, this, &MainWindow::toggleScreenShare);
     hangupAct = tb->addAction(icons::get(QStringLiteral("hangup"), theme::colors().dnd), tr("Disconnect from voice"));
     hangupAct->setVisible(false);
     connect(hangupAct, &QAction::triggered, this, [this] {

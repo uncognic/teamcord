@@ -137,7 +137,10 @@ public:
     // someone's go live in the call we're in: watch it (its key back, empty when we're in no
     // call), and stop
     QString watchStream(Snowflake ownerId);
+    // stopping watching, or (our own key) ending our stream
     void stopWatching(const QString &key);
+    // go live in the call we're in: its key, empty when we're in none. streamServerReady follows
+    QString startStream();
     QString streamKey(Snowflake ownerId) const;
     void leaveVoice();
     void setVoiceMuted(bool mute, bool deaf);

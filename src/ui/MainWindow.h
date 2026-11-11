@@ -96,6 +96,8 @@ private:
         QHash<QString, class VoiceConnection *> streams;
         QHash<QString, QPointer<class StreamWindow>> streamWindows;
         Snowflake watchOnceIn = 0; // someone to watch as soon as we're in their call
+        class ScreenShare *sharing = nullptr; // our own go live
+        QString sharingKey;
     };
 
     Account *makeAccount(const QString &key);
@@ -125,6 +127,8 @@ private:
     // the voice channel (or dm call) someone is in, 0 if none we know of
     Snowflake voiceChannelOf(const Account *a, Snowflake userId) const;
     void endStream(Account *a, const QString &key, const QString &why);
+    // the share button: pick a screen or window and go live, or stop
+    void toggleScreenShare();
     // who's in our call besides us, and a sound when that changes (if announce)
     QSet<Snowflake> callPeopleNow(const Account *a) const;
     void noteCallPeople(Account *a);
@@ -198,6 +202,7 @@ private:
     QAction *muteAct = nullptr;
     QAction *deafenAct = nullptr;
     QAction *hangupAct = nullptr;
+    QAction *shareAct = nullptr;
     QByteArray paneSplit; // the chat and member list widths, the same for every account's pane
 };
 

@@ -50,7 +50,7 @@ public:
     int pendingTransition() const { return pending; }
 
     // our opus frame for this ssrc, encrypted. empty when it can't be sent yet
-    QByteArray encrypt(quint32 ssrc, const QByteArray &opus);
+    QByteArray encrypt(quint32 ssrc, const QByteArray &frame, bool video = false);
     // someone's frame, decrypted. empty if it doesn't decrypt
     QByteArray decrypt(Snowflake userId, const QByteArray &frame, bool video = false);
 

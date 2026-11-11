@@ -1,0 +1,32 @@
+#pragma once
+
+#include "voice/ScreenShare.h"
+
+#include <QCapturableWindow>
+#include <QDialog>
+
+class QComboBox;
+class QListWidget;
+class QScreen;
+
+namespace tc {
+
+// what to share before going live: a screen or a window, and how good
+class SharePicker : public QDialog
+{
+    Q_OBJECT
+public:
+    explicit SharePicker(QWidget *parent = nullptr);
+
+    // one of these is set once accepted
+    QScreen *screen() const;
+    QCapturableWindow window() const;
+    ScreenShare::Settings settings() const;
+
+private:
+    QListWidget *sources;
+    QComboBox *quality;
+    QList<QCapturableWindow> windows;
+};
+
+} // namespace tc

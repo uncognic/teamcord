@@ -5,6 +5,7 @@
 #include "voice/VideoDecoder.h"
 
 #include <QAudioFormat>
+#include <QSize>
 #include <QElapsedTimer>
 #include <QHash>
 #include <QMap>
@@ -14,6 +15,7 @@
 
 #include <QVideoFrame>
 
+#include <array>
 #include <map>
 #include <memory>
 
@@ -52,6 +54,12 @@ public:
     // a connection to someone's stream rather than to the call
     bool watching() const { return !server.streamKey.isEmpty(); }
     QString streamKey() const { return server.streamKey; }
+    // our own go live: we send the video on this one
+    bool streaming() const { return watching() && server.streamOwner && server.streamOwner == server.userId; }
+    // what we'll send, for the server to tell viewers: before it connects
+    void setOutgoingVideo(QSize size, int fps, int kbps);
+    // an encoded frame of our stream, out to the server
+    void sendVideoFrame(const QByteArray &annexB, bool keyframe, quint32 timestamp90k);
     // what the stream's in, when discord has said (h264 is all that shows)
     QString streamCodec() const { return videoCodec; }
 
@@ -67,6 +75,8 @@ signals:
     void speakingChanged(Snowflake userId, bool speaking);
     // a picture of someone's stream (only on a stream connection)
     void videoFrame(Snowflake userId, const QVideoFrame &frame);
+    // streaming: the next frame needs to be a keyframe (we just started, or a viewer lost some)
+    void keyframeWanted();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *e) override;
@@ -92,6 +102,11 @@ private:
     void receivePacket(const QByteArray &packet);
     void receiveVideo(const QByteArray &packet, const QByteArray &payload);
     void askForKeyframe(quint32 mediaSsrc);
+    void announceVideo();
+    void sendSealed(const QByteArray &header, const QByteArray &payload);
+    void receiveRtcp(const QByteArray &packet);
+    void resend(quint16 seq);
+    void sendSenderReport();
     // the end to end encryption group: the channel, or for a stream one less than its rtc server
     Snowflake daveGroup() const { return server.rtcServerId ? server.rtcServerId - 1 : server.channelId; }
     // keeps the speakers fed: what's due from each jitter buffer, mixed
@@ -161,6 +176,25 @@ private:
     std::map<quint32, VideoIn> video;
     QHash<quint32, Snowflake> videoUsers;
     QString videoCodec;
+    // our stream going out
+    quint32 videoSsrc = 0;
+    quint32 rtxSsrc = 0;
+    quint16 videoSeq = 0;
+    quint16 rtxSeq = 0;
+    quint32 lastVideoTimestamp = 0;
+    quint32 videoPackets = 0;
+    quint32 videoOctets = 0;
+    QSize outSize { 1280, 720 };
+    int outFps = 30;
+    int outKbps = 2500;
+    struct SentPacket {
+        quint16 seq = 0;
+        QByteArray header;
+        QByteArray payload;
+    };
+    static constexpr int SentKept = 512;
+    std::array<SentPacket, SentKept> sentVideo;
+    QTimer senderReportTimer;
     // their next 20 ms (or more) of 48 kHz stereo, 0 when they've stopped
     int nextFrame(quint32 ssrc, Jitter &j, qint16 *pcm);
     QTimer playoutTimer;

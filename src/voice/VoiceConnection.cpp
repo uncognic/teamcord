@@ -3,6 +3,7 @@
 #include "model/Prefs.h"
 #include "net/Identity.h"
 #include "voice/Dave.h"
+#include "voice/H264Packetizer.h"
 #include "voice/VideoDecoder.h"
 #include "voice/TransportCipher.h"
 
@@ -159,6 +160,8 @@ VoiceConnection::VoiceConnection(const VoiceServer &s, QObject *parent)
     discoveryTimer.setInterval(1000);
     // a few bytes every 5 s, as discord's own clients do: home routers forget a udp mapping that
     // only ever sees traffic coming in, and then nothing arrives (listening with the microphone off)
+    senderReportTimer.setInterval(5000);
+    connect(&senderReportTimer, &QTimer::timeout, this, &VoiceConnection::sendSenderReport);
     keepAliveTimer.setInterval(5000);
     connect(&keepAliveTimer, &QTimer::timeout, this, [this] {
         if (!udp || !discovered)
@@ -305,6 +308,16 @@ void VoiceConnection::onText(const QString &text)
               d.value(QStringLiteral("port")).toInt());
         udpHost = d.value(QStringLiteral("ip")).toString();
         udpPort = quint16(d.value(QStringLiteral("port")).toInt());
+        // what our video goes out on, when we're the one streaming
+        for (const QJsonValue &v : d.value(QStringLiteral("streams")).toArray()) {
+            const QJsonObject st = v.toObject();
+            if (!videoSsrc) {
+                videoSsrc = quint32(st.value(QStringLiteral("ssrc")).toDouble());
+                rtxSsrc = quint32(st.value(QStringLiteral("rtx_ssrc")).toDouble());
+                if (!rtxSsrc && videoSsrc)
+                    rtxSsrc = videoSsrc + 1;
+            }
+        }
         bool modeOk = false;
         for (const QJsonValue &m : d.value(QStringLiteral("modes")).toArray())
             modeOk = modeOk || m.toString() == QLatin1String(Mode);
@@ -345,6 +358,8 @@ void VoiceConnection::onText(const QString &text)
                 sendBinary(DaveKeyPackage, kp);
         }
         reconnects = 0;
+        if (streaming())
+            announceVideo();
         setState(State::Connected);
         startAudio();
         break;
@@ -559,7 +574,7 @@ void VoiceConnection::onUdp()
                                                          { QStringLiteral("priority"), 1000 },
                                                          { QStringLiteral("payload_type"), H264Type },
                                                          { QStringLiteral("rtx_payload_type"), H264RtxType },
-                                                         { QStringLiteral("encode"), false },
+                                                         { QStringLiteral("encode"), streaming() },
                                                          { QStringLiteral("decode"), true } } });
             send(SelectProtocol, select);
             continue;
@@ -570,6 +585,12 @@ void VoiceConnection::onUdp()
 
 void VoiceConnection::receivePacket(const QByteArray &p)
 {
+    // rtcp (payload types 200 to 206 where rtp's would be): what the server says about our video
+    if (p.size() >= 8 + TransportCipher::TagSize + 4 && quint8(p.at(1)) >= 200 && quint8(p.at(1)) <= 206) {
+        if (streaming())
+            receiveRtcp(p);
+        return;
+    }
     // rtp: payload type 120 is opus, 101 h264 on a stream. rtcp, retransmissions and the rest aren't for us
     const int payloadType = quint8(p.at(1)) & 0x7f;
     if (p.size() < 12 + TransportCipher::TagSize + 4 || (payloadType != OpusType && payloadType != H264Type) || !cipher->ready())
@@ -785,6 +806,147 @@ void VoiceConnection::receiveVideo(const QByteArray &packet, const QByteArray &p
         in.lastKeyframeAsk = clock.elapsed();
         askForKeyframe(theirs);
     }
+}
+
+void VoiceConnection::announceVideo()
+{
+    if (!videoSsrc)
+        return;
+    // what we send and how: the server forwards it to viewers once it knows
+    const QJsonObject res { { QStringLiteral("type"), QStringLiteral("fixed") },
+                            { QStringLiteral("width"), outSize.width() },
+                            { QStringLiteral("height"), outSize.height() } };
+    send(Video, QJsonObject {
+                    { QStringLiteral("audio_ssrc"), qint64(ssrc) },
+                    { QStringLiteral("video_ssrc"), qint64(videoSsrc) },
+                    { QStringLiteral("rtx_ssrc"), qint64(rtxSsrc) },
+                    { QStringLiteral("streams"),
+                      QJsonArray { QJsonObject { { QStringLiteral("type"), QStringLiteral("video") },
+                                                 { QStringLiteral("rid"), QStringLiteral("100") },
+                                                 { QStringLiteral("ssrc"), qint64(videoSsrc) },
+                                                 { QStringLiteral("rtx_ssrc"), qint64(rtxSsrc) },
+                                                 { QStringLiteral("active"), true },
+                                                 { QStringLiteral("quality"), 100 },
+                                                 { QStringLiteral("max_bitrate"), outKbps * 1000 },
+                                                 { QStringLiteral("max_framerate"), outFps },
+                                                 { QStringLiteral("max_resolution"), res } } } },
+                });
+    send(Speaking, QJsonObject { { QStringLiteral("speaking"), 1 }, { QStringLiteral("delay"), 0 }, { QStringLiteral("ssrc"), qint64(ssrc) } });
+    senderReportTimer.start();
+    emit keyframeWanted();
+}
+
+void VoiceConnection::setOutgoingVideo(QSize size, int fps, int kbps)
+{
+    outSize = size;
+    outFps = fps;
+    outKbps = kbps;
+}
+
+void VoiceConnection::sendSealed(const QByteArray &header, const QByteArray &payload)
+{
+    QByteArray nonceBytes(12, '\0');
+    qToBigEndian<quint32>(nonce, nonceBytes.data());
+    ++nonce;
+    QByteArray sealed;
+    if (cipher->encrypt(nonceBytes, header, payload.constData(), payload.size(), sealed))
+        udp->writeDatagram(header + sealed + nonceBytes.left(4), QHostAddress(udpHost), udpPort);
+}
+
+void VoiceConnection::sendVideoFrame(const QByteArray &annexB, bool keyframe, quint32 timestamp90k)
+{
+    Q_UNUSED(keyframe);
+    if (!streaming() || st != State::Connected || !videoSsrc || !udp || !cipher->ready())
+        return;
+    const QByteArray frame = dave->encrypt(videoSsrc, annexB, true);
+    if (frame.isEmpty())
+        return;
+    const QList<QByteArray> payloads = packetizeH264(frame);
+    for (qsizetype k = 0; k < payloads.size(); ++k) {
+        QByteArray header(12, '\0');
+        header[0] = char(0x80);
+        header[1] = char((k == payloads.size() - 1 ? 0x80 : 0) | H264Type);
+        qToBigEndian<quint16>(videoSeq, header.data() + 2);
+        qToBigEndian<quint32>(timestamp90k, header.data() + 4);
+        qToBigEndian<quint32>(videoSsrc, header.data() + 8);
+        // kept a moment in case the server asks for it again
+        sentVideo[videoSeq % SentKept] = { videoSeq, header, payloads[k] };
+        ++videoSeq;
+        sendSealed(header, payloads[k]);
+        ++videoPackets;
+        videoOctets += quint32(payloads[k].size());
+    }
+    lastVideoTimestamp = timestamp90k;
+}
+
+void VoiceConnection::receiveRtcp(const QByteArray &p)
+{
+    QByteArray nonceBytes(12, '\0');
+    memcpy(nonceBytes.data(), p.constData() + p.size() - 4, 4);
+    QByteArray body;
+    if (!cipher->decrypt(nonceBytes, p.left(8), p.constData() + 8, p.size() - 8 - 4, body))
+        return;
+    const QByteArray packet = p.left(8) + body;
+    // possibly several, back to back
+    for (qsizetype at = 0; at + 8 <= packet.size();) {
+        const auto *h = reinterpret_cast<const quint8 *>(packet.constData() + at);
+        const int fmt = h[0] & 0x1f;
+        const int type = h[1];
+        const qsizetype length = (qsizetype(qFromBigEndian<quint16>(h + 2)) + 1) * 4;
+        if (at + length > packet.size() || length < 12)
+            break;
+        const quint32 media = qFromBigEndian<quint32>(h + 8);
+        if (type == 206 && (fmt == 1 || fmt == 4) && (media == videoSsrc || fmt == 4)) {
+            // a viewer can't go on without a fresh picture
+            emit keyframeWanted();
+        } else if (type == 205 && fmt == 1 && media == videoSsrc) {
+            // lost packets: each entry is a sequence number and a bitmask of the 16 after it
+            for (qsizetype f = 12; f + 4 <= length; f += 4) {
+                const quint16 pid = qFromBigEndian<quint16>(h + f);
+                const quint16 mask = qFromBigEndian<quint16>(h + f + 2);
+                resend(pid);
+                for (int b = 0; b < 16; ++b)
+                    if (mask & (1 << b))
+                        resend(quint16(pid + b + 1));
+            }
+        }
+        at += length;
+    }
+}
+
+void VoiceConnection::resend(quint16 seq)
+{
+    const SentPacket &s = sentVideo[seq % SentKept];
+    if (s.seq != seq || s.header.isEmpty())
+        return;
+    // rtx (rfc 4588): its own ssrc and sequence, the original sequence number in front
+    QByteArray header = s.header;
+    header[1] = char((quint8(s.header.at(1)) & 0x80) | H264RtxType);
+    qToBigEndian<quint16>(rtxSeq++, header.data() + 2);
+    qToBigEndian<quint32>(rtxSsrc, header.data() + 8);
+    QByteArray payload(2, '\0');
+    qToBigEndian<quint16>(seq, payload.data());
+    sendSealed(header, payload + s.payload);
+}
+
+void VoiceConnection::sendSenderReport()
+{
+    if (!streaming() || !udp || !cipher->ready() || !videoSsrc)
+        return;
+    // rtcp sender report: wall clock and rtp clock side by side, and how much went out
+    QByteArray head(8, '\0');
+    head[0] = char(0x80);
+    head[1] = char(200);
+    qToBigEndian<quint16>(6, head.data() + 2);
+    qToBigEndian<quint32>(videoSsrc, head.data() + 4);
+    QByteArray body(20, '\0');
+    const qint64 ms = QDateTime::currentMSecsSinceEpoch();
+    qToBigEndian<quint32>(quint32(ms / 1000 + 2208988800ULL), body.data());
+    qToBigEndian<quint32>(quint32((ms % 1000) * 4294967ULL), body.data() + 4);
+    qToBigEndian<quint32>(lastVideoTimestamp, body.data() + 8);
+    qToBigEndian<quint32>(videoPackets, body.data() + 12);
+    qToBigEndian<quint32>(videoOctets, body.data() + 16);
+    sendSealed(head, body);
 }
 
 void VoiceConnection::askForKeyframe(quint32 mediaSsrc)

@@ -909,6 +909,21 @@ QString Client::watchStream(Snowflake ownerId)
     return key;
 }
 
+QString Client::startStream()
+{
+    const QString key = streamKey(store->selfId);
+    if (key.isEmpty() || watching.contains(key))
+        return key;
+    VoiceServer s;
+    s.streamKey = key;
+    s.streamOwner = store->selfId;
+    s.guildId = voiceGuildId;
+    s.userId = store->selfId;
+    watching.insert(key, s);
+    gateway.createStream(voiceGuildId, voiceChannelId);
+    return key;
+}
+
 void Client::stopWatching(const QString &key)
 {
     if (!watching.remove(key))
