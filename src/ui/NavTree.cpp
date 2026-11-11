@@ -37,6 +37,7 @@ QString channelIcon(ChannelKind k)
     case ChannelKind::Announcement: return QStringLiteral("announce");
     case ChannelKind::Forum: return QStringLiteral("forum");
     case ChannelKind::Voice: return QStringLiteral("speaker");
+    case ChannelKind::Stage: return QStringLiteral("stage");
     case ChannelKind::Thread: return QStringLiteral("thread");
     default: return QStringLiteral("hash");
     }
@@ -320,7 +321,8 @@ void NavTree::contextMenuEvent(QContextMenuEvent *e)
 QTreeWidgetItem *NavTree::addChannel(const Store *store, QTreeWidgetItem *parent, const Channel &c)
 {
     auto *item = new QTreeWidgetItem(parent);
-    const bool voice = c.kind == ChannelKind::Voice;
+    // a stage is a voice channel with an audience
+    const bool voice = c.kind == ChannelKind::Voice || c.kind == ChannelKind::Stage;
     item->setData(0, KindRole, voice ? VoiceChannel : TextChannel);
     item->setData(0, SubKindRole, int(c.kind));
     item->setData(0, IdRole, QVariant::fromValue<qulonglong>(c.id));
@@ -868,8 +870,19 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
             p->drawText(box, Qt::AlignCenter, live);
             right -= w + 3;
         }
+        // on a stage: a hand up asks to speak, the audience is quieter than the speakers
+        if (vs.handRaised && vs.suppress) {
+            QFont hand = theme::smallFont();
+            hand.setBold(true);
+            p->setFont(hand);
+            p->setPen(selected ? c.highlightText : c.idle);
+            const QString label = QStringLiteral("hand up");
+            const int w = QFontMetrics(hand).horizontalAdvance(label) + 4;
+            p->drawText(QRect(right - w, r.top(), w, r.height()), Qt::AlignRight | Qt::AlignVCenter, label);
+            right -= w + 3;
+        }
         p->setFont(font);
-        p->setPen(c.text);
+        p->setPen(vs.suppress && !selected ? c.textMuted : c.text);
         p->drawText(QRect(x, r.top(), right - x, r.height()), Qt::AlignLeft | Qt::AlignVCenter,
                     fm.elidedText(text, Qt::ElideRight, right - x));
         break;

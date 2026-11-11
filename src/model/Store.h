@@ -46,6 +46,7 @@ public:
     QSet<Snowflake> detached;                            // showing an older stretch, not up to the newest message
     QHash<Snowflake, QHash<Snowflake, Member>> members;  // per guild
     QHash<Snowflake, VoiceState> voiceStates;            // per user in a server voice channel
+    QHash<Snowflake, QList<ScheduledEvent>> events;      // per server, soonest first
     QHash<Snowflake, QList<MemberListRow>> memberLists;  // per guild, the list for the viewed channel
     QHash<Snowflake, QHash<Snowflake, qint64>> typing;   // channel -> user -> expiry (ms since epoch)
     QHash<Snowflake, Relationship> relationships;        // friends, requests and blocks, per user

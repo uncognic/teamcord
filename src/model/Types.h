@@ -208,6 +208,9 @@ struct VoiceState {
     bool deaf = false;
     bool streaming = false;
     bool video = false;
+    // on a stage: in the audience (not a speaker), and whether their hand is up
+    bool suppress = false;
+    bool handRaised = false;
     bool operator==(const VoiceState &) const = default;
 };
 
@@ -227,6 +230,22 @@ struct Sticker {
     Snowflake id = 0;
     QString name;
     int format = 1; // 1 png, 2 apng, 3 lottie, 4 gif
+};
+
+// something planned in a server: on a stage, in a voice channel, or somewhere else
+struct ScheduledEvent {
+    Snowflake id = 0;
+    Snowflake guildId = 0;
+    Snowflake channelId = 0; // the stage or voice channel, 0 for elsewhere
+    Snowflake creatorId = 0;
+    QString name;
+    QString description;
+    QString location;        // elsewhere: where
+    QDateTime start;
+    QDateTime end;
+    int status = 1;          // 1 scheduled, 2 happening now, 3 over, 4 cancelled
+    int userCount = 0;       // interested
+    bool interested = false; // we are
 };
 
 // a poll in a message: the question, the answers with their votes so far

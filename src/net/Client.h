@@ -165,6 +165,12 @@ public:
     // go live in the call we're in: its key, empty when we're in none. streamServerReady follows
     QString startStream();
     QString streamKey(Snowflake ownerId) const;
+    // on a stage: us asking to speak (or back to the audience), or a moderator moving someone
+    void setStageSpeaker(Snowflake channelId, Snowflake userId, bool speak);
+    bool canModerateStage(Snowflake channelId) const;
+    // a server's events, fresh, with how many are interested (eventsChanged when they're in)
+    void fetchEvents(Snowflake guildId);
+    void setInterested(Snowflake guildId, Snowflake eventId, bool interested);
     void leaveVoice();
     void setVoiceMuted(bool mute, bool deaf);
     // our camera's on in the call (the camera icon others see)
@@ -214,6 +220,8 @@ signals:
     void voiceTakenOver();
     // ours, set here or on another device
     void customStatusChanged();
+    // a server's scheduled events changed
+    void eventsChanged(Snowflake guildId);
     // a stream we asked to watch: where to connect, or that it's over (discord's reason:
     // stream_ended, stream_full, unauthorized, user_requested...)
     void streamServerReady(const tc::VoiceServer &server);
@@ -266,6 +274,9 @@ private:
     void applyCustomStatus();
     QHash<QString, VoiceServer> watching; // streams, by key: what's known of their server so far
     void streamMaybeReady(const QString &key);
+    void applyStageInstance(const QJsonObject &s, bool gone);
+    void sortEvents(Snowflake guildId);
+    void handleEvent(const QString &type, const QJsonObject &d);
     void handleCall(const QString &type, const QJsonObject &d);
     void handleVoiceServer(const QJsonObject &d);
     void storeRelationship(const QJsonObject &r);

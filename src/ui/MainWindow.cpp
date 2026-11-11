@@ -239,6 +239,29 @@ MainWindow::MainWindow(Store *store, Client *client, QWidget *parent)
             return;
         if (kind == NavTree::VoiceUser) {
 #ifdef TEAMCORD_VOICE
+            // on a stage: speaking or listening, ours to ask, a moderator's to decide
+            const Snowflake where = voiceChannelOf(a, id);
+            const Channel *ch = a->store->channel(where);
+            if (ch && ch->kind == ChannelKind::Stage) {
+                const VoiceState vs = a->store->voiceStates.value(id);
+                if (id == a->store->selfId) {
+                    if (vs.suppress)
+                        menu->addAction(vs.handRaised ? tr("Lower Your &Hand") : tr("Request to &Speak"), this, [a, where, raise = !vs.handRaised] {
+                            if (raise)
+                                a->client->setStageSpeaker(where, a->store->selfId, true);
+                            else
+                                a->client->setStageSpeaker(where, a->store->selfId, false);
+                        });
+                    else
+                        menu->addAction(tr("Become a &Listener"), this, [a, where] { a->client->setStageSpeaker(where, a->store->selfId, false); });
+                } else if (a->client->canModerateStage(where)) {
+                    if (vs.suppress)
+                        menu->addAction(tr("&Invite to Speak"), this, [a, where, id] { a->client->setStageSpeaker(where, id, true); });
+                    else
+                        menu->addAction(tr("Move to &Audience"), this, [a, where, id] { a->client->setStageSpeaker(where, id, false); });
+                }
+                menu->addSeparator();
+            }
             if (id == a->store->selfId)
                 return;
             if (a->store->voiceStates.value(id).streaming) {

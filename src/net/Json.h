@@ -51,6 +51,7 @@ Channel channel(const QJsonObject &o, Snowflake guildId);
 Role role(const QJsonObject &o);
 Member member(const QJsonObject &o);
 Poll poll(const QJsonObject &o);
+ScheduledEvent scheduledEvent(const QJsonObject &o);
 void applyPollResults(Poll &p, const QJsonObject &results);
 Message message(const QJsonObject &o, Snowflake selfId);
 // the thread a message started or points at, into threadId / threadName / threadCount

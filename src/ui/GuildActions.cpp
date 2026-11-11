@@ -1,5 +1,6 @@
 #include "ui/GuildActions.h"
 
+#include "ui/EventsDialog.h"
 #include "ui/ServerInfo.h"
 
 #include "model/Store.h"
@@ -156,6 +157,11 @@ void addServerItems(QMenu *menu, const Store *store, Client *client, QWidget *pa
                     target = c->id;
         if (target && owner)
             showInvite(store, client, owner, target);
+    });
+    const qsizetype planned = store->events.value(guildId).size();
+    menu->addAction(planned ? tr("&Events (%1)...").arg(planned) : tr("&Events..."), menu, [store, client, guildId, owner = QPointer<QWidget>(parent)] {
+        if (owner)
+            eventsdialog::show(store, client, guildId, owner);
     });
     menu->addAction(tr("Server &Info..."), menu, [store, guildId, owner = QPointer<QWidget>(parent)] {
         if (owner)

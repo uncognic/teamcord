@@ -22,6 +22,7 @@ void Store::clear()
     memberLists.clear();
     typing.clear();
     voiceStates.clear();
+    events.clear();
     relationships.clear();
     calls.clear();
     callMembers.clear();

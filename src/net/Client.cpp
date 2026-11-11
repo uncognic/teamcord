@@ -2283,6 +2283,8 @@ VoiceState Client::readVoiceState(const QJsonObject &vs)
     s.deaf = vs.value(str("deaf")).toBool();
     s.streaming = vs.value(str("self_stream")).toBool();
     s.video = vs.value(str("self_video")).toBool();
+    s.suppress = vs.value(str("suppress")).toBool();
+    s.handRaised = !vs.value(str("request_to_speak_timestamp")).toString().isEmpty();
     return s;
 }
 
@@ -2448,6 +2450,12 @@ void Client::onDispatch(const QString &type, const QJsonObject &d)
         const QString key = d.value(str("stream_key")).toString();
         if (watching.remove(key))
             emit streamEnded(key, d.value(str("reason")).toString());
+    } else if (type.startsWith(QLatin1String("GUILD_SCHEDULED_EVENT_"))) {
+        handleEvent(type, d);
+    } else if (type == QLatin1String("STAGE_INSTANCE_CREATE") || type == QLatin1String("STAGE_INSTANCE_UPDATE")) {
+        applyStageInstance(d, false);
+    } else if (type == QLatin1String("STAGE_INSTANCE_DELETE")) {
+        applyStageInstance(d, true);
     } else if (type == QLatin1String("VOICE_SERVER_UPDATE")) {
         handleVoiceServer(d);
     } else if (type == QLatin1String("CALL_CREATE") || type == QLatin1String("CALL_UPDATE") || type == QLatin1String("CALL_DELETE")) {
@@ -2753,6 +2761,144 @@ void Client::addGuild(const QJsonObject &g, const QJsonArray &selfMember)
     // the active threads we're in
     for (const QJsonValue &t : g.value(str("threads")).toArray())
         storeThread(guild.id, t.toObject());
+    // a live stage's topic stands in for the channel's
+    for (const QJsonValue &s : g.value(str("stage_instances")).toArray())
+        applyStageInstance(s.toObject(), false);
+    QList<ScheduledEvent> events;
+    for (const QJsonValue &e : g.value(str("guild_scheduled_events")).toArray())
+        events << json::scheduledEvent(e.toObject());
+    store->events.insert(guild.id, events);
+    sortEvents(guild.id);
+}
+
+void Client::sortEvents(Snowflake guildId)
+{
+    auto it = store->events.find(guildId);
+    if (it == store->events.end())
+        return;
+    // what's on now, then the soonest. over and cancelled ones go
+    it->removeIf([](const ScheduledEvent &e) { return e.status >= 3; });
+    std::sort(it->begin(), it->end(), [](const ScheduledEvent &a, const ScheduledEvent &b) {
+        return a.status != b.status ? a.status > b.status : a.start < b.start;
+    });
+}
+
+void Client::handleEvent(const QString &type, const QJsonObject &d)
+{
+    if (type.endsWith(QLatin1String("USER_ADD")) || type.endsWith(QLatin1String("USER_REMOVE"))) {
+        const bool add = type.endsWith(QLatin1String("ADD"));
+        auto it = store->events.find(json::id(d.value(str("guild_id"))));
+        if (it == store->events.end())
+            return;
+        for (ScheduledEvent &e : *it)
+            if (e.id == json::id(d.value(str("guild_scheduled_event_id")))) {
+                e.userCount = qMax(0, e.userCount + (add ? 1 : -1));
+                if (json::id(d.value(str("user_id"))) == store->selfId)
+                    e.interested = add;
+            }
+        emit eventsChanged(it.key());
+        return;
+    }
+    ScheduledEvent e = json::scheduledEvent(d);
+    QList<ScheduledEvent> &list = store->events[e.guildId];
+    for (qsizetype i = 0; i < list.size(); ++i)
+        if (list.at(i).id == e.id) {
+            // what we know that the update doesn't say
+            e.interested = list.at(i).interested;
+            if (!d.contains(str("user_count")))
+                e.userCount = list.at(i).userCount;
+            list.removeAt(i);
+            break;
+        }
+    if (!type.endsWith(QLatin1String("DELETE")))
+        list << e;
+    sortEvents(e.guildId);
+    emit eventsChanged(e.guildId);
+}
+
+void Client::fetchEvents(Snowflake guildId)
+{
+    // with how many are interested, and whether we are (the gateway's copy says neither)
+    const quint64 mine = attempt;
+    rest.get(QStringLiteral("/guilds/%1/scheduled-events?with_user_count=true").arg(guildId), [this, mine, guildId](const RestReply &r) {
+        if (attempt != mine || !r.ok())
+            return;
+        QList<ScheduledEvent> events;
+        for (const QJsonValue &v : r.json.array())
+            events << json::scheduledEvent(v.toObject());
+        // ours: which ones we said we'd go to
+        const QList<ScheduledEvent> before = store->events.value(guildId);
+        for (ScheduledEvent &e : events)
+            for (const ScheduledEvent &b : before)
+                if (b.id == e.id)
+                    e.interested = b.interested;
+        store->events.insert(guildId, events);
+        sortEvents(guildId);
+        emit eventsChanged(guildId);
+        rest.get(QStringLiteral("/users/@me/scheduled-events?guild_ids=%1").arg(guildId), [this, mine, guildId](const RestReply &r2) {
+            if (attempt != mine || !r2.ok())
+                return;
+            QSet<Snowflake> going;
+            for (const QJsonValue &v : r2.json.array())
+                going << json::id(v.toObject().value(str("guild_scheduled_event_id")));
+            for (ScheduledEvent &e : store->events[guildId])
+                e.interested = going.contains(e.id);
+            emit eventsChanged(guildId);
+        });
+    });
+}
+
+void Client::setInterested(Snowflake guildId, Snowflake eventId, bool interested)
+{
+    const QString path = QStringLiteral("/guilds/%1/scheduled-events/%2/users/@me").arg(guildId).arg(eventId);
+    const auto done = [this](const RestReply &r) {
+        if (!r.ok())
+            emit requestFailed(tr("Couldn't change that: %1").arg(r.error));
+    };
+    if (interested)
+        rest.put(path, {}, done);
+    else
+        rest.del(path, done);
+}
+
+void Client::applyStageInstance(const QJsonObject &s, bool gone)
+{
+    auto c = store->channels.find(json::id(s.value(str("channel_id"))));
+    if (c == store->channels.end())
+        return;
+    c->topic = gone ? QString() : s.value(str("topic")).toString();
+    emit structureChanged();
+}
+
+void Client::setStageSpeaker(Snowflake channelId, Snowflake userId, bool speak)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || !c->guildId)
+        return;
+    QList<json::Field> body { { "channel_id", QString::number(channelId) } };
+    if (userId == store->selfId && speak)
+        // ours: a raised hand, a moderator lets us up
+        body << json::Field { "request_to_speak_timestamp", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs) };
+    else
+        body << json::Field { "suppress", !speak };
+    // ours, back down: the hand goes down too
+    if (userId == store->selfId && !speak)
+        body << json::Field { "request_to_speak_timestamp", nullptr };
+    const QString who = userId == store->selfId ? QStringLiteral("@me") : QString::number(userId);
+    rest.patch(QStringLiteral("/guilds/%1/voice-states/%2").arg(c->guildId).arg(who), json::object(body).text, [this](const RestReply &r) {
+        if (!r.ok())
+            emit requestFailed(tr("Couldn't change who speaks: %1").arg(r.error));
+    });
+}
+
+bool Client::canModerateStage(Snowflake channelId) const
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || !c->guildId)
+        return false;
+    const auto g = store->guilds.constFind(c->guildId);
+    // mute members is what stage moderators have
+    return g != store->guilds.constEnd() && (permissions(*g, *c) & (1ull << 22));
 }
 
 void Client::storeThread(Snowflake guildId, const QJsonObject &t, std::optional<bool> joined)

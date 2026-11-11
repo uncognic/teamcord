@@ -349,6 +349,23 @@ Reaction reactionEmoji(const QJsonObject &e)
     return r;
 }
 
+ScheduledEvent scheduledEvent(const QJsonObject &o)
+{
+    ScheduledEvent e;
+    e.id = id(o.value(QStringLiteral("id")));
+    e.guildId = id(o.value(QStringLiteral("guild_id")));
+    e.channelId = id(o.value(QStringLiteral("channel_id")));
+    e.creatorId = id(o.value(QStringLiteral("creator_id")));
+    e.name = o.value(QStringLiteral("name")).toString();
+    e.description = o.value(QStringLiteral("description")).toString();
+    e.location = o.value(QStringLiteral("entity_metadata")).toObject().value(QStringLiteral("location")).toString();
+    e.start = QDateTime::fromString(o.value(QStringLiteral("scheduled_start_time")).toString(), Qt::ISODateWithMs);
+    e.end = QDateTime::fromString(o.value(QStringLiteral("scheduled_end_time")).toString(), Qt::ISODateWithMs);
+    e.status = o.value(QStringLiteral("status")).toInt(1);
+    e.userCount = o.value(QStringLiteral("user_count")).toInt();
+    return e;
+}
+
 Poll poll(const QJsonObject &o)
 {
     Poll p;
