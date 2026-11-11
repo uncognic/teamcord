@@ -33,6 +33,13 @@ public:
     // for a draft put away and brought back with its channel
     QHash<QString, QString> pickedSoFar() const { return picked; }
     void setPicked(const QHash<QString, QString> &p) { picked = p; }
+    // the list again, now (slash commands arrived)
+    void refreshNow() { refresh(); }
+
+signals:
+    // a slash was typed and this channel's commands aren't known yet
+    void commandsWanted(Snowflake channelId);
+    void commandPicked(const QString &name);
 
 private:
     struct Suggestion {
@@ -44,6 +51,7 @@ private:
         int score = 0;
     };
     void refresh();
+    void showList(const QList<Suggestion> &found);
     void pick();
     void hide();
     QList<Suggestion> people(const QString &query) const;

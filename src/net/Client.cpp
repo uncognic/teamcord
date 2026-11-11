@@ -969,6 +969,191 @@ void Client::forwardMessage(Snowflake fromChannel, Snowflake messageId, Snowflak
               });
 }
 
+void Client::fetchCommands(Snowflake channelId)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c)
+        return;
+    const Snowflake scope = c->guildId ? c->guildId : channelId;
+    const QString path = c->guildId ? QStringLiteral("/guilds/%1/application-command-index").arg(c->guildId)
+                                    : QStringLiteral("/channels/%1/application-command-index").arg(channelId);
+    // asked once: an empty list until it comes, so typing doesn't ask again
+    store->commands.insert(scope, {});
+    const quint64 mine = attempt;
+    rest.get(path, [this, mine, scope](const RestReply &r) {
+        if (attempt != mine || !r.ok())
+            return;
+        const QJsonObject o = r.json.object();
+        QHash<Snowflake, QString> apps;
+        for (const QJsonValue &v : o.value(str("applications")).toArray())
+            apps.insert(json::id(v.toObject().value(str("id"))), v.toObject().value(str("name")).toString());
+        QList<AppCommand> list;
+        for (const QJsonValue &v : o.value(str("application_commands")).toArray()) {
+            const QJsonObject c = v.toObject();
+            if (c.value(str("type")).toInt(1) != 1)
+                continue; // user and message commands live in menus, not after a slash
+            AppCommand cmd;
+            cmd.id = json::id(c.value(str("id")));
+            cmd.applicationId = json::id(c.value(str("application_id")));
+            cmd.name = c.value(str("name")).toString();
+            cmd.description = c.value(str("description")).toString();
+            cmd.appName = apps.value(cmd.applicationId);
+            cmd.raw = c;
+            list << cmd;
+        }
+        store->commands.insert(scope, list);
+        emit commandsLoaded(scope);
+    });
+}
+
+QString Client::runCommand(Snowflake channelId, const QString &text)
+{
+    const Channel *c = store->channel(channelId);
+    if (!c || !text.startsWith(QLatin1Char('/')))
+        return tr("Not a command.");
+    const Snowflake scope = c->guildId ? c->guildId : channelId;
+    QString args = text.mid(1).trimmed();
+    const QString name = args.section(QLatin1Char(' '), 0, 0);
+    args = args.section(QLatin1Char(' '), 1).trimmed();
+    // a copy that stays for as long as cmd points into it
+    const QList<AppCommand> known = store->commands.value(scope);
+    const AppCommand *cmd = nullptr;
+    for (const AppCommand &a : known)
+        if (a.name.compare(name, Qt::CaseInsensitive) == 0)
+            cmd = &a;
+    if (!cmd)
+        return tr("No command /%1 here.").arg(name);
+
+    // subcommands (and groups of them): the next words pick them
+    QJsonArray schema = cmd->raw.value(str("options")).toArray();
+    QList<QJsonObject> path;
+    for (;;) {
+        bool sub = false;
+        for (const QJsonValue &v : schema)
+            sub = sub || v.toObject().value(str("type")).toInt() <= 2;
+        if (!sub)
+            break;
+        const QString word = args.section(QLatin1Char(' '), 0, 0);
+        QJsonObject chosen;
+        QStringList names;
+        for (const QJsonValue &v : schema) {
+            names << v.toObject().value(str("name")).toString();
+            if (v.toObject().value(str("name")).toString().compare(word, Qt::CaseInsensitive) == 0)
+                chosen = v.toObject();
+        }
+        if (chosen.isEmpty())
+            return tr("/%1 needs one of: %2").arg(cmd->name, names.join(QStringLiteral(", ")));
+        path << QJsonObject { { str("type"), chosen.value(str("type")).toInt() }, { str("name"), chosen.value(str("name")).toString() } };
+        schema = chosen.value(str("options")).toArray();
+        args = args.section(QLatin1Char(' '), 1).trimmed();
+    }
+
+    // name:value pairs, a value running to the next name:. one option alone takes it all without the name
+    QHash<QString, QString> given;
+    static const QRegularExpression key(QStringLiteral("(?:^|\\s)([\\w-]+):"));
+    QList<QRegularExpressionMatch> keys;
+    for (auto it = key.globalMatch(args); it.hasNext();) {
+        const auto mm = it.next();
+        bool known = false;
+        for (const QJsonValue &v : schema)
+            known = known || v.toObject().value(str("name")).toString().compare(mm.captured(1), Qt::CaseInsensitive) == 0;
+        if (known)
+            keys << mm;
+    }
+    for (int i = 0; i < keys.size(); ++i) {
+        const qsizetype from = keys[i].capturedEnd(0);
+        const qsizetype to = i + 1 < keys.size() ? keys[i + 1].capturedStart(0) : args.size();
+        given.insert(keys[i].captured(1).toLower(), args.mid(from, to - from).trimmed());
+    }
+    if (keys.isEmpty() && !args.isEmpty() && !schema.isEmpty())
+        given.insert(schema.first().toObject().value(str("name")).toString().toLower(), args);
+
+    QJsonArray options;
+    for (const QJsonValue &v : schema) {
+        const QJsonObject def = v.toObject();
+        const QString optName = def.value(str("name")).toString();
+        const int type = def.value(str("type")).toInt();
+        const QString value = given.value(optName.toLower());
+        if (value.isEmpty()) {
+            if (def.value(str("required")).toBool())
+                return tr("/%1 needs %2: (%3)").arg(cmd->name, optName, def.value(str("description")).toString());
+            continue;
+        }
+        QJsonValue out;
+        static const QRegularExpression mention(QStringLiteral("<(?:@[!&]?|#)(\\d+)>"));
+        const auto idOf = [&](const QString &s) {
+            const auto mm = mention.match(s);
+            return mm.hasMatch() ? mm.captured(1) : (s.toULongLong() ? s : QString());
+        };
+        switch (type) {
+        case 4: { // integer
+            bool ok = false;
+            const qint64 n = value.toLongLong(&ok);
+            if (!ok)
+                return tr("%1 should be a whole number.").arg(optName);
+            out = n;
+            break;
+        }
+        case 10: { // number
+            bool ok = false;
+            const double n = value.toDouble(&ok);
+            if (!ok)
+                return tr("%1 should be a number.").arg(optName);
+            out = n;
+            break;
+        }
+        case 5: // boolean
+            out = QStringList { "true", "yes", "1", "on" }.contains(value.toLower());
+            break;
+        case 6: case 7: case 8: case 9: { // user, channel, role, mentionable: an id
+            const QString id = idOf(value);
+            if (id.isEmpty())
+                return tr("%1 should be picked with @ or # (or be an id).").arg(optName);
+            out = id;
+            break;
+        }
+        case 11:
+            return tr("Teamcord can't attach files to commands yet.");
+        default: { // string: one of its choices if it has them
+            QString chosen = value;
+            for (const QJsonValue &ch : def.value(str("choices")).toArray())
+                if (ch.toObject().value(str("name")).toString().compare(value, Qt::CaseInsensitive) == 0)
+                    chosen = ch.toObject().value(str("value")).toVariant().toString();
+            out = chosen;
+        }
+        }
+        options << QJsonObject { { str("type"), type }, { str("name"), optName }, { str("value"), out } };
+    }
+    // nested: the leaf options go in the innermost subcommand
+    for (auto it = path.rbegin(); it != path.rend(); ++it) {
+        QJsonObject sub = *it;
+        sub.insert(str("options"), options);
+        options = QJsonArray { sub };
+    }
+
+    QJsonObject data { { str("version"), cmd->raw.value(str("version")) },
+                       { str("id"), QString::number(cmd->id) },
+                       { str("name"), cmd->name },
+                       { str("type"), 1 },
+                       { str("options"), options },
+                       { str("application_command"), cmd->raw },
+                       { str("attachments"), QJsonArray() } };
+    QJsonObject body { { str("type"), 2 },
+                       { str("application_id"), QString::number(cmd->applicationId) },
+                       { str("channel_id"), QString::number(channelId) },
+                       { str("session_id"), gateway.session() },
+                       { str("data"), data },
+                       { str("nonce"), QString::number(snowflakeNow(nonceSeq++)) },
+                       { str("analytics_location"), str("slash_ui") } };
+    if (c->guildId)
+        body.insert(str("guild_id"), QString::number(c->guildId));
+    rest.post(QStringLiteral("/interactions"), QJsonDocument(body).toJson(QJsonDocument::Compact), [this](const RestReply &r) {
+        if (!r.ok())
+            emit requestFailed(tr("The command didn't go through: %1").arg(r.error));
+    });
+    return {};
+}
+
 void Client::useComponent(Snowflake channelId, Snowflake messageId, int row, int index, const QStringList &values)
 {
     const Message *m = store->message(channelId, messageId);

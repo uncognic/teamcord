@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QDateTime>
+#include <QJsonObject>
 
 #include <optional>
 #include <QList>
@@ -246,6 +247,16 @@ struct ScheduledEvent {
     int status = 1;          // 1 scheduled, 2 happening now, 3 over, 4 cancelled
     int userCount = 0;       // interested
     bool interested = false; // we are
+};
+
+// a bot's slash command, as discord describes it (the whole object goes back when it's used)
+struct AppCommand {
+    Snowflake id = 0;
+    Snowflake applicationId = 0;
+    QString name;
+    QString description;
+    QString appName;
+    QJsonObject raw;
 };
 
 // a bot's button or select menu under a message

@@ -687,6 +687,13 @@ void MainWindow::wirePane(Account *a, ChannelPane *pn)
         }
         cl->votePoll(pn->channelId(), messageId, ids);
     });
+    connect(pn, &ChannelPane::commandsWanted, cl, &Client::fetchCommands);
+    connect(cl, &Client::commandsLoaded, pn, [pn] { pn->refreshCompletions(); });
+    connect(pn, &ChannelPane::commandRequested, this, [this, cl](Snowflake channelId, const QString &text) {
+        const QString problem = cl->runCommand(channelId, text);
+        if (!problem.isEmpty())
+            statusBar()->showMessage(problem, 10000);
+    });
     connect(pn->messageView(), &MessageView::componentClicked, this,
             [this, cl, pn, st](Snowflake messageId, int row, int index, const QPoint &pos) {
                 const Message *m = st->message(pn->channelId(), messageId);

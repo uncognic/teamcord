@@ -160,6 +160,10 @@ public:
     QString watchStream(Snowflake ownerId);
     // a copy of a message, marked forwarded, into another channel
     void forwardMessage(Snowflake fromChannel, Snowflake messageId, Snowflake toChannel);
+    // the slash commands usable in a channel (commandsLoaded when they're in the store)
+    void fetchCommands(Snowflake channelId);
+    // "/name sub option:value ...": sent to the bot. what's wrong with it, or empty when it went
+    QString runCommand(Snowflake channelId, const QString &text);
     // a bot's button clicked, or a select menu's choice (values), on a message
     void useComponent(Snowflake channelId, Snowflake messageId, int row, int index, const QStringList &values = {});
     // our vote in a poll, all of it (empty takes it back)
@@ -224,6 +228,8 @@ signals:
     void voiceTakenOver();
     // ours, set here or on another device
     void customStatusChanged();
+    // slash commands for a server (or dm channel) arrived
+    void commandsLoaded(Snowflake scope);
     // a server's scheduled events changed
     void eventsChanged(Snowflake guildId);
     // a stream we asked to watch: where to connect, or that it's over (discord's reason:

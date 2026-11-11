@@ -3,6 +3,8 @@
 #include "model/Prefs.h"
 #include "ui/CallBar.h"
 #include "ui/ClipRecorder.h"
+
+#include <QJsonArray>
 #include "ui/Completer.h"
 #include "ui/EmojiPicker.h"
 #include "ui/Icons.h"
@@ -401,9 +403,47 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     bl->addLayout(composeRow);
     root->addWidget(bottom);
 
+    connect(completer, &Completer::commandsWanted, this, &ChannelPane::commandsWanted);
+    connect(completer, &Completer::commandPicked, this, [this](const QString &name) {
+        // what it takes, above the box while it's being written
+        const Channel *ch = this->store->channel(current);
+        const Snowflake scope = ch && ch->guildId ? ch->guildId : current;
+        for (const AppCommand &cmd : this->store->commands.value(scope)) {
+            if (cmd.name != name)
+                continue;
+            QStringList parts;
+            for (const QJsonValue &v : cmd.raw.value(QStringLiteral("options")).toArray()) {
+                const QJsonObject o = v.toObject();
+                const int type = o.value(QStringLiteral("type")).toInt();
+                QString part = type <= 2 ? o.value(QStringLiteral("name")).toString() : o.value(QStringLiteral("name")).toString() + QStringLiteral(":");
+                if (o.value(QStringLiteral("required")).toBool())
+                    part = QStringLiteral("<b>%1</b>").arg(part);
+                parts << part;
+            }
+            modeLabel->setText(parts.isEmpty() ? tr("/%1: %2").arg(name, cmd.description.toHtmlEscaped())
+                                               : tr("/%1 %2 &nbsp; <span style=\"color:%3\">%4</span>")
+                                                     .arg(name, parts.join(QLatin1Char(' ')), theme::colors().textMuted.name(), cmd.description.toHtmlEscaped()));
+            mentionBtn->hide();
+            modeBar->show();
+        }
+    });
     connect(compose, &ComposeEdit::submitted, this, [this](const QString &text) {
         if (!current)
             return;
+        // a known slash command goes to its bot, not into the chat
+        if (!editing && text.startsWith(QLatin1Char('/'))) {
+            const Channel *ch = this->store->channel(current);
+            const Snowflake scope = ch && ch->guildId ? ch->guildId : current;
+            const QString name = text.mid(1).section(QLatin1Char(' '), 0, 0);
+            for (const AppCommand &cmd : this->store->commands.value(scope))
+                if (cmd.name.compare(name, Qt::CaseInsensitive) == 0) {
+                    emit commandRequested(current, completer->resolve(text));
+                    completer->clearPicked();
+                    cancelCompose();
+                    mentionBtn->show();
+                    return;
+                }
+        }
         if (editing) {
             emit editRequested(current, editing, completer->resolve(text));
         } else {
@@ -700,6 +740,11 @@ void ChannelPane::startEdit(Snowflake messageId)
     compose->setPlainText(m->content);
     compose->moveCursor(QTextCursor::End);
     compose->setFocus();
+}
+
+void ChannelPane::refreshCompletions()
+{
+    completer->refreshNow();
 }
 
 void ChannelPane::setClosable(bool on)

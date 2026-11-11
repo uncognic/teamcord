@@ -100,6 +100,8 @@ public:
     void setNavigation(bool back, bool forward);
     // a split beside the main pane: it gets a close button
     void setClosable(bool on);
+    // slash commands came in: the list again if it's showing
+    void refreshCompletions();
     // goes with the next message sent, up to discord's ten
     void addFiles(const QList<OutgoingFile> &files);
 
@@ -130,6 +132,10 @@ signals:
     void threadsWanted(Snowflake channelId, const QPoint &globalPos);
     // a split's close button
     void closeRequested();
+    // "/" typed with no commands known here yet
+    void commandsWanted(Snowflake channelId);
+    // a slash command to run, mentions resolved
+    void commandRequested(Snowflake channelId, const QString &text);
 
 protected:
     void dragEnterEvent(QDragEnterEvent *e) override;

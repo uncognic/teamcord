@@ -85,6 +85,40 @@ void Completer::refresh()
     // the word being typed: from a trigger at the start or after a space, up to the cursor
     const QTextCursor cursor = edit->textCursor();
     const QString line = cursor.block().text().left(cursor.positionInBlock());
+    // a slash command: only at the very start, while its name is being typed
+    static const QRegularExpression slash(QStringLiteral("^/([\\w-]{0,32})$"));
+    if (const auto sm = slash.match(line); sm.hasMatch() && cursor.block().position() == 0 && !cursor.hasSelection()) {
+        const Channel *ch = store->channel(channel);
+        if (!ch)
+            return hide();
+        tokenStart = 0;
+        if (tokenStart == dismissedAt)
+            return hide();
+        const Snowflake scope = ch->guildId ? ch->guildId : channel;
+        if (!store->commands.contains(scope)) {
+            emit commandsWanted(channel);
+            return hide();
+        }
+        QList<Suggestion> found;
+        const QString q = sm.captured(1);
+        for (const AppCommand &cmd : store->commands.value(scope)) {
+            const int at = cmd.name.indexOf(q, 0, Qt::CaseInsensitive);
+            if (at < 0)
+                continue;
+            Suggestion s;
+            s.label = QLatin1Char('/') + cmd.name;
+            s.detail = cmd.appName.isEmpty() ? cmd.description : cmd.appName + QStringLiteral(": ") + cmd.description;
+            s.insert = s.label;
+            s.score = at == 0 ? 2 : 1;
+            found << s;
+        }
+        if (found.isEmpty())
+            return hide();
+        std::stable_sort(found.begin(), found.end(), [](const Suggestion &a, const Suggestion &b) {
+            return a.score != b.score ? a.score > b.score : a.label < b.label;
+        });
+        return showList(found);
+    }
     static const QRegularExpression token(QStringLiteral("(?:^|\\s)([@#:])([\\w-]{0,32})$"));
     const auto m = token.match(line);
     if (!m.hasMatch() || cursor.hasSelection()) {
@@ -113,6 +147,11 @@ void Completer::refresh()
     std::stable_sort(found.begin(), found.end(), [](const Suggestion &a, const Suggestion &b) {
         return a.score != b.score ? a.score > b.score : a.label.compare(b.label, Qt::CaseInsensitive) < 0;
     });
+    showList(found);
+}
+
+void Completer::showList(const QList<Suggestion> &found)
+{
     shown = found.mid(0, MaxShown);
     list->clear();
     const auto &c = theme::colors();
@@ -127,7 +166,7 @@ void Completer::refresh()
     const int rowH = list->sizeHintForRow(0);
     const int h = rowH * int(shown.size()) + 4;
     const QPoint at = edit->mapTo(popupParent, QPoint(0, 0));
-    list->setGeometry(at.x(), at.y() - h - 2, qMin(320, edit->width()), h);
+    list->setGeometry(at.x(), at.y() - h - 2, qMin(shown.first().label.startsWith(QLatin1Char('/')) ? 520 : 320, edit->width()), h);
     list->raise();
     list->show();
 }
@@ -266,6 +305,8 @@ void Completer::pick()
     if (!s.markup.isEmpty())
         picked.insert(s.insert, s.markup);
     hide();
+    if (s.insert.startsWith(QLatin1Char('/')) && tokenStart == 0)
+        emit commandPicked(s.insert.mid(1));
 }
 
 QString Completer::resolve(const QString &text) const
