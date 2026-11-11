@@ -254,7 +254,7 @@ void MemberDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, cons
     if (selected)
         p->fillRect(r, c.highlight);
     else if (option.state & QStyle::State_MouseOver)
-        p->fillRect(r, QColor(0x38, 0x38, 0x38));
+        p->fillRect(r, c.rowHover);
 
     const auto presence = Presence(index.data(MemberList::PresenceRole).toInt());
     const bool offline = presence == Presence::Offline;
@@ -289,7 +289,7 @@ void MemberDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, cons
 
     QColor nc = index.data(MemberList::ColorRole).value<QColor>();
     if (!nc.isValid())
-        nc = QColor(0xc8, 0xc8, 0xc8);
+        nc = c.channelText;
     if (offline)
         nc = c.textMuted;
     if (selected)

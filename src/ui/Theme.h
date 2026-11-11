@@ -34,9 +34,15 @@ struct Colors {
     QColor idle;
     QColor dnd;
     QColor offline;
+    QColor channelText; // a channel or member name with nothing new
+    QColor rowHover;    // a row under the mouse in the tree and member list
 };
 
 const Colors &colors();
+// the colours as a json file to edit (theme files override what they name), and back
+QByteArray toJson(const Colors &c);
+// the dark or light set, by name
+Colors base(const QString &name);
 
 QFont uiFont();
 QFont chatFont();

@@ -10,6 +10,8 @@
 #include <QDialogButtonBox>
 #include <QFontComboBox>
 #include <QFormLayout>
+#include <QFile>
+#include <QFileDialog>
 #include <QKeySequenceEdit>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -281,6 +283,21 @@ void PreferencesDialog::buildPages()
     spin(style, fonts, Prefs::ChatFontSize, tr("Chat font size"), 6, 24, tr(" pt"), tr("View > Zoom In and Zoom Out change it too"));
     spin(style, fonts, Prefs::UiFontSize, tr("Interface font size"), 7, 16, tr(" pt"));
     note(fonts, tr("The interface font size applies after a restart."));
+    QGroupBox *colours = addGroup(style, 0, tr("Colours"));
+    combo(style, colours, Prefs::Theme, tr("Theme"), { { tr("Dark"), QStringLiteral("dark") }, { tr("Light"), QStringLiteral("light") } });
+    line(style, colours, Prefs::ThemeFile, tr("Colour file"), tr("none"),
+         tr("A .json file naming colours to change, with \"base\": \"dark\" or \"light\". Export one to start from"));
+    auto *exportBtn = new QPushButton(tr("Export Current Colours..."), colours);
+    static_cast<QFormLayout *>(colours->layout())->addRow(QString(), exportBtn);
+    connect(exportBtn, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getSaveFileName(this, tr("Export Colours"), QStringLiteral("teamcord-colours.json"), tr("Colour files (*.json)"));
+        if (path.isEmpty())
+            return;
+        QFile f(path);
+        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            f.write(theme::toJson(theme::colors()));
+    });
+    note(colours, tr("Colours change when Teamcord restarts."));
     QGroupBox *names = addGroup(style, 0, tr("Names"));
     check(style, names, Prefs::RoleColors, tr("Color names by their role"));
     check(style, names, Prefs::ShowActivities, tr("Show games and statuses in the member list"));

@@ -59,6 +59,8 @@ public:
         TreeBadges,         // mention counts in the channel list
         HideMutedChannels,
         ShowVoiceUsers,
+        Theme,              // "dark" or "light", takes a restart
+        ThemeFile,          // a json file of colours on top, empty for none
         ShowThreadsInTree,
         ShowChannelTopic,
         ShowActivities,     // games and custom statuses in the member list

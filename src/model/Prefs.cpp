@@ -67,6 +67,8 @@ QVariant Prefs::defaultValue(Key k)
     case TreeBadges: return true;
     case HideMutedChannels: return false;
     case ShowVoiceUsers: return true;
+    case Theme: return QStringLiteral("dark");
+    case ThemeFile: return QString();
     case ShowThreadsInTree: return true;
     case ShowChannelTopic: return true;
     case ShowActivities: return true;

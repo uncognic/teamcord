@@ -736,7 +736,7 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
     if (selected && kind != NavTree::Section && kind != NavTree::Server && kind != NavTree::Folder)
         p->fillRect(r, c.highlight);
     else if (hover && (kind == NavTree::TextChannel || kind == NavTree::Dm || kind == NavTree::VoiceChannel || kind == NavTree::Friends))
-        p->fillRect(r, QColor(0x38, 0x38, 0x38));
+        p->fillRect(r, c.rowHover);
 
     QFont font = theme::uiFont();
     QFont bold = font;
@@ -813,7 +813,7 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
         const auto sub = ChannelKind(index.data(NavTree::SubKindRole).toInt());
         const bool isUnread = unread > 0 && !muted;
         const bool joined = kind == NavTree::VoiceChannel && index.data(NavTree::SpeakingRole).toBool();
-        const QColor col = joined ? c.online : muted ? c.textMuted : isUnread ? c.textBright : QColor(0xb4, 0xb4, 0xb4);
+        const QColor col = joined ? c.online : muted ? c.textMuted : isUnread ? c.textBright : c.channelText;
         p->drawPixmap(x, cy - 6, icons::pixmap(channelIcon(sub), 12, selected ? c.highlightText : muted ? c.textMuted : c.textDim));
         x += 16;
         badgeW = paintBadge(p, r, mentions, true);
@@ -892,7 +892,7 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
         x += 20;
         badgeW = paintBadge(p, r, mentions, true);
         p->setFont(mentions > 0 ? bold : font);
-        p->setPen(textColor(mentions > 0 ? c.textBright : QColor(0xb4, 0xb4, 0xb4)));
+        p->setPen(textColor(mentions > 0 ? c.textBright : c.channelText));
         p->drawText(QRect(x, r.top(), r.right() - x - badgeW, r.height()), Qt::AlignLeft | Qt::AlignVCenter, text);
         break;
     }
@@ -909,7 +909,7 @@ void NavDelegate::paint(QPainter *p, const QStyleOptionViewItem &option, const Q
         x += 20;
         badgeW = paintBadge(p, r, mentions, true);
         p->setFont(unread > 0 ? bold : font);
-        p->setPen(textColor(unread > 0 ? c.textBright : QColor(0xb4, 0xb4, 0xb4)));
+        p->setPen(textColor(unread > 0 ? c.textBright : c.channelText));
         p->drawText(QRect(x, r.top(), r.right() - x - badgeW, r.height()), Qt::AlignLeft | Qt::AlignVCenter,
                     fm.elidedText(text, Qt::ElideRight, r.right() - x - badgeW));
         break;
