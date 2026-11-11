@@ -1,3 +1,4 @@
+#include "CrashGuard.h"
 #include "model/Store.h"
 #include "net/Client.h"
 #include "net/Http.h"
@@ -16,6 +17,11 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDateTime>
+#include <QDesktopServices>
+#include <QFileInfo>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QUrl>
 #include <QDir>
 #include <QFile>
 #include <QStandardPaths>
@@ -45,6 +51,9 @@ void openLog()
 {
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     QDir().mkpath(dir);
+    // the last run's stays one more run, in case it ended badly
+    QFile::remove(dir + QStringLiteral("/teamcord.previous.log"));
+    QFile::rename(dir + QStringLiteral("/teamcord.log"), dir + QStringLiteral("/teamcord.previous.log"));
     logFile = new QFile(dir + QStringLiteral("/teamcord.log"));
     if (!logFile->open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
         delete logFile;
@@ -63,6 +72,7 @@ int main(int argc, char **argv)
     QApplication::setOrganizationName(QStringLiteral("teamcord"));
     QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
     openLog();
+    tc::crashguard::install(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/crashes"));
 
     QCommandLineParser args;
     args.addHelpOption();
@@ -111,6 +121,23 @@ int main(int argc, char **argv)
     } else if (shown == &window) {
         // once the window is up, so the login dialog has something to sit on
         QTimer::singleShot(0, &window, [&window] { window.startSession(); });
+        // the last run didn't end well: say where what it left is
+        if (const QString left = tc::crashguard::previousCrash(); !left.isEmpty())
+            QTimer::singleShot(500, &window, [&window, left] {
+                QMessageBox box(QMessageBox::Warning, QObject::tr("Teamcord"),
+                                QObject::tr("Teamcord closed unexpectedly last time."), QMessageBox::Close, &window);
+                box.setInformativeText(QObject::tr("What it left behind is in the folder below, with the log of that run "
+                                                   "(teamcord.previous.log). Sending them along with a bug report helps find it."));
+                box.setDetailedText(left);
+                QPushButton *open = box.addButton(QObject::tr("Open Folder"), QMessageBox::ActionRole);
+                box.exec();
+                if (box.clickedButton() == open) {
+                    const QFileInfo fi(left);
+                    QDesktopServices::openUrl(QUrl::fromLocalFile(fi.isDir() ? left : fi.absolutePath()));
+                }
+            });
     }
-    return app.exec();
+    const int code = app.exec();
+    tc::crashguard::cleanExit();
+    return code;
 }
