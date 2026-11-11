@@ -217,6 +217,18 @@ VoiceConnection::VoiceConnection(const VoiceServer &s, QObject *parent)
     });
     silenceTimer.start();
     qApp->installEventFilter(this);
+    // a headset plugged in or out, the default changed in windows, another one picked in the
+    // preferences: the call moves over. windows says so a few times in a row, so once it settles
+    deviceTimer.setSingleShot(true);
+    deviceTimer.setInterval(400);
+    connect(&deviceTimer, &QTimer::timeout, this, &VoiceConnection::followDevices);
+    auto *devices = new QMediaDevices(this);
+    connect(devices, &QMediaDevices::audioInputsChanged, &deviceTimer, qOverload<>(&QTimer::start));
+    connect(devices, &QMediaDevices::audioOutputsChanged, &deviceTimer, qOverload<>(&QTimer::start));
+    connect(&Prefs::instance(), &Prefs::changed, this, [this](Prefs::Key k) {
+        if (k == Prefs::VoiceInputDevice || k == Prefs::VoiceOutputDevice)
+            deviceTimer.start();
+    });
     int err = 0;
     encoder = opus_encoder_create(Rate, 2, OPUS_APPLICATION_VOIP, &err);
     if (encoder) {
@@ -601,9 +613,31 @@ void VoiceConnection::markSpeaking(Snowflake userId)
     lastHeard.insert(userId, clock.elapsed());
 }
 
+QByteArray VoiceConnection::wantedDevices() const
+{
+    // which devices the preferences come to right now, "off" included
+    const QString wantIn = Prefs::instance().value(Prefs::VoiceInputDevice).toString();
+    const QString wantOut = Prefs::instance().value(Prefs::VoiceOutputDevice).toString();
+    const QByteArray in = wantIn == QLatin1String("off") ? QByteArray("off")
+                                                         : pickDevice(QMediaDevices::audioInputs(), QMediaDevices::defaultAudioInput(), wantIn).id();
+    const QByteArray out = wantOut == QLatin1String("off") ? QByteArray("off")
+                                                           : pickDevice(QMediaDevices::audioOutputs(), QMediaDevices::defaultAudioOutput(), wantOut).id();
+    return in + '|' + out;
+}
+
+void VoiceConnection::followDevices()
+{
+    if (!audioOn || wantedDevices() == devicesInUse)
+        return;
+    qInfo("voice: audio devices changed, switching");
+    startAudio();
+}
+
 void VoiceConnection::startAudio()
 {
     stopAudio();
+    audioOn = true;
+    devicesInUse = wantedDevices();
     const QString wantIn = Prefs::instance().value(Prefs::VoiceInputDevice).toString();
     const QString wantOut = Prefs::instance().value(Prefs::VoiceOutputDevice).toString();
     const QAudioDevice inDev = pickDevice(QMediaDevices::audioInputs(), QMediaDevices::defaultAudioInput(), wantIn);
@@ -631,6 +665,7 @@ void VoiceConnection::startAudio()
 
 void VoiceConnection::stopAudio()
 {
+    audioOn = false;
     if (talking)
         setSpeaking(false);
     if (mic) {

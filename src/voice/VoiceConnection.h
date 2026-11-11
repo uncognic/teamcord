@@ -71,6 +71,8 @@ private:
     void onUdp();
     void startAudio();
     void stopAudio();
+    QByteArray wantedDevices() const;
+    void followDevices();
     void onMicrophone();
     void sendFrame(const QByteArray &pcm48kMono);
     void setSpeaking(bool on);
@@ -84,6 +86,9 @@ private:
     QTimer reconnectTimer;
     QTimer discoveryTimer;
     QTimer silenceTimer; // people stop "speaking" a moment after their last packet
+    QTimer deviceTimer;
+    bool audioOn = false;
+    QByteArray devicesInUse; // input and output ids, as wantedDevices() says
     int seqAck = -1;
     int lastPing = -1;
     int reconnects = 0;
