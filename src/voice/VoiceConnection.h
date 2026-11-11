@@ -211,10 +211,11 @@ private:
     QSize outSize { 1280, 720 };
     int outFps = 30;
     int outKbps = 2500;
+    // a video packet without its header extensions: those are written as it goes out
     struct SentPacket {
         quint16 seq = 0;
-        QByteArray header;
-        QByteArray payload;
+        QByteArray header;  // the fixed 12 bytes
+        QByteArray payload; // after the extensions (a retransmission's starts with the original sequence number)
     };
     static constexpr int SentKept = 1024;
     std::array<SentPacket, SentKept> sentVideo;
@@ -223,7 +224,12 @@ private:
     bool needKeyframe = true;
     // video packets go out spread over time, not all of a big frame at once: a burst gets
     // dropped along the way, and then a viewer waits on a keyframe that never arrives whole
-    std::deque<QByteArray> paced;
+    std::deque<SentPacket> paced;
+    // numbers every video packet on the connection, resent ones too (transport-wide congestion
+    // control): the server reports back which arrived when
+    quint16 transportSeq = 1;
+    // a packet's extensions written, then sealed and out: sealed in the order they go
+    void sendVideoPacket(const SentPacket &packet);
     qsizetype pacedBytes = 0;
     double paceBudget = 0;
     qint64 lastPaced = 0;
@@ -234,6 +240,7 @@ private:
     // what happened to video, logged every few seconds while anything does
     struct VideoStats {
         int framesSent = 0, keyframesSent = 0, heldForKeyframe = 0, unencryptable = 0, keyframeAsks = 0, resent = 0, backlogDrops = 0;
+        int awaitingKeys = 0; // frames held back while the end to end keys aren't agreed yet
         // rtcp from the server while we send: how many, which kinds, and any that didn't decrypt
         int rtcpIn = 0, rtcpUndecryptable = 0;
         QMap<QString, int> rtcpKinds; // "type/fmt" -> count
@@ -246,8 +253,8 @@ private:
         int framesIn = 0, keyframesIn = 0, undecryptable = 0, nacked = 0, rtxIn = 0, keyframesAsked = 0;
         bool any() const
         {
-            return framesSent || heldForKeyframe || unencryptable || keyframeAsks || resent || framesIn || undecryptable || nacked || rtxIn
-                || keyframesAsked;
+            return framesSent || heldForKeyframe || unencryptable || keyframeAsks || resent || awaitingKeys || framesIn || undecryptable || nacked
+                || rtxIn || keyframesAsked;
         }
     } stats;
     QTimer statsTimer;
