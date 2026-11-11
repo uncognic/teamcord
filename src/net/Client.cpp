@@ -414,6 +414,8 @@ void Client::sendMessage(Snowflake channelId, const QString &text, Snowflake rep
             a.filename = f.filename;
             a.size = f.size;
             a.contentType = f.mimeType;
+            a.durationSecs = f.durationSecs;
+            a.waveform = f.waveform;
             m.attachments << a;
         }
         store->messages[channelId] << m;
@@ -429,7 +431,7 @@ void Client::sendMessage(Snowflake channelId, const QString &text, Snowflake rep
 }
 
 void Client::postMessage(Snowflake channelId, Snowflake localId, const QString &nonce, const QString &text, Snowflake replyTo,
-                         bool mentionReplied, const QByteArray &attachments)
+                         bool mentionReplied, const QByteArray &attachments, int flags)
 {
     const Channel *c = store->channel(channelId);
     const Snowflake guildId = c ? c->guildId : 0;
@@ -452,7 +454,7 @@ void Client::postMessage(Snowflake channelId, Snowflake localId, const QString &
     }
     if (!attachments.isEmpty())
         fields << json::Field { "attachments", json::Raw::verbatim(attachments) };
-    fields << json::Field { "flags", 0 };
+    fields << json::Field { "flags", flags };
     const QByteArray body = json::object(fields).text;
     rest.post(QStringLiteral("/channels/%1/messages").arg(channelId), body,
               [this, channelId, localId, mine](const RestReply &r) {
@@ -573,10 +575,19 @@ void Client::uploadAndSend(Snowflake channelId, Snowflake localId, const QString
                               return;
                           }
                           QList<json::Raw> uploaded;
-                          for (qsizetype j = 0; j < files.size(); ++j)
-                              uploaded << json::object({ { "id", QString::number(j) }, { "filename", files.at(j).filename },
-                                                         { "uploaded_filename", up->names.at(j) } });
-                          postMessage(channelId, localId, nonce, text, replyTo, mentionReplied, json::array(uploaded).text);
+                          int flags = 0;
+                          for (qsizetype j = 0; j < files.size(); ++j) {
+                              QList<json::Field> att { { "id", QString::number(j) }, { "filename", files.at(j).filename },
+                                                       { "uploaded_filename", up->names.at(j) } };
+                              // a voice message: discord draws its waveform and player from these
+                              if (files.at(j).durationSecs > 0) {
+                                  att << json::Field { "duration_secs", json::Raw(QJsonValue(files.at(j).durationSecs)) }
+                                      << json::Field { "waveform", QString::fromLatin1(files.at(j).waveform.toBase64()) };
+                                  flags |= 1 << 13; // IS_VOICE_MESSAGE
+                              }
+                              uploaded << json::object(att);
+                          }
+                          postMessage(channelId, localId, nonce, text, replyTo, mentionReplied, json::array(uploaded).text, flags);
                       });
                   }
               });

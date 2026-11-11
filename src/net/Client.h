@@ -295,7 +295,7 @@ private:
     void dropPending(Snowflake channelId, const QString &nonce);
     // the message itself, attachments (a json array) already uploaded if there are any
     void postMessage(Snowflake channelId, Snowflake localId, const QString &nonce, const QString &text, Snowflake replyTo,
-                     bool mentionReplied, const QByteArray &attachments);
+                     bool mentionReplied, const QByteArray &attachments, int flags = 0);
     // files up to discord's storage first, then the message that points at them
     void uploadAndSend(Snowflake channelId, Snowflake localId, const QString &nonce, const QString &text, Snowflake replyTo,
                        bool mentionReplied, const QList<OutgoingFile> &files);

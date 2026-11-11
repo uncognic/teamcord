@@ -8,6 +8,7 @@
 #include "ui/Theme.h"
 #ifdef TEAMCORD_VOICE
 #include "voice/MediaClipPlayer.h"
+#include "voice/OpusRecorder.h"
 #endif
 
 #include <QApplication>
@@ -76,6 +77,8 @@ int main(int argc, char **argv)
     // voice messages and audio files play in the chat
     tc::MediaClipPlayer clips;
     tc::ClipPlayer::setInstance(&clips);
+    tc::OpusRecorder recorder;
+    tc::ClipRecorder::setInstance(&recorder);
 #endif
 
     tc::Store store;

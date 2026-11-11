@@ -160,6 +160,9 @@ private:
     ComposeEdit *compose;
     QFrame *filesBar;
     QToolButton *emojiBtn;
+    QToolButton *recordBtn;
+    Snowflake recordingHere = 0; // the channel a voice message is being recorded for
+    void toggleRecording();
     class Completer *completer;
     QList<OutgoingFile> staged;
     // what was being written in other channels, picked up again on coming back

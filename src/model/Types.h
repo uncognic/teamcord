@@ -213,6 +213,9 @@ struct OutgoingFile {
     QByteArray data;  // a pasted image, already in memory
     QString mimeType;
     qint64 size = 0;
+    // a voice message: how long, and its loudness for the waveform (a byte per step)
+    double durationSecs = 0;
+    QByteArray waveform;
 };
 
 struct Sticker {

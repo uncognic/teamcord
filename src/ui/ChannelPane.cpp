@@ -2,6 +2,7 @@
 
 #include "model/Prefs.h"
 #include "ui/CallBar.h"
+#include "ui/ClipRecorder.h"
 #include "ui/Completer.h"
 #include "ui/EmojiPicker.h"
 #include "ui/Icons.h"
@@ -367,6 +368,29 @@ ChannelPane::ChannelPane(const Store *store, QWidget *parent)
     composeRow->addWidget(attach, 0, Qt::AlignTop);
     composeRow->addWidget(compose, 1);
     composeRow->addWidget(emoji, 0, Qt::AlignTop);
+    // a voice message: click to record, click again to send, esc to throw it away
+    recordBtn = toolButton(QStringLiteral("mic"), tr("Record a voice message"), bottom);
+    recordBtn->setVisible(ClipRecorder::instance() != nullptr);
+    composeRow->addWidget(recordBtn, 0, Qt::AlignTop);
+    connect(recordBtn, &QToolButton::clicked, this, &ChannelPane::toggleRecording);
+    if (ClipRecorder *rec = ClipRecorder::instance()) {
+        connect(rec, &ClipRecorder::progress, this, [this](double secs, double level) {
+            if (!recordingHere)
+                return;
+            const int s = int(secs);
+            modeLabel->setText(tr("<b style=\"color:%1\">Recording</b> %2:%3 %4 &nbsp;Click the microphone to send, Esc to cancel")
+                                   .arg(theme::colors().dnd.name())
+                                   .arg(s / 60)
+                                   .arg(s % 60, 2, 10, QLatin1Char('0'))
+                                   .arg(QString(qBound(1, int(level * 12), 12), QChar(0x258E))));
+        });
+        connect(rec, &ClipRecorder::failed, this, [this](const QString &why) {
+            if (recordingHere)
+                cancelCompose();
+            modeLabel->setText(tr("Couldn't record: %1").arg(why));
+            modeBar->show();
+        });
+    }
     bl->addLayout(composeRow);
     root->addWidget(bottom);
 
@@ -671,8 +695,53 @@ void ChannelPane::startEdit(Snowflake messageId)
     compose->setFocus();
 }
 
+void ChannelPane::toggleRecording()
+{
+    ClipRecorder *rec = ClipRecorder::instance();
+    if (!rec || !current)
+        return;
+    if (!recordingHere) {
+        if (rec->recording())
+            rec->cancel(); // going in another tab: that one's dropped
+        if (!rec->start())
+            return;
+        recordingHere = current;
+        recordBtn->setIcon(icons::get(QStringLiteral("mic"), theme::colors().dnd));
+        mentionBtn->hide();
+        modeLabel->setText(tr("Recording... click the microphone to send, Esc to cancel"));
+        modeBar->show();
+        compose->setCancellable(true);
+        return;
+    }
+    const ClipRecorder::Clip clip = rec->stop();
+    const Snowflake channel = std::exchange(recordingHere, 0);
+    recordBtn->setIcon(icons::get(QStringLiteral("mic")));
+    mentionBtn->show();
+    modeBar->hide();
+    compose->setCancellable(editing || replyingTo);
+    // a click and nothing said isn't worth sending
+    if (clip.seconds < 0.5 || clip.ogg.isEmpty())
+        return;
+    OutgoingFile f;
+    f.filename = QStringLiteral("voice-message.ogg");
+    f.data = clip.ogg;
+    f.mimeType = QStringLiteral("audio/ogg");
+    f.size = clip.ogg.size();
+    f.durationSecs = clip.seconds;
+    f.waveform = clip.waveform;
+    // voice messages go alone: no text, no other files
+    emit sendRequested(channel, QString(), replyingTo, mentionBtn->isChecked(), { f });
+}
+
 void ChannelPane::cancelCompose()
 {
+    if (recordingHere) {
+        if (ClipRecorder *rec = ClipRecorder::instance())
+            rec->cancel();
+        recordingHere = 0;
+        recordBtn->setIcon(icons::get(QStringLiteral("mic")));
+        mentionBtn->show();
+    }
     if (editing) {
         compose->setPlainText(draft);
         compose->moveCursor(QTextCursor::End);
