@@ -321,7 +321,10 @@ void VoiceConnection::onText(const QString &text)
               d.value(QStringLiteral("port")).toInt());
         udpHost = d.value(QStringLiteral("ip")).toString();
         udpPort = quint16(d.value(QStringLiteral("port")).toInt());
-        // what our video goes out on, when we're the one streaming
+        // what our video goes out on, when we're the one streaming. a new session's, not the one
+        // before a reconnect: the server knows nothing of those
+        videoSsrc = 0;
+        sentVideo.fill({});
         for (const QJsonValue &v : d.value(QStringLiteral("streams")).toArray()) {
             const QJsonObject st = v.toObject();
             if (!videoSsrc)
@@ -527,10 +530,10 @@ void VoiceConnection::onClosed()
 {
     heartbeatTimer.stop();
     discoveryTimer.stop();
-    if (!resumable())
+    if (st == State::Failed) {
         keepAliveTimer.stop();
-    if (st == State::Failed)
         return;
+    }
     const int code = ws.closeCode();
     lastCloseCode = code;
     qInfo("voice: socket closed, code %d, \"%s\"", code, qPrintable(ws.closeReason()));
@@ -539,6 +542,7 @@ void VoiceConnection::onClosed()
     // limited, the call ended. the rest (a server restarting, the network dropping) is worth a resume
     static const QList<int> final { 4004, 4006, 4009, 4011, 4014, 4016, 4017, 4021, 4022 };
     if (final.contains(code) || reconnects >= 5) {
+        keepAliveTimer.stop();
         stopAudio();
         QString why;
         if (code == 4017)
@@ -556,7 +560,9 @@ void VoiceConnection::onClosed()
     setState(State::Reconnecting);
     // only a session that got going can be resumed, one that didn't starts over
     resuming = discovered && cipher->ready();
+    // a resume keeps the udp socket and nothing discovers it again: the keep alives carry on
     if (!resuming) {
+        keepAliveTimer.stop();
         stopAudio();
         dave = std::make_unique<Dave>(server.userId, daveGroup());
     }
@@ -625,6 +631,8 @@ void VoiceConnection::onUdp()
 
 void VoiceConnection::receivePacket(const QByteArray &p)
 {
+    if (p.size() < 12)
+        return; // not even an rtp header (anything can arrive on a udp port)
     // rtcp (payload types 200 to 206 where rtp's would be): what the server says about our video
     if (p.size() >= 8 + TransportCipher::TagSize + 4 && quint8(p.at(1)) >= 200 && quint8(p.at(1)) <= 206) {
         if (sendingVideo())
@@ -927,7 +935,11 @@ void VoiceConnection::forgetVideo(Snowflake user)
             ++it;
             continue;
         }
-        video.erase(it.key());
+        // its decoder's thread with it, and any picture still on its way from there
+        if (const auto v = video.find(it.key()); v != video.end()) {
+            delete v->second.decoder;
+            video.erase(v);
+        }
         for (auto r = rtxMedia.begin(); r != rtxMedia.end();)
             r = r.value() == it.key() ? rtxMedia.erase(r) : std::next(r);
         it = videoUsers.erase(it);
@@ -1097,9 +1109,11 @@ void VoiceConnection::receiveRtcp(const QByteArray &p)
         const int fmt = h[0] & 0x1f;
         const int type = h[1];
         const qsizetype length = (qsizetype(qFromBigEndian<quint16>(h + 2)) + 1) * 4;
-        if (at + length > packet.size() || length < 12)
+        if (at + length > packet.size())
             break;
-        const quint32 media = qFromBigEndian<quint32>(h + 8);
+        // a receiver report with no blocks is just its 8 byte header: often first in a compound
+        // packet, with what matters after it
+        const quint32 media = length >= 12 ? qFromBigEndian<quint32>(h + 8) : 0;
         // sender or receiver report: blocks on what it has had of each source, ours among them
         if (type == 200 || type == 201) {
             const qsizetype first = type == 200 ? 28 : 8;

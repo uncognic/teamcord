@@ -144,7 +144,6 @@ private:
     QTimer discoveryTimer;
     QTimer keepAliveTimer;
     quint32 keepAlives = 0;
-    bool resumable() const { return resuming; }
     QTimer silenceTimer; // people stop "speaking" a moment after their last packet
     QTimer deviceTimer;
     bool audioOn = false;
